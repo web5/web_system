@@ -224,7 +224,7 @@ SELECT * FROM agent_definitions
 - **输出契约 / 红线**（prompt 原文）：语气温柔、共情优先，先接住情绪再回应内容；不主动输出长篇知识；不评判用户；不给医疗或法律建议；用户有严重心理困扰时建议寻求专业帮助
 - **音乐流程红线**（prompt 原文 6 条）：先调 `list-music-providers` 取可用渠道 code，不凭印象写平台名；再用 `present-music-card` 出卡片，1–3 首、每首给歌名 + 歌手 + 一句贴合口味的推荐理由；用户表达偏好或否定时调 `save-music-taste` 记下，下次推荐必须避开「不想听」；不承诺小程序内播放、不编造播放链接或歌曲 URL（跳转由系统给出）；渠道不可用时降级为文字推荐、不伪造按钮；严禁输出歌词原文或大段歌词（版权风险），只写歌名歌手和自己的推荐理由，不使用 emoji
 - **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
-- **与 `general` / `general-assistant` 的关系**：这三条的 `capabilities` **逐字相同**（同三项、同数组顺序、均 `enabled=true`、均无 `config`）—— 都是 `music` 应用三个工具的本机承载者（见 3.2）。差异不在能力，而在 `temperature`（本条 **0.8**，`general` 0.7）与 `system_prompt`（本条以情绪陪伴为主并带「不评判、不评判性建议」约束）。**别因为能力列一样就当成同一份配置**
+- **与 `general` / `general-assistant` 的关系**：这三条的 `capabilities` **逐字相同**（同三项、同数组顺序、均 `enabled=true`、均无 `config`）—— 都是 `music` 应用三个工具的本机承载者（见 3.2）。差异不在能力，而在 `temperature`（本条 **0.8**，`general` 0.7）与 `system_prompt`（本条以情绪陪伴为主，并带「不评判用户，不给医疗或法律建议」这类共情约束）。**别因为能力列一样就当成同一份配置**
 - **坑**：`temperature` 0.8 是这 7 条里最高的，配合「共情优先」prompt；若照 `general` 的 0.7 抄会改掉它的语气基调
 
 ### 3.12 `general-assistant` 通用问答
@@ -232,11 +232,13 @@ SELECT * FROM agent_definitions
 - **模型**：`deepseek-v4-flash`
 - **能力**：`capabilities` 非 NULL（3 个 `type: 'tool'`，音乐三件套，同上）→ **`tools` 里的 `["web-search"]` 被整列忽略** → 实际生效 **3 个 tool**。`maxSteps: 10`，`temperature: 0.7`
 - **定位**：全能问答主入口（`version: 13`，这 7 条里改版次数最多的一条）
-- **输出契约 / 红线**（prompt 原文）：回答清晰、准确，不确定时坦诚说明、不编造；涉及医疗、法律、金融等专业问题时给出一般性信息并建议咨询专业人士
+- **输出契约 / 红线**（prompt 原文）：回答清晰、准确，不确定时坦诚说明，不编造；涉及医疗、法律、金融等专业问题时给出一般性信息并建议咨询专业人士
 - **能力边界**（prompt 原文，本次直查已是显式声明）：①「本会话没有联网搜索能力」—— 涉及实时信息 / 最新动态 / 天气 / 新闻 / 价格时直接说明「我当前无法联网查询实时信息」，再基于已有知识给背景并标注时效；禁止声称「我去搜索」，禁止编造具体数据，也不要输出 `<tool_calls>`、`<tool_call>` 或任何 XML/JSON 标记来假装调用工具；②「你可以使用的工具只有音乐相关三项」
-- **音乐流程红线**：6 条与 3.11 逐字相同（`seed-intent` 批量注入的同一段）
+- **音乐流程红线**：与 3.11 **同源但非逐字相同** —— `emotion` 与 `general` 的音乐段逐字一致（330 字符 / 772 字节、`md5 b69104a3…`、`updated_by=seed-intent`）；本条同一段把全角引号 `“”` 换成半角 `"`（共 6 处），330 字符 / 760 字节、`md5 5339a371…`，且本条 `updated_by=admin`。**语义相同，字节不同**；引用条文时按本条实际字符抄，不要把 3.11 的引号形态搬过来
 - **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
-- 🔴 **坑：`tools` 残留 `web-search`，运行时没有联网**。这是全表唯一一处 `capabilities` 与 `tools` **内容不同**（其余双非空条目是同集冗余或 mcp 口径差异）。只读 `tools` 列会误判它「带联网搜索」；实际生效集合由 `capabilities` 决定，只有音乐三项。另：`web-search` 工具本身已注册（`servers/ai-agent/src/agent/agent.module.ts`），且本机 `servers/ai-agent/.env` **没有** `BING_SEARCH_API_KEY` —— 就算把定义修对，本机也调不通搜索（全表联网不可用的整体结论见 §2 末尾）
+- 🔴 **坑：`tools` 残留 `web-search`，运行时没有联网**。这是全表**唯一一处 `tools` 列非空、且与 `capabilities` 不同**的条目 —— 另 3 条（`emotion` / `general` / `web-system-dev`）的 `tools` 列是空的，只在忽略 `tools` 后才拿到工具；`contract-risk` / `widget-demo` / `deploy` 则属同集冗余或 mcp 口径差异。只读 `tools` 列会误判它「带联网搜索」；实际生效集合由 `capabilities` 决定，只有音乐三项
+- **搜索链路现状（别用「没有 BING key」推「调不通」）**：ai-agent 的 `SearchProviderRegistry` **只注册了 `WsaSearchProvider`**（`servers/ai-agent/src/agent/agent.module.ts:121`），其 `isAvailable()` 只要求 `TENCENT_SECRET_ID` / `TENCENT_SECRET_KEY`（`packages/agent-core/src/search/providers/wsa.provider.ts:86-88`），而本机 `servers/ai-agent/.env` 这两项**均存在且非空**；`web-search` 工具实际走 `registry.selectAvailable()`（`packages/agent-core/src/search/web-search.tool.ts:39`）。`BING_SEARCH_API_KEY` 只被 `bing.provider.ts:21` 读取，而 **Bing provider 在 ai-agent 未注册**（agent-core 仅 `export`，无 `register`）。⇒ 本机搜索**配置层是齐备的**，「本机调不通」不成立。但本次**未发起真实外部请求**，腾讯云 WSA 侧是否开通、密钥是否有该接口权限均未验证 —— 只能说「配置层可用」，**不能说「一定调得通」**
+- **仍需记住的相邻事实**：「14 条里没有任何一条的生效集合包含 `web-search`」这句仍然成立，但它是**定义侧**结论（没人把工具接到生效集合），**不等于**本机环境缺少可用的搜索 provider。两件事别混
 - ⚠️ **prompt 与版本表不一致**：当前 prompt 明确「没有联网搜索能力」，但 `agent_definition_versions` 最新 **v13（2026-09-07）仍是旧文案「可用工具: web-search（联…」** —— 11-27T13:35:13 的这次改写绕过了 `publish()`，未写版本行。**任何回滚都会把 prompt 退回「承诺联网」的旧文案**，而 `capabilities` 仍只有音乐三项，等于重新制造 prompt 与能力的冲突
 
 ### 3.13 `horoscope` 星座时运
