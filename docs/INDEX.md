@@ -60,6 +60,7 @@
 | 脚本怎么用 / 脚本清单 | 工程总入口 + scripts 目录 | `README.md` §4；`scripts/`（按 `scripts/` 内 README 与文件头注释） |
 | 健康巡检结果能否作上线判据 | ⚠️ **暂不能** | `scripts/health-check.sh`、`scripts/verify/verify-backend.sh` 的 prod 分支仍探测 3000 系，与「dev/prod 均 6000 系」冲突；**结果勿作上线判据**，核对派研发部见台账 #8436 |
 | Agent / AI 子系统 / 下一步改什么 | 架构专题 | `architecture/agent-system-design.md`、`architecture/agent-evolution-roadmap.md` |
+| **线上有哪些 AI 应用 / 「已发布可用」几个怎么算** | **AI 应用清单（含可用口径）** | [`architecture/ai-applications-catalog.md`](./architecture/ai-applications-catalog.md) **§2.1**（🔴 口径 = `status='published' AND enabled=1`，与 `agent_definition_versions` 有无版本行无关；dev 8 / prod 7） |
 | 多 Agent 编排 / 消息清单 | 架构专题 | `architecture/multi-agent-design.md`、`architecture/agent-message-schedule.md` |
 | MCP 服务间鉴权 | 架构专题 | [`architecture/MCP服务间鉴权.md`](./architecture/MCP服务间鉴权.md) |
 | 事故复盘 / 排障速查 | 事故文档 | `development/事故复盘-*.md`、`development/排障速查-*.md` |
