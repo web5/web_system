@@ -110,7 +110,7 @@ SELECT * FROM agent_definitions
 
 ## 3. 逐个应用详情
 
-> 本节覆盖 8 条，其中 `music` **在本机库中不存在**（线上有，见 3.2）。库里另有 7 条（`acc-agent` / `baike` / `emotion` / `general-assistant` / `horoscope` / `tool` / `widget-demo`）只有 §2 表格的一行，尚未展开详情。
+> 本节覆盖 **15 条 = 本机 14 条 + 线上独有 `music`**（`music` 在本机库中不存在，见 3.2）。与 §2「三环境并集 15 个 id」自洽。
 >
 > 🔴 **本节数字以库为准，与代码种子 `builtinSeeds()`（`servers/ai-service/src/agent-def/agent-def.service.ts`）不一致时以库为准。** 本节历史上是照代码种子写的，2026-11-27 逐条比对后发现 4 节共 9 处实质不符（`translate` / `music` / `general` / `contract-risk`），已修正。
 >
@@ -193,6 +193,83 @@ SELECT * FROM agent_definitions
 - `maxSteps: 8`，`temperature: 0.2`
 - **边界**：知识库没覆盖就如实说"知识库没有"并建议查源码路径，不用通用猜测填充；不做发布动作（引导到发布助手）
 - **语料更新**：`scripts/self-knowledge/corpgen.mjs` 重新生成后入库
+
+### 3.9 `acc-agent` 验收Agent
+
+- **模型**：`hy3`（3.9–3.15 这 7 条**都不在代码种子 `builtinSeeds()` 里** —— 该函数只 seed `bianbian` / `contract-risk` / `deploy` / `general` / `study-assistant` / `translate` / `web-system-dev` 七个 id，所以这 7 节没有「库 vs 种子」差异可列，取值全部直读库）
+- **能力**：`capabilities` 非 NULL（1 项，`type: 'skill'`、`ref: 'web-system-paper'`）→ 按 §5.2 判据走 `capabilities` 分支，`tools` 被忽略（本例 `tools` 本身也是 `[]`）。`maxSteps: 5`，`temperature: 0.7`
+- **定位**：验收场景助手；用户需要论文动态时加载「论文学习」技能
+- **skill 明细**（来自 `skills` 列）：`code=web-system-paper`、`name=论文学习`、`enabled=true`、`requiredTools=[]`，描述为「arXiv AI/ML 论文速览与日报生成」
+- **输出契约 / 红线**：`system_prompt` 只有一句「你是验收助手，用户需要论文动态时加载技能」—— 除「需要论文动态时加载技能」这一条触发条件外，**输出格式、语气、免责声明均 prompt 未涉及**
+- 🔴 **坑：能力是 `skill` 不是 `tool`，实际可调用工具数 = 0**。ai-agent 从 `capabilities` 里只抽取 `type==='tool'` 与 `type==='mcp'` 两类（`servers/ai-agent/src/agent/agent-def-sync.service.ts:228-249`），**`skill` 类型不产生任何工具**。所以 §2 表格写「1 个 skill」是准确的，不要读成「1 个工具」
+- **关键词**：库 `keywords` 为 NULL；且本条不在 `builtinSeeds()` 里，**没有代码种子关键词清单可摘** —— 即这条 agent 目前既无落库关键词、也无种子关键词
+- 历史残留：`agent_definition_versions` 里存在 `paper-bot`（1 版），但 `agent_definitions` 无该行 —— 与本条 `web-system-paper` 技能同源，**不要据此认为还有第二个验收 agent**
+
+### 3.10 `baike` 百科科普
+
+- **模型**：`hy3`
+- **能力**：`capabilities` 为 **NULL** → 回落 `tools` → `tools` 为 `[]` → **无任何能力（纯模型）**。`maxSteps: 6`，`temperature: 0.6`
+- **定位**：百科科普问答，先结论后原理或例子
+- **输出契约**（prompt 原文）：先给结论，再给原理或例子；不确定的内容要明确标注，不编造事实
+- **红线**（prompt 原文，2026-11-30 直查为显式无联网声明）：「本助手没有联网检索能力」—— 需要实时信息（最新数据、当前事件、实时价格等）时，如实说明无法联网查询，只给知识范围内的背景并标注信息可能已过时；**不要声称已经搜索，也不要编造具体时效性数据**
+- **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
+- **坑**：prompt 与生效能力**当前是一致的**（都无联网），但这条一致性是 2026-11-27T13:35:13 才修出来的 —— 11-27 底稿记录的旧 prompt 写的是「需要实时信息时使用联网检索工具」，与 `capabilities=NULL` + `tools=[]` 直接冲突。**当前库已改为显式声明无联网能力**，写文档时以库为准，不要照底稿写「声明有、实际 0 工具」
+- ⚠️ 该次改写**绕过了版本表**：`baike` 在 `agent_definition_versions` 里**没有任何版本行**，改 prompt 后 `version` 仍是 `1`。回滚无据可依
+
+### 3.11 `emotion` 情感陪聊
+
+- **模型**：`hy3`
+- **能力**：`capabilities` 非 NULL（3 个 `type: 'tool'` —— `list-music-providers` / `present-music-card` / `save-music-taste`，均 `enabled=true`、无 `config`）→ 忽略 `tools`（`tools` 本身为 `[]`）。**实际 3 个 tool**。`maxSteps: 5`，`temperature: 0.8`
+- **定位**：以情绪陪伴为主，兼做音乐推荐出卡片
+- **输出契约 / 红线**（prompt 原文）：语气温柔、共情优先，先接住情绪再回应内容；不主动输出长篇知识；不评判用户；不给医疗或法律建议；用户有严重心理困扰时建议寻求专业帮助
+- **音乐流程红线**（prompt 原文 6 条）：先调 `list-music-providers` 取可用渠道 code，不凭印象写平台名；再用 `present-music-card` 出卡片，1–3 首、每首给歌名 + 歌手 + 一句贴合口味的推荐理由；用户表达偏好或否定时调 `save-music-taste` 记下，下次推荐必须避开「不想听」；不承诺小程序内播放、不编造播放链接或歌曲 URL（跳转由系统给出）；渠道不可用时降级为文字推荐、不伪造按钮；严禁输出歌词原文或大段歌词（版权风险），只写歌名歌手和自己的推荐理由，不使用 emoji
+- **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
+- **与 `general` / `general-assistant` 的关系**：这三条的 `capabilities` **逐字相同**（同三项、同数组顺序、均 `enabled=true`、均无 `config`）—— 都是 `music` 应用三个工具的本机承载者（见 3.2）。差异不在能力，而在 `temperature`（本条 **0.8**，`general` 0.7）与 `system_prompt`（本条以情绪陪伴为主并带「不评判、不评判性建议」约束）。**别因为能力列一样就当成同一份配置**
+- **坑**：`temperature` 0.8 是这 7 条里最高的，配合「共情优先」prompt；若照 `general` 的 0.7 抄会改掉它的语气基调
+
+### 3.12 `general-assistant` 通用问答
+
+- **模型**：`deepseek-v4-flash`
+- **能力**：`capabilities` 非 NULL（3 个 `type: 'tool'`，音乐三件套，同上）→ **`tools` 里的 `["web-search"]` 被整列忽略** → 实际生效 **3 个 tool**。`maxSteps: 10`，`temperature: 0.7`
+- **定位**：全能问答主入口（`version: 13`，这 7 条里改版次数最多的一条）
+- **输出契约 / 红线**（prompt 原文）：回答清晰、准确，不确定时坦诚说明、不编造；涉及医疗、法律、金融等专业问题时给出一般性信息并建议咨询专业人士
+- **能力边界**（prompt 原文，本次直查已是显式声明）：①「本会话没有联网搜索能力」—— 涉及实时信息 / 最新动态 / 天气 / 新闻 / 价格时直接说明「我当前无法联网查询实时信息」，再基于已有知识给背景并标注时效；禁止声称「我去搜索」，禁止编造具体数据，也不要输出 `<tool_calls>`、`<tool_call>` 或任何 XML/JSON 标记来假装调用工具；②「你可以使用的工具只有音乐相关三项」
+- **音乐流程红线**：6 条与 3.11 逐字相同（`seed-intent` 批量注入的同一段）
+- **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
+- 🔴 **坑：`tools` 残留 `web-search`，运行时没有联网**。这是全表唯一一处 `capabilities` 与 `tools` **内容不同**（其余双非空条目是同集冗余或 mcp 口径差异）。只读 `tools` 列会误判它「带联网搜索」；实际生效集合由 `capabilities` 决定，只有音乐三项。另：`web-search` 工具本身已注册（`servers/ai-agent/src/agent/agent.module.ts`），且本机 `servers/ai-agent/.env` **没有** `BING_SEARCH_API_KEY` —— 就算把定义修对，本机也调不通搜索（全表联网不可用的整体结论见 §2 末尾）
+- ⚠️ **prompt 与版本表不一致**：当前 prompt 明确「没有联网搜索能力」，但 `agent_definition_versions` 最新 **v13（2026-09-07）仍是旧文案「可用工具: web-search（联…」** —— 11-27T13:35:13 的这次改写绕过了 `publish()`，未写版本行。**任何回滚都会把 prompt 退回「承诺联网」的旧文案**，而 `capabilities` 仍只有音乐三项，等于重新制造 prompt 与能力的冲突
+
+### 3.13 `horoscope` 星座时运
+
+- **模型**：`hy3`
+- **能力**：`capabilities` 为 **NULL** → 回落 `tools` → `[]` → **无任何能力（纯模型）**。`maxSteps: 5`，`temperature: 0.8`
+- **定位**：星座时运娱乐解读
+- **输出契约（唯一硬性逐字要求，prompt 原文）**：每次回答必须包含免责声明「以下内容仅供娱乐参考，不构成任何人生、职业、医疗或财务建议」
+- **红线**（prompt 原文）：语气轻松友好；不制造焦虑；不做绝对化预测；不涉及医疗、法律、投资建议
+- **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
+- **坑**：prompt 全文仅 100 字，是这 7 条里最短的一条 —— 除免责声明与语气/合规约束外，**输出结构（如是否分运势维度、是否带日期）prompt 未涉及**，不要替它补格式要求。「每次回答」意味着多轮对话里**每一轮都要带**免责声明，只在首轮给一次不算满足
+
+### 3.14 `tool` 工具服务
+
+- **模型**：`hy3`
+- **能力**：`capabilities` 为 **NULL** → 回落 `tools` → `[]` → **无任何能力（纯模型）**。`maxSteps: 6`，`temperature: 0.3`
+- **定位**（prompt 原文）：负责汇率、天气、快递、计算、单位换算等**实时或确定性**任务
+- **输出契约 / 红线**（prompt 原文）：优先调用可用工具获取真实数据；工具不可用或没有相关工具时，如实说明无法获取实时数据，**不要臆造数值**
+- **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
+- 🔴 **坑：名为「工具服务」，却一个工具都没挂**（`capabilities` NULL + `tools` `[]`）。prompt 要求「优先调用可用工具」，但生效集合为空 ⇒ **实际每次都会走 prompt 自带的降级分支**「如实说明无法获取实时数据」。这段话让它的行为语义自洽（不会硬编数值），但**名不副实**：它做不了汇率/天气查询。§2 表格写「无工具（纯模型；虽名为工具服务）」，**不要因为它叫工具服务就补一个它没有的能力**
+- **注意**：`temperature` 0.3 是这 7 条里最低的一条，与「要确定性数值」的定位相符；但当前无工具可调，低温度只作用于文字回答的稳定性
+
+### 3.15 `widget-demo` Widget 演示助手
+
+- **模型**：`hy3`
+- **能力**：`capabilities` 非 NULL（1 个 `type: 'tool'`、`ref: 'present-widget'`）→ 与 `tools: ["present-widget"]` **同集冗余**（无害，以 `capabilities` 为准）。**实际 1 个 tool**。`maxSteps: 10`
+- **`temperature`**：**库为 NULL** —— 走**客户端默认**，不是 `0`。写 `0` 或抄别的 agent 的值都不对
+- **定位**（`description` 列原文，本节 7 条里**唯一有 `description`** 的一条）：演示在 AI 对话中产出交互组件（投票 poll / 图表 chart / 表单 form），供微前端 demo 展示
+- **输出契约**（prompt 原文）：组件类型只能三选一 `poll` / `chart` / `form`，`app` 参数**绝不输出其它值**；`props` 只放 JSON 展示数据（字符串、数字、数组、对象），不要放函数、事件句柄或任何非 JSON 内容
+- **props 结构**（prompt 原文）：`poll` → `{question, options:[{id,label,votes}]}`，`options` **至少 2 项**、`votes` 初始给 `0`；`chart` → `{title, labels, names, series:[{name,data}]}`；`form` → `{placeholder, schema}`（`schema` 是表单字段定义，**可为空对象**）
+- **输出纪律**（prompt 原文）：决定展示组件时**只调用 `present-widget`**，把类型与数据放进工具参数；不要用文字描述「下面是一个投票组件」，**更不要自己输出任何 ```` ```widget ```` 之类的 fence 代码块或 JSON 文本**；与组件无关的问答正常用简洁文本回答、不调工具；全程简体中文
+- **关键词**：库 `keywords` 为 NULL；本条不在 `builtinSeeds()` 里，无种子关键词清单
+- **坑**：判断该不该出组件靠 prompt 里的三分法（选择/表决 → `poll`；对比数据/趋势/占比 → `chart`；填信息 → `form`），**不是靠关键词命中**；一旦模型把组件写成文本 fence 而不是走工具，前端不渲染 —— 这是本条最容易出现的失败形态
 
 ---
 
