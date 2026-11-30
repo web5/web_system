@@ -381,6 +381,12 @@ pm2 logs web-deploy-console --lines 40 --nostream
 
 ## 五、验证清单
 
+> 🔴 **探活前先取真实端口**：`pm2 jlist` 里的 `pm2_env.env.PORT` 才是进程实际绑定值
+> （web_system 端口与进程名顺序无关，**禁按常识/顺序猜** —— 曾据猜测判「11 个服务全挂」，
+> 实际是 11 个端口全猜错）。下面这段是**本机**端口，远端按 §1.1 矩阵或 `deploy_service_envs.port` 取。
+>
+> 🔴 **产物是否更新，不靠「重启成功」证明** —— 见 §4.11。
+
 ```bash
 # 端口健康（200/404 均正常，404=路由未匹配但服务在线）
 for p in 6000 6101 6002 6003 6004 6005 6006 6007 6008 6010 6011 6200; do curl -s -o /dev/null -w "$p:%{http_code} " http://127.0.0.1:$p/; done; echo
@@ -418,12 +424,35 @@ curl -s -o /dev/null -w "%{http_code}" https://local.kedouai.com/console/pipelin
 单测（用 stub 提供仓储）**测不出来**，运行时才报 `...Repository at index [N]` 且服务起不来。
 新增注入后**必须真启动一次**。
 
+### 4.11 重启 ≠ 代码生效 —— `dist/` 被 gitignore，pull 不更新产物（2026-11-30 亲历）
+
+**现象**：`git pull` 成功 → `pm2 restart` 成功 → 接口行为完全没变，**日志也没有任何报错**；
+反向也成立：以为「没生效」，其实是产物早就更新了，只是自己没看。
+
+**根因**：`pm2 jlist` 的 `pm_exec_path` 指向 **`dist/main.js`**，而 `servers/*/dist` 在 `.gitignore` 里。
+`git pull` 只改工作区源码，**不动产物** ⇒ 只重启 = 加载上一次构建的旧 JS。流水线之所以没这问题，
+是因为它带 `build` 阶段（§2.2）；手工 pull + restart 这条路径没有。
+
+**三条判据**（发版/重启后逐条过，缺一条就是假绿）：
+
+| # | 判据 | 命令 |
+|---|---|---|
+| 1 | **入口是产物不是源码** | `pm2 jlist \| python3 -c "import sys,json;[print(p['name'],p['pm2_env'].get('pm_exec_path')) for p in json.load(sys.stdin)]"` → 应为 `…/dist/main.js`；若指向 `ts-node`/`src/` 说明在跑源码，另一套判断 |
+| 2 | **产物里真有本次的新符号** | `ls -l --time-style=full-iso servers/<dir>/dist/main.js`（时间晚于本次构建）+ `grep -rl "<本次新增的函数/常量名>" servers/<dir>/dist \| head`（有命中才算进产物） |
+| 3 | **发布结论只认 verdict** | `verify_release` 返回 `verdict == verified`，且**带 `versionTag`**；🔴 `status=succeeded` 不算生效，不传 `versionTag` 的 verify 恒通过 |
+
+**正确动作**：`start` 之前先重建产物 —— `pnpm -C servers/<dir> build`（Nest 服务等价于 `npx tsc -p tsconfig.build.json`），
+再按 §4.3 / §4.6 走 `delete + start`（不用 `restart --update-env`）。
+
+**派生坑**：既然 `dist/` 不在版本库里，**git 回滚不会回滚产物** —— 回滚版本后必须同样重建一次，
+否则「回滚了但线上还是新代码」。
+
 ## 六、关键结论（设计决策）
 
 | 决策 | 理由 |
 |---|---|
 | 发布基于 git 拉取（发布目录） | 与工作区隔离，杜绝「本地未提交代码被发出去」 |
-| 全部服务跑发布目录 | 服务代码 = 已发布代码，重启即加载本次发布产物 |
+| 全部服务跑发布目录 | 服务代码 = 已发布代码，重启即加载本次发布产物；⚠️ `pm_exec_path` 指 `dist/` 且 `dist/` 被 gitignore 的服务，**手工 pull 后必须重建产物**否则重启＝跑旧码（§4.11） |
 | deploy-console 走传统发布 | 发布工具自身，流水线 restart 会自杀式中断 |
 | 其他模块走流水线 | 七阶段固化：pull/build/upload/restart/version/pointer/verify/cleanup |
 | Hook 机制 | 各模块各阶段可自定义 shell，规避删除审批 + 满足定制构建 |
