@@ -38,7 +38,7 @@
 | 🔴 **接单第一步**：「出码 / 预览码 / 二维码」还是「发 dev / 发 prod / 发布服务流水线」？**两链判链** | **发布与出码 · 接单路由卡** | [`development/发布与出码-接单路由卡.md`](./development/发布与出码-接单路由卡.md)（🔴 唯一接单入口：术语归一 → 决策表 → 动手前核对 → 完成判据 → 卡住去哪；链 A 出码 / 链 B 服务发布合一，判不准停手问人） |
 | **怎么发布 / 上线 / 让代码在 dev·prod 生效** | `web-system-deploy` skill | `~/skills/web-system-deploy/SKILL.md`（**§一「路由：先判模块，再选调用方式」**，2026-11-20 订正旧写「§怎么选调用方式」为节名失联）；🔴 **后端 10 服务与前端 `admin`/`portal` 都走同一 MCP 流水线**（2026-11-04 订正）：后端推荐 `publish.sh`（封装 prod 闸门），前端常用 tools/call，`deploy-console` 自身永远手动；预演 `bash ~/skills/web-system-deploy/scripts/publish.sh plan dev <svc>` |
 | **开发维护知识库全貌 / 怎么保证 AI 不跑偏** | 知识库拓扑总图 | [`知识库拓扑.md`](./知识库拓扑.md)（五层载体 / 注入链 / 门禁 / 禁止路径 / 冲突优先级 / 已知缺口）；图片版 `architecture/知识库拓扑.svg`，由 `scripts/gen-kb-topology.mjs` 生成，**禁手改 SVG** |
-| 回滚 / 灰度 / 查线上版本 / 发布后验证 | 同上 | `publish.sh rollback\|status <svc>`；判据只看 `verify_release` 的 `verdict` |
+| 回滚 / 灰度 / 查线上版本 / 发布后验证 | 同上 | `publish.sh rollback\|status <svc>`；判据只看 `verify_release` 的 `verdict=verified`（🔴 `status=succeeded` ≠ 生效；不传 `versionTag` = 恒通过的假验证）。⚠️ **重启 ≠ 代码生效**（`pm_exec_path` 指 `dist/` 且 `dist/` 被 gitignore）与「探活先取真实 PORT」三条判据见 [`development/local-release-runbook.md`](./development/local-release-runbook.md) §4.11 |
 | 发布通道为什么这么分 / 平台侧语义 | 工程总入口 | `README.md` §7.1 |
 | **架构与部署现状总览** | 系统平台架构与部署总览 | [`architecture/system-overview.md`](./architecture/system-overview.md) |
 | 架构图 / 流程图（生成物） | 同上 §图示入口 | `architecture/*-diagrams.html`；**改图改脚本重跑，禁手改 SVG/HTML** |
