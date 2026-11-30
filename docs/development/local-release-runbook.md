@@ -383,7 +383,13 @@ pm2 logs web-deploy-console --lines 40 --nostream
 
 > 🔴 **探活前先取真实端口**：`pm2 jlist` 里的 `pm2_env.env.PORT` 才是进程实际绑定值
 > （web_system 端口与进程名顺序无关，**禁按常识/顺序猜** —— 曾据猜测判「11 个服务全挂」，
-> 实际是 11 个端口全猜错）。下面这段是**本机**端口，远端按 §1.1 矩阵或 `deploy_service_envs.port` 取。
+> 实际是 11 个端口全猜错）。取法：
+> `pm2 jlist | python3 -c "import sys,json;[print(p['name'],p['pm2_env'].get('env',{}).get('PORT')) for p in json.load(sys.stdin)]"`
+>
+> ⚠️ 下面这段是**本机配置值**（与 §1.1 / `ecosystem.apps.cjs` 对齐），**不等于**进程实际绑定值：
+> 2026-11-30 实测本机 `web-gateway` 的 `pm2_env.env.PORT=8180`、`lsof` 只有 8180 在听
+> ⇒ 照抄下面的 `6000` 会探出 `000`，误判「gateway 挂了」（`curl 127.0.0.1:8180/` 才 200）。
+> **列表只当待探清单，端口归属以 `pm2 jlist` 为准**；远端按 §1.1 矩阵或 `deploy_service_envs.port` 取。
 >
 > 🔴 **产物是否更新，不靠「重启成功」证明** —— 见 §4.11。
 
@@ -438,7 +444,7 @@ curl -s -o /dev/null -w "%{http_code}" https://local.kedouai.com/console/pipelin
 | # | 判据 | 命令 |
 |---|---|---|
 | 1 | **入口是产物不是源码** | `pm2 jlist \| python3 -c "import sys,json;[print(p['name'],p['pm2_env'].get('pm_exec_path')) for p in json.load(sys.stdin)]"` → 应为 `…/dist/main.js`；若指向 `ts-node`/`src/` 说明在跑源码，另一套判断 |
-| 2 | **产物里真有本次的新符号** | `ls -l --time-style=full-iso servers/<dir>/dist/main.js`（时间晚于本次构建）+ `grep -rl "<本次新增的函数/常量名>" servers/<dir>/dist \| head`（有命中才算进产物） |
+| 2 | **产物里真有本次的新符号** | `ls -lT servers/<dir>/dist/<本次改动对应的>.js`（macOS；GNU 用 `--time-style=full-iso`）—— 时间须晚于本次构建，**别只看 `dist/main.js`**（增量 `tsc` 不重写未变的 `main.js`，会把真生效误判成没生效）+ `grep -rl --include='*.js' "<本次新增的函数/常量名>" servers/<dir>/dist \| head`（有命中才算进产物；**必须带 `--include='*.js'`**，否则 `.map` / `tsconfig.tsbuildinfo` 也会命中 —— 新符号若同名于新文件名，`.tsbuildinfo` 里就有，等于自己给自己发假绿） |
 | 3 | **发布结论只认 verdict** | `verify_release` 返回 `verdict == verified`，且**带 `versionTag`**；🔴 `status=succeeded` 不算生效，不传 `versionTag` 的 verify 恒通过 |
 
 **正确动作**：`start` 之前先重建产物 —— `pnpm -C servers/<dir> build`（Nest 服务等价于 `npx tsc -p tsconfig.build.json`），
