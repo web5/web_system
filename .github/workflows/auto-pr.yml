@@ -75,6 +75,37 @@ jobs:
                 id state autoMergeRequest { enabledAt mergeMethod } } } }`;
             const enableAutoMerge = async (num) => {
               try {
+                // ── 档 3 · 路径收窄（2026-11-30）────────────────────────────────
+                // 受保护路径的 PR 不挂自动合入，须人工合。清单与判据同 auto-merge.yml
+                //（workflow 之间无法共享 JS 模块，只能留同值副本，两处必须同步）。
+                // 🔴 改这个清单需同时更新 07 号方案文档（07-auto-merge治理方案.md）。
+                // 本文件也必须挡：本函数在「建 PR 的同一步」就挂 auto-merge（#752 实测 +2 秒），
+                // 比 auto-merge.yml 的 pull_request 事件更早 —— 只挡那边等于没挡。
+                const PROTECTED_PATH_PREFIXES = ['docs/', 'specs/', 'scripts/', '.github/', 'agents/'];
+                let changed = [];
+                try {
+                  for (let page = 1; page <= 10; page += 1) {
+                    const { data } = await github.rest.pulls.listFiles({
+                      owner, repo, pull_number: num, per_page: 100, page,
+                    });
+                    changed.push(...((data || []).map((f) => f && f.filename).filter(Boolean)));
+                    if (!data || data.length < 100) break;
+                  }
+                } catch (e) {
+                  // 读不到就**不挂**（少挂无害：auto-merge.yml 会重试并负责判红），
+                  // 绝不因为读失败就把受保护路径的 PR 挂上。
+                  core.warning(`PR #${num} 读改动文件失败，本次不挂自动合入（交 auto-merge.yml 重试）：${e.message}`);
+                  return;
+                }
+                const hits = changed.filter((f) =>
+                  PROTECTED_PATH_PREFIXES.some((pre) => String(f || '').startsWith(pre)));
+                if (hits.length > 0) {
+                  console.log(
+                    `PR #${num} 命中受保护路径（${hits.slice(0, 5).join(', ')}），按档 3 不挂自动合入，需人工合并`,
+                  );
+                  return;
+                }
+
                 const got = await github.graphql(AM_QUERY, { owner, repo, num });
                 const pull = got.repository.pullRequest;
                 if (!pull) throw new Error(`读不到 PR #${num}`);
