@@ -3,7 +3,11 @@ import { AgentRegistry, ClientRegistry, Hy3Client, TokenHubClient } from '@kedou
 import { Repository } from 'typeorm';
 import { IntentService } from './intent/intent.service';
 import { AgentConversation } from './memory/agent-conversation.entity';
-import { BUILTIN_TOKENHUB_MODELS, ModelCatalogService } from './model-catalog.service';
+import {
+  BUILTIN_TOKENHUB_MODELS,
+  ModelCatalogService,
+  describeSyncError,
+} from './model-catalog.service';
 
 describe('ModelCatalogService 与意图分类默认模型', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -70,5 +74,83 @@ describe('ModelCatalogService 与意图分类默认模型', () => {
       });
       expect(() => clients.get('deepseek/deepseek-flash')).toThrow('未注册');
     }
+  });
+});
+
+/**
+ * 回归：字典拉取失败时日志只打 `message`。
+ *
+ * `fetch failed` 这种 TypeError 的**真正原因在 cause 里**（ECONNREFUSED / ETIMEDOUT /
+ * ECONNRESET / 超时），只打 message 等于「知道失败了、不知道为什么」，根因定不了
+ * （2026-11 事故 59 小时 111 次拉取失败就是这么熬过来的）。
+ * 判据：message + cause + code 都要出现，且**绝不**出现无意义的 `[object Object]`。
+ */
+describe('describeSyncError（字典拉取失败日志必须带 cause / code）', () => {
+  it('TypeError: fetch failed + cause 带 ECONNREFUSED → 三要素齐全', () => {
+    const cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:6004'), {
+      code: 'ECONNREFUSED',
+    });
+    // tsconfig target=ES2021，lib 里没有 ErrorOptions（ES2022），故用 Object.assign
+    // 挂 cause —— 运行时与 `new TypeError(msg, { cause })` 完全等价。
+    const err = Object.assign(new TypeError('fetch failed'), { cause });
+
+    const text = describeSyncError(err);
+
+    expect(text).toContain('fetch failed');
+    expect(text).toContain('ECONNREFUSED');
+    expect(text).toContain('connect ECONNREFUSED 127.0.0.1:6004');
+    expect(text).not.toContain('[object Object]');
+  });
+
+  it('undici 的 AggregateError（cause.errors 里才是真 code）→ 内层 code 也要出来', () => {
+    const inner = Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    const agg = Object.assign(new AggregateError([inner], 'aggregate connect failed'), {
+      code: 'ETIMEDOUT',
+    });
+    const err = Object.assign(new TypeError('fetch failed'), { cause: agg });
+
+    const text = describeSyncError(err);
+
+    expect(text).toContain('fetch failed');
+    expect(text).toContain('ETIMEDOUT');
+    expect(text).toContain('aggregate connect failed');
+    expect(text).not.toContain('[object Object]');
+  });
+
+  it('cause 是字符串 → 原样输出（不许丢、不许拼成 [object Object]）', () => {
+    const err = new Error('dictionary unavailable');
+    (err as Error & { cause?: unknown }).cause = 'socket hang up';
+
+    const text = describeSyncError(err);
+
+    expect(text).toContain('dictionary unavailable');
+    expect(text).toContain('socket hang up');
+    expect(text).not.toContain('[object Object]');
+  });
+
+  it('没有 cause → 不硬塞 cause= 空串，也不报错', () => {
+    const text = describeSyncError(new Error('status=503'));
+
+    expect(text).toContain('status=503');
+    expect(text).not.toContain('cause=');
+    expect(text).not.toContain('[object Object]');
+  });
+
+  it('超时（DOMException name=TimeoutError）→ 名字要看得出来是超时', () => {
+    const timeout = new Error('The operation was aborted due to timeout');
+    timeout.name = 'TimeoutError';
+
+    expect(describeSyncError(timeout)).toContain('TimeoutError');
+  });
+
+  it('脏入参（null / 字符串 / 循环引用对象）→ 不抛错、不产出 [object Object]', () => {
+    expect(describeSyncError(null)).not.toContain('[object Object]');
+    expect(describeSyncError('boom')).toContain('boom');
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const text = describeSyncError(circular);
+    expect(text).not.toContain('[object Object]');
+    expect(text.length).toBeGreaterThan(0);
   });
 });

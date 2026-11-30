@@ -36,6 +36,100 @@ export interface ModelCatalogState {
   lastSyncAt: string | null;
 }
 
+/**
+ * 把字典拉取的异常渲染成一行可定位的日志文本。
+ *
+ * 为什么要单独抽：Node 的 `fetch` 失败时抛的 `TypeError` 的 `message` **恒为**
+ * `fetch failed`，真正原因在 `error.cause` 里（`ECONNREFUSED` / `ETIMEDOUT` /
+ * `ECONNRESET` / 超时）。只打 `message` 等于「知道失败了、不知道为什么」——
+ * 2026-11-30 实测 59 小时 111 次拉取失败、两次各约 17 分钟的长窗口，就是这么熬的。
+ *
+ * 取值口径（白名单式，不做整对象倾倒）：
+ * - `name`（如 `TimeoutError`）/ `message` / `code` / `cause.errors[]`；
+ * - `cause` 是字符串时原样输出，`null`/`undefined` 时**不输出 `cause=` 空串**；
+ * - 🔴 任何输入都不得产出 `[object Object]`（含裸对象、循环引用对象）。
+ *
+ * 本函数只负责**渲染**，不参与降级决策：拉取失败仍然只 WARN 并回落，
+ * 绝不因为日志改好了就把异常抛出去。
+ */
+export function describeSyncError(e: unknown): string {
+  if (e == null) return '未知错误（无异常对象）';
+  if (typeof e === 'string') return e;
+
+  const err = e as { name?: unknown; message?: unknown; code?: unknown; cause?: unknown };
+  const name = typeof err.name === 'string' ? err.name : '';
+  const message = typeof err.message === 'string' ? err.message : '';
+
+  let head = message || safeStringify(e);
+  // `TimeoutError` 这类名字本身携带语义（message 里没有），补上前缀便于检索。
+  // `Error` / `TypeError` 是默认名，前缀只会增加噪音，跳过。
+  if (name && name !== 'Error' && name !== 'TypeError' && !head.includes(name)) {
+    head = `${name}: ${head}`;
+  }
+
+  const details: string[] = [];
+  collectCause(err.cause, details, 0);
+
+  let text = head;
+  if (details.length) text += `；cause=${details.join(' ← ')}`;
+  if (typeof err.code === 'string' && err.code && !text.includes(err.code)) {
+    text += `；code=${err.code}`;
+  }
+  return text;
+}
+
+/**
+ * 递归收集 cause 链（含 undici 的 `AggregateError.errors[]`）的可读描述。
+ * 限深 3 层：够穿透 `fetch → socket → 内层`，又不会在畸形对象上打转。
+ */
+function collectCause(cause: unknown, out: string[], depth: number): void {
+  if (cause == null || depth > 3) return;
+  if (typeof cause === 'string') {
+    if (cause.trim()) out.push(cause.trim());
+    return;
+  }
+  const c = cause as {
+    name?: unknown;
+    message?: unknown;
+    code?: unknown;
+    errors?: unknown;
+    cause?: unknown;
+  };
+  if (typeof c.message === 'string' && c.message) {
+    const name = typeof c.name === 'string' ? c.name : '';
+    let line =
+      name && name !== 'Error' && name !== 'TypeError' && !c.message.includes(name)
+        ? `${name}: ${c.message}`
+        : c.message;
+    if (typeof c.code === 'string' && c.code && !line.includes(c.code)) {
+      line += ` (code=${c.code})`;
+    }
+    out.push(line);
+  } else {
+    const line = safeStringify(cause);
+    if (line) out.push(line);
+  }
+  // undici 把多个底层错误塞进 AggregateError.errors，真实错误码常在里面
+  if (Array.isArray(c.errors)) {
+    for (const inner of c.errors) collectCause(inner, out, depth + 1);
+  }
+  if (c.cause != null) collectCause(c.cause, out, depth + 1);
+}
+
+/** 安全字符串化：绝不返回 `[object Object]`，循环引用退化为一句可读提示 */
+function safeStringify(v: unknown): string {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  const o = v as { message?: unknown };
+  if (typeof o.message === 'string' && o.message) return o.message;
+  try {
+    return JSON.stringify(v) ?? '';
+  } catch {
+    return '[不可序列化的异常对象]';
+  }
+}
+
 /** 把逗号分隔的模型配置解析成去重后的数组 */
 function parseModelList(raw: string | undefined): string[] {
   const seen = new Set<string>();
@@ -124,7 +218,8 @@ export class ModelCatalogService {
       }
       this.logger.warn(`字典 ${this.dictCode} 无启用项，回落至 TOKENHUB_MODELS`);
     } catch (e) {
-      this.logger.warn(`字典拉取失败（${(e as Error).message}），回落至 TOKENHUB_MODELS`);
+      // 只增强日志可定位性；降级行为保持不变（仍然 WARN + 回落，绝不抛出去）。
+      this.logger.warn(`字典拉取失败（${describeSyncError(e)}），回落至 TOKENHUB_MODELS`);
     }
 
     const envModels = parseModelList(this.configService.get<string>('TOKENHUB_MODELS'));

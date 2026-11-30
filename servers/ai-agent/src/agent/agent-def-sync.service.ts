@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   AgentRegistry,
@@ -11,6 +11,8 @@ import {
   ThinkingOption,
 } from '@kedouai/agent-core';
 import { McpService } from '../mcp/mcp.service';
+import { diffUncoveredModels } from './model-coverage';
+import { BUILTIN_TOKENHUB_MODELS, ModelCatalogService } from './model-catalog.service';
 
 /**
  * 需要 collectionId 入参的 knowledge 工具（按集合操作 → 必须显式绑定集合）。
@@ -25,6 +27,16 @@ export const KNOWLEDGE_COLLECTION_SCOPED_TOOLS = new Set([
   'knowledge_ingest',
   'knowledge_delete',
 ]);
+
+/** 逗号分隔的 model 配置 → 去重后的数组（与 model-catalog 的解析口径一致） */
+function splitModelIds(raw: string | undefined): string[] {
+  const seen = new Set<string>();
+  for (const item of (raw || '').split(',')) {
+    const v = item.trim();
+    if (v) seen.add(v);
+  }
+  return [...seen];
+}
 
 /**
  * Agent 定义同步器（一期）
@@ -49,8 +61,12 @@ export class AgentDefSyncService {
   private started = false;
   /** 「MCP 网关未配置」告警只打一次，避免每个 agent 定义轮询时刷屏 */
   private mcpUnavailableWarned = false;
-  /** 已告警过的 `agentId:model`（同一条只报一次；修好后自动移出） */
-  private readonly warnedModels = new Set<string>();
+  /**
+   * 上次已告警的缺口集合签名（`missing.join(',')`）。
+   * 同一缺口只报一次（30s 轮询否则刷屏）；缺口集合变化或消失后清空，让复发能再报。
+   * 取代原按 `agentId:model` 逐条去重的 `warnedModels`——聚合告警下逐条 key 没有意义。
+   */
+  private warnedCoverageSignature: string | null = null;
 
   constructor(
     private readonly configService: ConfigService,
@@ -58,6 +74,8 @@ export class AgentDefSyncService {
     private readonly toolRegistry: ToolRegistry,
     private readonly mcpService: McpService,
     private readonly clientRegistry: ClientRegistry,
+    /** 仅用于读取「当前生效来源 db|env|builtin」措辞；缺失时判据照常工作 */
+    @Optional() private readonly modelCatalog?: ModelCatalogService,
   ) {
     const base = this.configService.get<string>('AI_SERVICE_URL', 'http://localhost:6003');
     this.endpoint = `${base.replace(/\/$/, '')}/internal/agent-definitions`;
@@ -97,14 +115,18 @@ export class AgentDefSyncService {
         return;
       }
       let updated = 0;
+      const defs: AgentDefinition[] = [];
       for (const row of rows) {
         const def = this.toAgentDefinition(row);
         if (!def) continue;
         this.agentRegistry.upsert(def);
         this.registerMcpCapabilities(def);
-        this.assertModelRegistered(def);
+        defs.push(def);
         updated++;
       }
+      // 覆盖判据必须看「全部引用 × 生效清单」的全景，所以放在循环之后统一判一次，
+      // 而不是每个 def 判一次（逐条判不出「清单缺项 vs 引用写错」）。
+      this.assertCatalogCoverage(defs);
       if (updated > 0) {
         this.logger.log(`Agent 定义同步完成，覆盖 ${updated} 个`);
       }
@@ -114,30 +136,75 @@ export class AgentDefSyncService {
   }
 
   /**
-   * 定义里的 `model` 必须**逐字**命中 ClientRegistry 的注册键。
+   * 跨层覆盖判据：agent 引用的 model 是否真的落在**当前生效清单**里。
    *
-   * 为什么必须显式校验：注册键来自 `BUILTIN_TOKENHUB_MODELS` / `TOKENHUB_MODELS`
-   * 及最高优先级的 DB 字典；后台里填写的另一个网关别名未必已注册。
-   * 两者不一致时 `getOrFallback` **不抛错**，
-   * 只会静默回退到 hy3 —— 线上表现为「agent 徽标正确、但模型悄悄换了、偶尔兜底」，
-   * 2026-10-08 的路由事故就是这样藏了整轮对话（靠 ClientRegistry 的 warn 才捞出来）。
+   * 为什么不能沿用逐条 `assertModelRegistered`（2026-11-30 实测教训）：
+   * 逐条判定只能回答「这个 key 在注册表里吗」，答不上「**为什么不在**」。
+   * 于是 59 小时里攒下 125 条措辞像「某个 agent 配错了 model」的 ERROR，
+   * 而真因是**当前生效清单缺项**——兜底链第 2 级只配了 2 项、缺 deepseek-v4-flash，
+   * 且「第 2 级有值就不再往第 3 级走」，于是永远缺。校验点（引用 vs 注册表）与
+   * 清单来源（DB/env/builtin）不在同一层，是分层断裂。
    *
-   * 每个 `agentId:model` 只告警一次（30s 轮询否则会刷屏）；改对后自动移出告警集。
+   * 本方法把「生效清单」与「全部引用」一次性对齐，并**把原因分两类**写进同一条日志：
+   * ① agent 引用了任何一级清单里都不存在的 id（定义写错，去改 agent）；
+   * ② 该 id 在配置级候选里存在、却没进当前生效清单（清单来源/优先级问题）。
    */
-  private assertModelRegistered(def: AgentDefinition): void {
-    const model = String(def.model || '');
-    if (!model) return;
-    const key = `${def.id}:${model}`;
-    const registered = new Set(this.clientRegistry.listModels().map((m) => m.id));
-    if (registered.has(model)) {
-      this.warnedModels.delete(key);
+  private assertCatalogCoverage(defs: AgentDefinition[]): void {
+    // 生效清单 = 注册表里**全部**已注册 key，而不是 catalog.getState().models。
+    // 🔴 hy3 由 Hy3Client 单独注册、刻意不在字典 / TOKENHUB_MODELS / BUILTIN 任何一级
+    // 清单里（设计如此，apply() 还会把混进清单的 hy3 剔掉以免覆盖 Hy3Client）。
+    // 若拿清单当基准，所有引用 hy3 的 agent 都会被误报成缺口 → 每 30s 一条假 ERROR。
+    // 注册表 key 与 `get()` / `getOrFallback()` 的查找语义严格同义：查得到才算覆盖。
+    const registeredModels = this.clientRegistry.listModels().map((m) => m.id);
+
+    // 首轮就绪判断：catalog 首次同步是异步的（module 里 `void sync()`），且本服务
+    // start() 排在它之前。此时 registry 还是启动初值（env/内置），据此报缺口是纯噪音。
+    const state = this.modelCatalog ? this.modelCatalog.getState() : null;
+    if (state && state.lastSyncAt == null) return;
+
+    const missing = diffUncoveredModels(
+      registeredModels,
+      defs.map((d) => d.model),
+    );
+    if (!missing.length) {
+      // 缺口消失 → 允许下次复发时重新告警
+      this.warnedCoverageSignature = null;
       return;
     }
-    if (this.warnedModels.has(key)) return;
-    this.warnedModels.add(key);
+    const signature = missing.join(',');
+    if (this.warnedCoverageSignature === signature) return;
+    this.warnedCoverageSignature = signature;
+
+    const missingSet = new Set(missing);
+    const affectedAgents = defs.filter((d) => missingSet.has(String(d.model || '').trim())).length;
+
+    // 原因分类基准 = 配置级候选（代码内置 ∪ env）。出现在这里但没进生效清单 =
+    // 清单来源问题；完全不在这里 = agent 引用了不存在的 model。
+    const configured = new Set([
+      ...splitModelIds(BUILTIN_TOKENHUB_MODELS),
+      ...splitModelIds(this.configService.get<string>('TOKENHUB_MODELS')),
+    ]);
+    const unknownRef = missing.filter((m) => !configured.has(m));
+    const catalogGap = missing.filter((m) => configured.has(m));
+    const reasons: string[] = [];
+    if (unknownRef.length) {
+      reasons.push(
+        `① 「agent 引用了不存在的 model」=[${unknownRef.join(', ')}]` +
+          `（该 id 在字典/TOKENHUB_MODELS/内置清单里都不存在，请改 agent 定义）`,
+      );
+    }
+    if (catalogGap.length) {
+      reasons.push(
+        `② 「当前生效清单缺该 model」=[${catalogGap.join(', ')}]` +
+          `（配置里存在但未生效，查模型清单一/二/三级来源与优先级）`,
+      );
+    }
+
     this.logger.error(
-      `Agent「${def.id}」的 model 未注册，运行期会静默回退 hy3：model=${model}；` +
-        `已注册=[${[...registered].join(', ')}]`,
+      `Agent 模型未注册（跨层覆盖判据）：${affectedAgents} 个 agent 受影响、` +
+        `缺失 ${missing.length} 个 model，运行期会静默回退 hy3。` +
+        `当前来源=${state?.source ?? 'unknown'}；缺失=[${missing.join(', ')}]；` +
+        `已注册=[${registeredModels.join(', ')}]；原因分类：${reasons.join('；')}`,
     );
   }
 
