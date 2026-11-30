@@ -1,5 +1,7 @@
 # AI 应用清单（agent_definitions）
 
+> 开关：CHANGELOG=off · HISTORY_NOTE=off · FAQ_KEEP=on
+
 > **这份文档是干什么的**
 > 回答一个问题：**线上到底有哪些 AI 应用**。
 > 架构讨论、方案设计、写代码举例时，请以本文列出的应用为准。
@@ -44,7 +46,7 @@ AI 能力        → 该行的 capabilities / tools 字段（CapabilityRef 引�
 | 口径 | kedou-dev（线上） | kedou-prod（线上） | 本机 |
 | --- | --- | --- | --- |
 | `agent_definitions` 表内行数 | **8** | **8** | **14** |
-| 已发布可用（`status='published'` 且 `published_at` 非空） | **8** | **7** | 本次未统计 |
+| 已发布可用（`status='published'` 且 `enabled=1`，见 §2.1） | **8** | **7** | 本次未统计 |
 
 prod 比 dev 少的那一条是 `general`：`status='draft'` 且 `published_at=NULL`。
 
@@ -86,6 +88,22 @@ prod 比 dev 少的那一条是 `general`：`status='draft'` 且 `published_at=N
 > - 🔴 **全表 14 条没有任何一条实际生效 `web-search`**，且本机 / dev / prod 三环境 `.env` 都没有搜索服务凭据（`BING_SEARCH_API_KEY` 等），所以**联网搜索当前整体不可用**，不是单个 agent 的配置问题。
 
 其中 `translate` / `contract-risk` / `general` 是用户最常提到的三个，也是**外部自动化任务之外**的代表性应用。
+
+### 2.1 「已发布可用」的唯一口径
+
+**定论**：「已发布可用」= `status='published' AND enabled=1`，**与 `agent_definition_versions` 有无版本行无关**。
+
+```sql
+SELECT * FROM agent_definitions
+ WHERE status = 'published' AND enabled = 1 AND deleted_at IS NULL;
+```
+
+- **代码位置**：`servers/ai-service/src/agent-def/agent-def.service.ts:303` —— `getPublished()` 写的就是 `defRepo.find({ where: { status: 'published', enabled: true } })`。`deleted_at IS NULL` **不是手写的**：实体继承 `AbstractEntity` 的 `@DeleteDateColumn`，TypeORM 对 `find()` 自动附加（`remove()` 走物理删除，该列目前恒 NULL，但过滤条件照样生效）。
+- **唯一出口**：`GET /internal/agent-definitions`（`agent-def/agent-def.internal.controller.ts:18`，ai-service :6003）。gateway **不代理** `/internal/*`，只有内网 / 服务间可达；ai-agent 与 ai-service 各自的 `agent-def-sync.service.ts` 每 30s 拉一次，覆盖本地 `AgentRegistry`。全仓仅此一处判定可用性，**没有任何一处 join `agent_definition_versions`**。
+- **为什么不是「有版本行」**：`music` 是 `status='published'` + `enabled=1` + `published_at` 有值，但 `agent_definition_versions` **0 行** —— 它由 `scripts/seed-music-agent.sql:38`（带 `ON DUPLICATE KEY UPDATE ... status='published'`）直连 SQL 写入，绕过 `publish()`，因此不写版本行。按「有版本行」算会漏掉它（dev 7 / prod 6），该口径不成立。
+- **`published_at` 不参与判定**：代码里没有任何一处按 `published_at` 过滤。它与 `status` 在 `publish()` / `rollback()` / `seed()` 里恒同进同退，但 `enabled` 与它**正交**（`setEnabled()` 不动 `status` / `published_at`），所以「`published_at` 非空」不能替代本口径。
+- **实测数**（2026-11-30 只读直查）：dev **8** / prod **7**；本机未取数（2026-11-27 只统计过表内行数 14）。
+- 🔴 **改口径必须同步三处**：本节 + 台账 `#9300` + 看板/统计取数脚本。只改一处必然漂移。
 
 
 ---
