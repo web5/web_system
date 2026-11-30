@@ -385,3 +385,5 @@ SELECT name, model FROM agent_definitions
 | `specs/llm-models-unify/` | 模型信息收编到字典的设计 |
 
 **能力来源**：`servers/mcp-gateway/src/mcp/entities/`（MCP 模块与工具）、`servers/ai-service/src/skill/`（技能库）、`servers/knowledge-service/src/knowledge/`（RAG）。
+
+<!-- probe-b -->
