@@ -158,6 +158,43 @@ jobs:
             // 单行写法便于变异测试精确定位（WF_MUTATE 按整行匹配）。
             const isUnstable = (e) => { const es = errList(e); return es.length > 0 && es.every((s) => /unstable status/i.test(s)); };
 
+            // ══════════════════════════════════════════════════════════════════
+            // 档 3 · 路径收窄（2026-11-30）：受保护路径的 PR **不挂**自动合入
+            //
+            // 为什么需要：本 workflow 此前对任何非草稿 PR 默认挂 auto-merge，三条触发路径
+            // （pull_request / workflow_run:quality-gate / push:master）都能在**人工确认前**
+            // 把 PR 推到合并线。实测两起事故：
+            //   · #750 —— 盲测报告 14:06 落盘，PR 已于 14:02:04 自动合并：闸门被时序旁路，
+            //     5 处 FAIL 直接进了 master；
+            //   · #752 —— push 后 4 秒建出非草稿 PR、2 秒挂上 MERGE，唯一逃生口是事后
+            //     `gh pr merge --disable-auto` + `no-automerge` 标签。
+            // 判据：流程 / 文档 / 脚本类改动必须**人工合**。理由是「机器能验过」≠「语义正确」，
+            // 这几类路径恰恰是闸门本身要被审的对象（改 workflow = 改闸门）。
+            //
+            // 🔴 改这个清单需同时更新 07 号方案文档：
+            //    ~/AiWorkspace/30-任务产物/2026-11-30-§3补齐7条agent详情/07-auto-merge治理方案.md
+            // ⚠️ auto-pr.yml 里有一份**同值副本**（workflow 之间无法共享 JS 模块），两处必须同步。
+            const PROTECTED_PATH_PREFIXES = ['docs/', 'specs/', 'scripts/', '.github/', 'agents/'];
+
+            // 前缀匹配，不是 substring：'docs/x.md' 命中 'docs/'；根目录 'docs.md' **不**命中。
+            const isProtectedFile = (p) =>
+              PROTECTED_PATH_PREFIXES.some((pre) => String(p || '').startsWith(pre));
+
+            // 取 PR 改动文件列表（分页到 1000 个；本仓库远达不到，留上限只为防死循环）。
+            // 🔴 读失败**不吞**，抛给外层 setFailed：宁可误红，也不静默放行 ——
+            //    放行等于给受保护路径开了自动合并的口子（与 #396「宁可误红不可静默不合」同向）。
+            const listChangedFiles = async (num) => {
+              const out = [];
+              for (let page = 1; page <= 10; page += 1) {
+                const { data } = await github.rest.pulls.listFiles({
+                  owner, repo, pull_number: num, per_page: 100, page,
+                });
+                out.push(...((data || []).map((f) => f && f.filename).filter(Boolean)));
+                if (!data || data.length < 100) break;
+              }
+              return out;
+            };
+
             const enableOne = async (num) => {
               const read = async () =>
                 (await github.graphql(AM_QUERY, { owner, repo, num })).repository.pullRequest;
@@ -166,6 +203,22 @@ jobs:
               if (!pr) { console.log(`读不到 PR #${num}`); return; }
               if (pr.state !== 'OPEN') {
                 console.log(`PR #${num} 当前是 ${pr.state}，无需挂自动合入`);
+                return;
+              }
+              // 🔴 档 3 · 路径收窄（2026-11-30）：受保护路径 → **直接 return**
+              //    （不挂、不打标签、不重试）。
+              // 必须放在任何 enable 动作之前，且必须写在 enableOne 里 —— 三条触发路径
+              // （pull_request / workflow_run / push:master）共用本函数；只改某一个 trigger，
+              // 另两条照样能把同一个 PR 推上合并线。
+              // 判据用 PR 的 changed files 做**前缀匹配**，不用分支名 / 标题（改个名字就能绕过）。
+              const changed = await listChangedFiles(num);
+              const hits = changed.filter(isProtectedFile);
+              if (hits.length > 0) {
+                core.notice(
+                  `PR #${num} 命中受保护路径（${hits.slice(0, 5).join(', ')}` +
+                  `${hits.length > 5 ? ` 等 ${hits.length} 个文件` : ''}），` +
+                  `按档 3 不挂自动合入 —— 需人工 review 后手动合并`,
+                );
                 return;
               }
               // 逃生口逐条复核：workflow_run 路径没有 pull_request payload，必须从 PR 本体读。
