@@ -358,6 +358,11 @@ function runEnable(
     headRefName = 'chore/999-x',
     unstableTimes = 0, // 前 N 次 mutation 抛「unstable status」；超过后成功
     mutationError = null, // mutation 抛的非时序错误（真失败）
+    // 档 3（2026-11-30）路径收窄用到的 PR 改动文件列表。
+    // 默认给**非受保护路径**：既有用例的原语义是「该挂上就挂上」，默认值不能把它们
+    // 变成「命中受保护路径 → 直接 return」。要测受保护路径传 ['docs/x.md', ...]。
+    changedFiles = ['src/app.ts', 'src/util.ts'],
+    listFilesError = null, // 显式注入 listFiles 读失败（两个 workflow 对此的处置相反：见下方断言）
   } = {},
 ) {
   const st = {
@@ -368,6 +373,7 @@ function runEnable(
     warnings: [],
     notices: [],
     logs: [],
+    fileListCalls: [], // 记下 per_page/page，分页行为可被断言
   };
   const pr = {
     id: 'PR_node_1',
@@ -400,6 +406,24 @@ function runEnable(
         create: async () => ({
           data: { number: 1001, id: 1, node_id: 'PR_node_1', html_url: 'https://example/1001' },
         }),
+        // 档 3（2026-11-30）新增：auto-merge.yml 的 listChangedFiles() 与 auto-pr.yml
+        // 里的同值副本都调 rest.pulls.listFiles。本 harness 原来没有这一块 ——
+        // 于是 12 个 behave 用例集体红成 `github.rest.pulls.listFiles is not a function`
+        // （是**替身缺一块**，不是断言写错，所以补 mock 而不是改断言）。
+        //
+        // 必须**真按 per_page/page 切片**，不能恒返回同一页：两个调用点都是
+        //   for (page = 1; page <= 10; page += 1) { ...; if (data.length < 100) break; }
+        // 的循环。恒返回同一页会让 data.length 永远 === 100 → 循环跑满 10 次（多问 9 次
+        // API），眼下只是浪费；但这种替身一旦被别处「按页读到空为止」的写法复用，就是死循环。
+        // 按真 API 语义切片（第 n 页 = [ (n-1)*per_page, n*per_page )），调用方的
+        // 终止条件才有意义。
+        listFiles: async ({ per_page = 30, page = 1 } = {}) => {
+          st.fileListCalls.push({ per_page, page });
+          if (listFilesError) throw listFilesError;
+          const from = (page - 1) * per_page;
+          const slice = changedFiles.slice(from, from + per_page);
+          return { data: slice.map((filename) => ({ filename })) };
+        },
       },
       repos: { compareCommits: async () => ({ data: { commits: [{ commit: { message: 'test commit' } }] } }) },
       issues: { get: async () => ({ data: { state: 'open', pull_request: undefined } }) },
