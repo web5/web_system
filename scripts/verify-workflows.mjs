@@ -757,32 +757,40 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
     // **没有任何常驻断言**：既有 behave 用例的 changedFiles 全走 runEnable 的默认值
     // ['src/app.ts','src/util.ts']（非受保护路径），于是「判据被删掉」与「判据生效」
     // 在输出上长得完全一样 —— 摘掉 isProtectedFile 调用，57 项照样全绿。
-    // 下面三条把它钉住：分页（第 2 页才出现受保护文件）+ 根级 *.md 正向 + 收窄反证。
+    // 下面三条把它钉住：分页（第 3 页才出现受保护文件）+ 根级 *.md 正向 + 收窄反证。
 
-    // C1 · 分页：受保护文件只在**第 2 页**出现 → 判据必须扫完所有页，仍然拒挂。
-    // 一条用例同时锁两件事，因为只锁其中一件都会漏：
+    // C1 · 分页：受保护文件只在**第 3 页**出现 → 判据必须扫完所有页，仍然拒挂。
+    // 一条用例同时锁三件事，因为只锁其中一件都会漏：
     //   ① 判据若只读第 1 页 → 看不到 docs/ → 会挂上（autoMerge 非 null，红）；
     //   ② mock 若恒返回整表 / 同一页 → data.length 永远 ≥ per_page → 循环跑满 10 次，
-    //      受保护文件虽然也能被看到，但**分页切片语义已经坏了**（真 API 不会这样）。
-    // 调用次数**不写死 2**（2026-12-01 二次修订 · 盲测 G5）：调用点的 per_page 与终止条件
+    //      受保护文件虽然也能被看到，但**分页切片语义已经坏了**（真 API 不会这样）；
+    //   ③ 翻页上限若被悄悄改小（`page <= 10` → `<= 2`，覆盖能力 1000 → 200 文件）→
+    //      只翻 2 页到不了第 251 个 → 看不到受保护文件 → 红。
+    // fixture 用 251 而非 101 正是为了 ③：101 只覆盖 2 页，上限调到 2 依然全绿、锁不住；
+    // 251 必须翻到第 3 页，上限一旦缩到 2 页立刻暴露（产品侧上限是 10 页×100 = 1000 文件，
+    // 大 PR 里第 11 页起的受保护文件判不出来，这条用例是唯一能提前发现上限被调小的地方）。
+    // 调用次数**不写死 3**（2026-12-01 二次修订 · 盲测 G5）：调用点的 per_page 与终止条件
     // 是一对魔数（`per_page: 100` / `data.length < 100`），把其中一次的 100 抬成契约，
     // 会让「per_page 改 50/30 且终止条件同步改」这种**行为完全正确**的实现被误红。
-    // 改成与 per_page 自洽的公式：101 个文件按 per 分页，正确实现必然正好 ceil(101/per) 次。
-    //   per=100 → 期望 2 次（原锁保留：mock 恒返回整表是 10 次 → 仍红）
-    //   per=50  → 期望 3 次；per=30 → 期望 4 次（正确实现 → 绿，不再误判）
+    // 改成与 per_page 自洽的公式：251 个文件按 per 分页，正确实现必然正好 ceil(251/per) 次。
+    //   per=100 → 期望 3 次（原锁保留：mock 恒返回整表是 10 次 → 仍红）
+    //   per=50  → 期望 6 次；per=30 → 期望 9 次（终止条件同步改 → 绿，不再误判）
     //   只取第 1 页 → 1 次 ≠ ceil → 红（「只翻一页」的退化仍被抓）
     s = runEnable(enableMerge, {
       changedFiles: [
-        ...Array.from({ length: 100 }, (_, i) => `src/f${i}.ts`), // 第 1 页：100 个非受保护文件
-        'docs/page2-protected.md', // 第 101 个，落在第 2 页
+        // 第 1–250 个是非受保护文件（per_page=100 时铺满第 1、2 页），
+        // 第 251 个受保护文件落在第 3 页的最后一个。
+        ...Array.from({ length: 250 }, (_, i) => `src/f${i}.ts`),
+        'docs/page3-protected.md', // 第 251 个，落在第 3 页
       ],
     });
     await tick();
     const c1Calls = s.fileListCalls;
+    // c1Per 必须取自实测（c1Calls[0].per_page）—— 换成常量 100 就静默退回「写死分页」的旧锁（见台账 9456）
     const c1Per = c1Calls[0] && c1Calls[0].per_page;
-    const c1Expect = c1Per ? Math.ceil(101 / c1Per) : -1;
+    const c1Expect = c1Per ? Math.ceil(251 / c1Per) : -1;
     t(
-      'behave:C1 受保护文件在第 2 页仍拒挂（分页）',
+      'behave:C1 受保护文件在第 3 页仍拒挂（分页）',
       s.mutations.length === 0 &&
         s.failed.length === 0 &&
         s.autoMerge === null &&
@@ -792,7 +800,7 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
         s.notices[0].includes('受保护路径'),
       `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
         `listFiles=${c1Calls.map((c) => `p${c.page}/${c.per_page}`).join(',') || '无'} ` +
-        `（实际 ${c1Calls.length} 次；应 ceil(101/per_page)=${c1Expect} 次）`,
+        `（实际 ${c1Calls.length} 次；应 ceil(251/per_page)=${c1Expect} 次）`,
     );
 
     // C2 · 档 3 正向：根级 README.md（不含 '/'、以 .md 结尾）→ 判为受保护 → 必须拒挂。
