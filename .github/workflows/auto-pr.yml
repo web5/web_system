@@ -81,7 +81,30 @@ jobs:
                 // 🔴 改这个清单需同时更新 07 号方案文档（07-auto-merge治理方案.md）。
                 // 本文件也必须挡：本函数在「建 PR 的同一步」就挂 auto-merge（#752 实测 +2 秒），
                 // 比 auto-merge.yml 的 pull_request 事件更早 —— 只挡那边等于没挡。
-                const PROTECTED_PATH_PREFIXES = ['docs/', 'specs/', 'scripts/', '.github/', 'agents/'];
+                //
+                // 🔴 2026-12-01 扩覆盖（补两类此前裸奔的面，不动上面「档 3」的任何判据）：
+                //   ① 'migrations/' —— 目录前缀，与本清单既有语义**完全同构**：
+                //      'migrations/001_x.sql' 命中；根目录下名为 'migrations' 的**文件**（路径无斜杠）
+                //      不命中 —— 与 'docs/' 对本目录 'docs.md' 的既有行为一致（见下一行注释）。
+                //   ② 根级 *.md（README.md / AGENTS.md / SECURITY.md 这类治理文档）——
+                //      **不能**作为前缀加进本数组：本数组只做 startsWith 前缀匹配，
+                //      · 加 '.md'  → 只有「路径以 .md 开头」的文件命中，实际是空集，等于白加；
+                //      · 加 'README' → 'READMEx/y'、'SECURITYfoo/' 这类目录也会命中，前缀不是文件名。
+                //      故在 isProtectedFile 里补一条**根级文件名**判据：路径不含 '/' 且以 .md 结尾。
+                //      为什么用结构性判据而不是「三个文件名的白名单」：白名单对将来新增的根级 md
+                //      （如 CONTRIBUTING.md / CODE_OF_CONDUCT.md）默认放行，会重演本次要修的「裸奔」；
+                //      而「不含 '/'」在结构上只可能是仓库根目录的文件，深层 md 一个都碰不到。
+                const PROTECTED_PATH_PREFIXES = ['docs/', 'specs/', 'scripts/', '.github/', 'agents/', 'migrations/'];
+
+                // 前缀匹配，不是 substring：'docs/x.md' 命中 'docs/'；根目录 'docs.md' **不**命中前缀
+                //（但它会命中下面第二条「根级 *.md」判据 —— 那是 2026-12-01 有意扩的覆盖面）。
+                const isProtectedFile = (p) => {
+                  const path = String(p || '');
+                  if (PROTECTED_PATH_PREFIXES.some((pre) => path.startsWith(pre))) return true;
+                  // 根级 *.md（见上方 ②）：不含 '/' 即仓库根目录文件，不可能误伤 'docs/a.md'、'a/b/c.md'。
+                  // 扩展名不区分大小写（.md / .MD 都算），避免留一个靠改大小写就能绕过的口子。
+                  return !path.includes('/') && /\.md$/i.test(path);
+                };
                 let changed = [];
                 try {
                   for (let page = 1; page <= 10; page += 1) {
@@ -97,8 +120,7 @@ jobs:
                   core.warning(`PR #${num} 读改动文件失败，本次不挂自动合入（交 auto-merge.yml 重试）：${e.message}`);
                   return;
                 }
-                const hits = changed.filter((f) =>
-                  PROTECTED_PATH_PREFIXES.some((pre) => String(f || '').startsWith(pre)));
+                const hits = changed.filter(isProtectedFile);
                 if (hits.length > 0) {
                   console.log(
                     `PR #${num} 命中受保护路径（${hits.slice(0, 5).join(', ')}），按档 3 不挂自动合入，需人工合并`,
