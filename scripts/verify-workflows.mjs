@@ -362,7 +362,7 @@ function runEnable(
     // 默认给**非受保护路径**：既有用例的原语义是「该挂上就挂上」，默认值不能把它们
     // 变成「命中受保护路径 → 直接 return」。要测受保护路径传 ['docs/x.md', ...]。
     changedFiles = ['src/app.ts', 'src/util.ts'],
-    listFilesError = null, // 显式注入 listFiles 读失败（两个 workflow 对此的处置相反：见下方断言）
+    listFilesError = null, // 显式注入 listFiles 读失败；两个 workflow 对此处置**相反**：auto-merge 判红（见下方 C4），auto-pr 只 warning 不挂
   } = {},
 ) {
   const st = {
@@ -762,10 +762,15 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
     // C1 · 分页：受保护文件只在**第 2 页**出现 → 判据必须扫完所有页，仍然拒挂。
     // 一条用例同时锁两件事，因为只锁其中一件都会漏：
     //   ① 判据若只读第 1 页 → 看不到 docs/ → 会挂上（autoMerge 非 null，红）；
-    //   ② mock 若恒返回整表 / 同一页 → data.length 永远 === 100 → 循环跑满 10 次，
+    //   ② mock 若恒返回整表 / 同一页 → data.length 永远 ≥ per_page → 循环跑满 10 次，
     //      受保护文件虽然也能被看到，但**分页切片语义已经坏了**（真 API 不会这样）。
-    //      所以必须数调用次数：正好 2 次、页码 1/2、per_page 100。
-    //      （调用点是 listChangedFiles 里的 for + `data.length < 100` 终止。）
+    // 调用次数**不写死 2**（2026-12-01 二次修订 · 盲测 G5）：调用点的 per_page 与终止条件
+    // 是一对魔数（`per_page: 100` / `data.length < 100`），把其中一次的 100 抬成契约，
+    // 会让「per_page 改 50/30 且终止条件同步改」这种**行为完全正确**的实现被误红。
+    // 改成与 per_page 自洽的公式：101 个文件按 per 分页，正确实现必然正好 ceil(101/per) 次。
+    //   per=100 → 期望 2 次（原锁保留：mock 恒返回整表是 10 次 → 仍红）
+    //   per=50  → 期望 3 次；per=30 → 期望 4 次（正确实现 → 绿，不再误判）
+    //   只取第 1 页 → 1 次 ≠ ceil → 红（「只翻一页」的退化仍被抓）
     s = runEnable(enableMerge, {
       changedFiles: [
         ...Array.from({ length: 100 }, (_, i) => `src/f${i}.ts`), // 第 1 页：100 个非受保护文件
@@ -773,18 +778,21 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
       ],
     });
     await tick();
+    const c1Calls = s.fileListCalls;
+    const c1Per = c1Calls[0] && c1Calls[0].per_page;
+    const c1Expect = c1Per ? Math.ceil(101 / c1Per) : -1;
     t(
       'behave:C1 受保护文件在第 2 页仍拒挂（分页）',
       s.mutations.length === 0 &&
         s.failed.length === 0 &&
         s.autoMerge === null &&
-        s.fileListCalls.length === 2 &&
-        s.fileListCalls.every((c, i) => c.page === i + 1 && c.per_page === 100) &&
+        c1Calls.length === c1Expect &&
+        c1Calls.every((c, i) => c.page === i + 1 && c.per_page === c1Per) &&
         s.notices.length === 1 &&
         s.notices[0].includes('受保护路径'),
       `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
-        `listFiles=${s.fileListCalls.map((c) => `p${c.page}/${c.per_page}`).join(',') || '无'}` +
-        `（应 2 次：p1/100,p2/100）`,
+        `listFiles=${c1Calls.map((c) => `p${c.page}/${c.per_page}`).join(',') || '无'} ` +
+        `（实际 ${c1Calls.length} 次；应 ceil(101/per_page)=${c1Expect} 次）`,
     );
 
     // C2 · 档 3 正向：根级 README.md（不含 '/'、以 .md 结尾）→ 判为受保护 → 必须拒挂。
@@ -803,19 +811,75 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
       `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} notices=${s.notices.length}`,
     );
 
-    // C3 · 档 3 收窄的**反证**：src/README.md 含 '/' 且不在 ['docs/','specs/','scripts/',
-    // '.github/','agents/','migrations/'] 任一前缀下 → **不受保护，必须放行**。
+    // C2b · 根级 md **大小写**绕过（2026-12-01 二次修订 · 盲测 G1）：
+    // 判据是 `/\.md$/i`，auto-merge.yml 的注释明确承诺「不区分大小写，避免留一个靠改大小写
+    // 就能绕过的口子」，但此前没有任何用例喂过 `.MD` —— 把 `/i` 去掉，全量照样全绿。
+    // 后果很实：PR 里放一个根级 `AGENTS.MD`（Windows 大小写不敏感、git 也收得下）即绕过档 3。
+    s = runEnable(enableMerge, { changedFiles: ['README.MD'] });
+    await tick();
+    t(
+      'behave:C2b 根级 README.MD（大写）同样受保护',
+      s.mutations.length === 0 &&
+        s.failed.length === 0 &&
+        s.autoMerge === null &&
+        s.notices.length === 1 &&
+        s.notices[0].includes('受保护路径'),
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} notices=${s.notices.length}` +
+        `（去掉 /i 时此用例必红）`,
+    );
+
+    // C3 · 档 3 收窄的**反证**：含 '/' 且不在 ['docs/','specs/','scripts/','.github/',
+    // 'agents/','migrations/'] 任一前缀下的正常代码路径 → **不受保护，必须放行**。
     // 这条是「收窄」本身的证据：谁把判定改回「任何 .md 都拦」
     // （例如 isProtectedFile 末尾写成 /\.md$/i.test(path) 而不先判 !includes('/')），
     // 它必须立刻变红 —— 那等于把 docs/ 之外的所有 md 也拦了，档 3 无限扩张。
-    s = runEnable(enableMerge, { changedFiles: ['src/README.md'] });
+    // 2026-12-01 二次修订（盲测 G2）：扩成 3 个文件，其中两个把受保护前缀放在路径**中间**。
+    // 判据是**前缀匹配，不是 substring**（auto-merge.yml 注释明写），但此前没测过中间态：
+    // `startsWith` → `includes` 后全量仍全绿，而后果是 `src/docs/guide.md`、`mydocs/x.md`
+    // 这类普通路径被误拦 → 该 PR 永远挂不上自动合并（不误合，但静默卡死流程）。
+    s = runEnable(enableMerge, {
+      changedFiles: ['src/README.md', 'src/docs/guide.md', 'mydocs/x.md'],
+    });
     await tick();
     t(
-      'behave:C3 src/README.md 不受保护必须放行（收窄反证）',
+      'behave:C3 深层路径不受保护必须放行（收窄反证）',
       s.mutations.length === 1 && !!s.autoMerge && s.failed.length === 0,
       `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'}` +
-        `（改回「任何 .md 都拦」时此用例必红）`,
+        `（改回「任何 .md 都拦」或 startsWith→includes 时此用例必红）`,
     );
+
+    // C4 · 读改动文件失败**不得静默放行**（2026-12-01 二次修订 · 盲测 G3）。
+    // auto-merge.yml 明写「读失败不吞，抛给外层 setFailed：宁可误红，也不静默放行 ——
+    // 放行等于给受保护路径开了自动合并的口子」。但此前没有任何断言覆盖它：
+    // 把 `await listChangedFiles(num)` 包成 try/catch 静默成空数组后，全量仍全绿 ——
+    // 而那就是 #750/#752 同型事故的形状（受保护 PR 被自动挂上 MERGE）。
+    // 这里用的是 helper 里早就存在的 `listFilesError` 钩子（此前是空钩子）。
+    s = runEnable(enableMerge, {
+      changedFiles: ['src/app.ts'],
+      listFilesError: new Error('API rate limited'),
+    });
+    await tick();
+    t(
+      'behave:C4 读改动文件失败必须判红（不静默放行）',
+      s.failed.length === 1 && s.mutations.length === 0 && s.autoMerge === null,
+      `setFailed=${s.failed.length} mutation=${s.mutations.length} ` +
+        `autoMerge=${s.autoMerge ? '已挂' : 'null'}（失败被吞成空列表时必红）`,
+    );
+
+    // C5 · 6 个受保护前缀**逐个**承重（2026-12-01 二次修订 · 盲测 G4）。
+    // 此前只有 `docs/` 被 C1 顺带承重：删掉 'migrations/'（#759 刚扩的那一面）全量仍全绿，
+    // 'specs/' 'scripts/' '.github/' 'agents/' 在脚本里连路径都没出现过 —— 删哪条都没人察觉。
+    // 参数化一条，让每个前缀都有独立的拒挂证据。
+    for (const pre of ['docs/', 'specs/', 'scripts/', '.github/', 'agents/', 'migrations/']) {
+      s = runEnable(enableMerge, { changedFiles: [`${pre}probe.txt`] });
+      await tick();
+      t(
+        `behave:C5 前缀 ${pre} 必须受保护（拒挂）`,
+        s.mutations.length === 0 && s.autoMerge === null && s.notices.length === 1,
+        `pre=${pre} mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+          `notices=${s.notices.length}`,
+      );
+    }
   }
 
   if (prBlock) {
