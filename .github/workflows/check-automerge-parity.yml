@@ -1,0 +1,283 @@
+# 断言 auto-merge.yml 与 auto-pr.yml 的「受保护路径判定」是同一份值
+#
+# 为什么需要这个 workflow（2026-12-01）：
+#   workflow 之间**无法共享 JS 模块**，`github-script` 的 script 是内联字符串，
+#   所以「受保护路径判定」（PROTECTED_PATH_PREFIXES 清单 + isProtectedFile 函数）
+#   只能留两份同值副本。两份文件都写着注释「两处必须同步」，但**没有任何机器校验** ——
+#   PR #757 就漏改过 auto-pr.yml，是靠人逐行读注释才发现的（台账 9435）。
+#   注释拦不住人，红灯能。本 workflow 把「只改一处」变成一次明确的失败。
+#
+# 判据（去缩进后逐行相同）：
+#   缩进在两份文件里本就不同（auto-merge 的 github-script 块 12 空格、auto-pr 内嵌
+#   函数 16 空格），所以比对前统一做三件事：去行首缩进 / 去行尾空白 / 丢弃纯空行。
+#   除此之外——包括行内注释——必须逐字相同：注释里写着「为什么这么判」，
+#   只同步代码不同步理由，下一个改的人就会按旧理由改回去。
+#
+# 抽取方式**抗漂移**：不使用「第 N 行到第 M 行」这种硬编码行号（模板一改就假红）。
+#   语义锚 = `const PROTECTED_PATH_PREFIXES =` 起始行，向下找到 `const isProtectedFile =`，
+#   再按**花括号配平**（跳过行注释 / 块注释 / 字符串 / 正则）定位函数闭合。
+#   实测：只在一侧上方插入 10 行注释，抽取区间自动右移，判定仍为绿。
+#
+# 边界：只读两个文件、只做字符串比对，不跑项目、不碰网络、不需要任何 Secret。
+
+name: check-automerge-parity
+
+on:
+  pull_request:
+    # 只在这两个文件被动到时跑：其余 PR 不占 CI 名额。
+    paths:
+      - '.github/workflows/auto-merge.yml'
+      - '.github/workflows/auto-pr.yml'
+      - '.github/workflows/check-automerge-parity.yml'
+  push:
+    branches: [master]
+    # master 上也要跑：合并后再漂移（后续 PR 只改一处）必须被拦在下一次合入前。
+    paths:
+      - '.github/workflows/auto-merge.yml'
+      - '.github/workflows/auto-pr.yml'
+      - '.github/workflows/check-automerge-parity.yml'
+
+# 只读仓库内容，不需要任何写权限（不建 PR、不打标签、不合入）。
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          # 只做文件读取，1 层足够。
+          fetch-depth: 1
+
+      - name: 断言两份副本去缩进后逐行相同
+        run: |
+          node --version
+          node <<'JS'
+          // 断言 auto-merge.yml 与 auto-pr.yml 的「受保护路径判定」去缩进后逐行相同。
+          // 独立脚本（不依赖仓库内任何工具链）：只有 node 内置模块。
+
+          const { readFileSync } = require('node:fs');
+
+          const FILES = [
+            '.github/workflows/auto-merge.yml',
+            '.github/workflows/auto-pr.yml',
+          ];
+
+          const PREFIX_ANCHOR = /^\s*const\s+PROTECTED_PATH_PREFIXES\s*=/;
+          const FN_ANCHOR = /^\s*const\s+isProtectedFile\s*=/;
+
+          const fail = (msg) => {
+            console.error(`::error::${msg}`);
+            process.exit(1);
+          };
+
+          // ── 定点扫描：跳过行注释 / 块注释 / 字符串 / 正则，只数字符串外的花括号 ──
+          // 不过滤会踩字符串或正则里的花括号（如 /\.md$/）而误判函数结束位置。
+          const REGEX_PREV = new Set([
+            '', '(', ')', '=', ':', ',', '[', '!', '&', '|', '?', '{', '}', ';',
+            '+', '-', '*', '%', '<', '>', '~', '^',
+          ]);
+
+          function skipString(text, i) {
+            const q = text[i];
+            let j = i + 1;
+            while (j < text.length) {
+              if (text[j] === '\\') { j += 2; continue; }
+              if (q === '`' && text[j] === '$' && text[j + 1] === '{') {
+                // 模板串插值：按花括号配平跳过，内部可能还有嵌套字符串
+                let depth = 1;
+                j += 2;
+                while (j < text.length && depth > 0) {
+                  const c = text[j];
+                  if (c === '\\') { j += 2; continue; }
+                  if (c === '"' || c === "'" || c === '`') {
+                    j = skipString(text, j);
+                    if (j < 0) return -1;
+                    continue;
+                  }
+                  if (c === '{') depth += 1;
+                  else if (c === '}') depth -= 1;
+                  j += 1;
+                }
+                continue;
+              }
+              if (text[j] === q) return j + 1;
+              j += 1;
+            }
+            return -1;
+          }
+
+          function skipRegex(text, i) {
+            let j = i + 1;
+            let inClass = false;
+            while (j < text.length) {
+              const c = text[j];
+              if (c === '\\') { j += 2; continue; }
+              if (c === '[') inClass = true;
+              else if (c === ']') inClass = false;
+              else if (c === '/' && !inClass) {
+                j += 1;
+                while (j < text.length && /[a-z]/i.test(text[j])) j += 1; // flag
+                return j;
+              } else if (c === '\n') return -1; // 正则不跨行
+              j += 1;
+            }
+            return -1;
+          }
+
+          // 从 from 处开始，找**最外层**花括号块闭合的下标。
+          function findBlockEnd(text, from) {
+            let depth = 0;
+            let started = false;
+            let i = from;
+            let prevSignificant = '';
+            while (i < text.length) {
+              const c = text[i];
+              const c2 = text[i + 1];
+              if (c === '/' && c2 === '/') {
+                const nl = text.indexOf('\n', i);
+                if (nl < 0) return -1;
+                i = nl;
+                continue;
+              }
+              if (c === '/' && c2 === '*') {
+                const end = text.indexOf('*/', i + 2);
+                if (end < 0) return -1;
+                i = end + 2;
+                continue;
+              }
+              if (c === '"' || c === "'" || c === '`') {
+                i = skipString(text, i);
+                if (i < 0) return -1;
+                prevSignificant = '"';
+                continue;
+              }
+              if (c === '/' && REGEX_PREV.has(prevSignificant)) {
+                const next = skipRegex(text, i);
+                if (next > 0) { i = next; prevSignificant = '/'; continue; }
+              }
+              if (c === '{') { depth += 1; started = true; prevSignificant = '{'; i += 1; continue; }
+              if (c === '}') {
+                depth -= 1;
+                prevSignificant = '}';
+                if (started && depth === 0) return i;
+                if (depth < 0) return -1;
+                i += 1;
+                continue;
+              }
+              if (!/\s/.test(c)) prevSignificant = c;
+              i += 1;
+            }
+            return -1;
+          }
+
+          // 归一化：去行首缩进、去行尾空白、丢弃纯空行。
+          const normalize = (lines) =>
+            lines
+              .map((l) => l.replace(/\s+$/, '').replace(/^\s+/, ''))
+              .filter((l) => l.length > 0);
+
+          function extract(relPath) {
+            let text;
+            try {
+              text = readFileSync(relPath, 'utf8');
+            } catch (e) {
+              fail(`读不到 ${relPath}：${e.message}`);
+            }
+            const lines = text.split('\n');
+            const lineStarts = [];
+            let off = 0;
+            for (const l of lines) {
+              lineStarts.push(off);
+              off += l.length + 1;
+            }
+            const lineNoOf = (charIdx) => {
+              let lo = 0;
+              let hi = lineStarts.length - 1;
+              while (lo < hi) {
+                const mid = Math.ceil((lo + hi) / 2);
+                if (lineStarts[mid] <= charIdx) lo = mid;
+                else hi = mid - 1;
+              }
+              return lo; // 0-based
+            };
+
+            const startLine = lines.findIndex((l) => PREFIX_ANCHOR.test(l));
+            if (startLine < 0) {
+              fail(
+                `${relPath} 里找不到锚点「const PROTECTED_PATH_PREFIXES =」——` +
+                `要么受保护路径判定被改名/删除，要么本断言的锚点需要同步更新（不许改用硬编码行号）。`,
+              );
+            }
+            let fnLine = -1;
+            for (let i = startLine; i < lines.length; i += 1) {
+              if (FN_ANCHOR.test(lines[i])) { fnLine = i; break; }
+            }
+            if (fnLine < 0) {
+              fail(
+                `${relPath}：找到 PROTECTED_PATH_PREFIXES 但找不到锚点「const isProtectedFile =」。` +
+                `两份副本必须共用同一个具名判定函数（内联写法无法逐行比对）。`,
+              );
+            }
+
+            const endChar = findBlockEnd(text, lineStarts[fnLine]);
+            if (endChar < 0) {
+              fail(`${relPath} 第 ${fnLine + 1} 行起的 isProtectedFile 花括号不配平，无法定位函数闭合。`);
+            }
+            const endLine = lineNoOf(endChar);
+
+            const slice = lines.slice(startLine, endLine + 1);
+            return { path: relPath, startLine: startLine + 1, endLine: endLine + 1, norm: normalize(slice) };
+          }
+
+          const [left, right] = FILES.map(extract);
+
+          const maxLen = Math.max(left.norm.length, right.norm.length);
+          let firstDiff = -1;
+          const diffs = [];
+          for (let i = 0; i < maxLen; i += 1) {
+            const a = left.norm[i];
+            const b = right.norm[i];
+            if (a === b) continue;
+            if (firstDiff < 0) firstDiff = i;
+            diffs.push({ idx: i, a, b });
+          }
+
+          const show = (v) => (v === undefined ? '（本侧无此行）' : v);
+
+          if (firstDiff >= 0) {
+            console.error(
+              `::error::受保护路径判定不一致 —— ${left.path} 与 ${right.path} 去缩进后必须逐行相同。` +
+              `首个不一致在归一化后第 ${firstDiff + 1} 行（共 ${diffs.length} 处不同；` +
+              `左 ${left.norm.length} 行 / 右 ${right.norm.length} 行）。`,
+            );
+            console.error('');
+            console.error(`左 · ${left.path}（原文第 ${left.startLine}-${left.endLine} 行）`);
+            console.error(`  L${firstDiff + 1} | ${show(left.norm[firstDiff])}`);
+            console.error(`右 · ${right.path}（原文第 ${right.startLine}-${right.endLine} 行）`);
+            console.error(`  R${firstDiff + 1} | ${show(right.norm[firstDiff])}`);
+            if (diffs.length > 1) {
+              console.error('');
+              console.error(`其余 ${diffs.length - 1} 处不同（归一化行号）：`);
+              for (const d of diffs.slice(1)) {
+                console.error(`  L${d.idx + 1} | ${show(d.a)}`);
+                console.error(`  R${d.idx + 1} | ${show(d.b)}`);
+              }
+            }
+            console.error('');
+            console.error(
+              '怎么改：把两份副本的「const PROTECTED_PATH_PREFIXES =」到 isProtectedFile 函数闭合' +
+              '为止**整块**复制成同一内容（缩进可不同，其余必须逐字一致），并同步更新' +
+              '07 号方案文档（07-auto-merge治理方案.md）。',
+            );
+            process.exit(1);
+          }
+
+          console.log(
+            `✅ 受保护路径判定一致：${left.path}（第 ${left.startLine}-${left.endLine} 行，` +
+            `${left.norm.length} 行）== ${right.path}（第 ${right.startLine}-${right.endLine} 行，` +
+            `${right.norm.length} 行），已去缩进 / 去行尾空白 / 去空行。`,
+          );
+          JS
