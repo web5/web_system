@@ -751,6 +751,71 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
       s.failed.length === 0 && s.notices.length === 1 && s.notices[0].includes('unstable'),
       `setFailed=${s.failed.length} notices=${s.notices.length}`,
     );
+
+    // ── 9438 常驻回归用例（2026-12-01）──
+    // 补 #759 遗留的两处回归网空洞。档 3「受保护路径 → 不挂自动合入」此前
+    // **没有任何常驻断言**：既有 behave 用例的 changedFiles 全走 runEnable 的默认值
+    // ['src/app.ts','src/util.ts']（非受保护路径），于是「判据被删掉」与「判据生效」
+    // 在输出上长得完全一样 —— 摘掉 isProtectedFile 调用，57 项照样全绿。
+    // 下面三条把它钉住：分页（第 2 页才出现受保护文件）+ 根级 *.md 正向 + 收窄反证。
+
+    // C1 · 分页：受保护文件只在**第 2 页**出现 → 判据必须扫完所有页，仍然拒挂。
+    // 一条用例同时锁两件事，因为只锁其中一件都会漏：
+    //   ① 判据若只读第 1 页 → 看不到 docs/ → 会挂上（autoMerge 非 null，红）；
+    //   ② mock 若恒返回整表 / 同一页 → data.length 永远 === 100 → 循环跑满 10 次，
+    //      受保护文件虽然也能被看到，但**分页切片语义已经坏了**（真 API 不会这样）。
+    //      所以必须数调用次数：正好 2 次、页码 1/2、per_page 100。
+    //      （调用点是 listChangedFiles 里的 for + `data.length < 100` 终止。）
+    s = runEnable(enableMerge, {
+      changedFiles: [
+        ...Array.from({ length: 100 }, (_, i) => `src/f${i}.ts`), // 第 1 页：100 个非受保护文件
+        'docs/page2-protected.md', // 第 101 个，落在第 2 页
+      ],
+    });
+    await tick();
+    t(
+      'behave:C1 受保护文件在第 2 页仍拒挂（分页）',
+      s.mutations.length === 0 &&
+        s.failed.length === 0 &&
+        s.autoMerge === null &&
+        s.fileListCalls.length === 2 &&
+        s.fileListCalls.every((c, i) => c.page === i + 1 && c.per_page === 100) &&
+        s.notices.length === 1 &&
+        s.notices[0].includes('受保护路径'),
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+        `listFiles=${s.fileListCalls.map((c) => `p${c.page}/${c.per_page}`).join(',') || '无'}` +
+        `（应 2 次：p1/100,p2/100）`,
+    );
+
+    // C2 · 档 3 正向：根级 README.md（不含 '/'、以 .md 结尾）→ 判为受保护 → 必须拒挂。
+    // 这是「根级 *.md」这条结构性判据的正向证据。不能用前缀实现（PROTECTED_PATH_PREFIXES
+    // 只做 startsWith，加 '.md' 是空集、加 'README' 会误伤 'READMEx/'），
+    // 所以它必须单独有用例，否则判据退化成只剩前缀匹配也没人发现。
+    s = runEnable(enableMerge, { changedFiles: ['README.md'] });
+    await tick();
+    t(
+      'behave:C2 根级 README.md 判为受保护必须拒挂',
+      s.mutations.length === 0 &&
+        s.failed.length === 0 &&
+        s.autoMerge === null &&
+        s.notices.length === 1 &&
+        s.notices[0].includes('受保护路径'),
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} notices=${s.notices.length}`,
+    );
+
+    // C3 · 档 3 收窄的**反证**：src/README.md 含 '/' 且不在 ['docs/','specs/','scripts/',
+    // '.github/','agents/','migrations/'] 任一前缀下 → **不受保护，必须放行**。
+    // 这条是「收窄」本身的证据：谁把判定改回「任何 .md 都拦」
+    // （例如 isProtectedFile 末尾写成 /\.md$/i.test(path) 而不先判 !includes('/')），
+    // 它必须立刻变红 —— 那等于把 docs/ 之外的所有 md 也拦了，档 3 无限扩张。
+    s = runEnable(enableMerge, { changedFiles: ['src/README.md'] });
+    await tick();
+    t(
+      'behave:C3 src/README.md 不受保护必须放行（收窄反证）',
+      s.mutations.length === 1 && !!s.autoMerge && s.failed.length === 0,
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'}` +
+        `（改回「任何 .md 都拦」时此用例必红）`,
+    );
   }
 
   if (prBlock) {
