@@ -87,10 +87,12 @@ UPDATE deploy_pipelines              SET module_key = 'kedou-ai-minigram' WHERE 
 --
 --   【已知局限（不在本改动范围）】
 --   · 下面「两张表都不在」的提示分支在整份文件里**不可达**——第 4 条 UPDATE 硬写 `deploy_pipelines`
---     会先报 1146；且 runner 成功时不打印输出（apply-migrations.sh:184-189 只在失败时 tail 末 5 行）。
+--     会先报 1146，动态块根本没跑到。**而且即使可达也看不见**：runner 只在失败时打印 `tail -5`
+--     （apply-migrations.sh:184-189），而这条提示排在第 4 条之后，进不了那个窗口。
 --     保留该分支只为「单跑本块」时仍有可读输出；**它不是告警机制**，不要据此认为缺表会被看见。
---   · `SET @db := DATABASE()` 依赖连接已选库；未选库时 @db 为 NULL → 会误走「均不存在」分支。
---     本文件有 `-- @database web_system_deploy` 注解，runner 按注解选库，实际不受影响。
+--   · `SET @db := DATABASE()` 依赖连接已选库；未选库时 @db 为 NULL → 会误走「均不存在」分支
+--     （提示说「均不存在」而表其实存在，且静默漏改）。本文件有 `-- @database web_system_deploy` 注解、
+--     runner 按注解选库，实际不受影响。
 SET @db := DATABASE();
 SET @tpl_table := (
   SELECT TABLE_NAME FROM information_schema.TABLES
