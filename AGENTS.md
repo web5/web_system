@@ -8,7 +8,7 @@
 
 ## 核心铁律（速记，详情见真源）
 
-1. **一分支一 worktree**：当前 10 个 worktree 在跑（`git worktree list`）；主仓 `web_system` 停在 `feature/nce-lessons`，**不要在上面直接开发 / 抢 HEAD**。
+1. **一分支一 worktree**：当前多个 worktree 在跑（`git worktree list` 看实况）；主仓 `web_system` **必须停在 `master`**，开发一律在自己的 worktree 里，**不要在主仓上开发 / 抢 HEAD**。🔴 **把主仓 HEAD 切到任何功能分支 = 主动撤掉发布闸门**（纪律文件只活在 master 时才会被进主仓的 agent 读到，切走即失效；2026-11-09 实翻过，见 `docs/development/multi-agent-dev.md` §9）。
 2. **提交前 `git branch --show-current`** + **逐路径 `git add`（禁 `-A`）**。
 3. **构建必须在自己 worktree 的 cwd**（防「构建源错位」：在发布源构建，分支改动进不了产物，且无报错）。
 4. **禁 `kill -9` 共享服务** 6000(gateway) / 6200(deploy-console)；要重启先跟占用方打招呼。

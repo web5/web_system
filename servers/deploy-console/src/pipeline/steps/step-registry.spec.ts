@@ -91,4 +91,42 @@ describe('step-registry（内置步骤配置化声明）', () => {
       expect(registry.cleanup.skip).toBeUndefined();
     });
   });
+
+  /**
+   * 🔴 绑定断言（不是「有没有 afterRun」，而是「afterRun 绑到谁」）。
+   *
+   * `pull.afterRun` 是**脚本驱动拉码时唯一的平台收尾钩子**：`pipeline.service.ts` 的
+   * `:2193 / :2370 / :2450` 三条路径里，后两条（v5 脚本节点、orchestration 任务）**不走
+   * `PullExecutor.run()`**，只回调 `builtinSteps.pull.afterRun`。发布前祖先校验（9457）
+   * 埋在 `PullExecutor.afterSync()` 顶部，正是靠这根线才覆盖到脚本路径。
+   *
+   * ⇒ 一旦有人把这行改成 `ex.pull.run`、或改成空实现/删掉，prod 硬拦会**静默失效**
+   * （编译不报错、其它用例全绿），所以必须由本用例钉住。
+   */
+  describe('pull.afterRun 绑定（脚本驱动拉码的唯一平台收尾钩子）', () => {
+    it('afterRun 委托给 PullExecutor.afterSync，且只调用一次、透传原 ctx', async () => {
+      const afterSync = jest.fn().mockResolvedValue(undefined);
+      const ex = {
+        ...stub(),
+        pull: { run: jest.fn(), afterSync },
+      } as unknown as BuiltinExecutors;
+      const reg = buildBuiltinSteps(ex);
+      const ctx = p() as never; // 注册表不读字段，只透传
+
+      expect(typeof reg.pull.afterRun).toBe('function');
+      await reg.pull.afterRun!(ctx as never);
+
+      expect(afterSync).toHaveBeenCalledTimes(1);
+      expect(afterSync).toHaveBeenCalledWith(ctx);
+    });
+
+    it('afterRun 不是到 run 的别名（两条路径语义不同：run 会 syncToBranch，脚本路径已自行拉码）', () => {
+      const ex = {
+        ...stub(),
+        pull: { run: jest.fn(), afterSync: jest.fn() },
+      } as unknown as BuiltinExecutors;
+      const reg = buildBuiltinSteps(ex);
+      expect(reg.pull.afterRun).not.toBe(reg.pull.run);
+    });
+  });
 });
