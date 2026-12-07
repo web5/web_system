@@ -84,7 +84,7 @@ export class NormalizeLedgerDto {
     example: 1796020800000,
   })
   @IsInt({ message: 'clientTs 必须是整数（UTC epoch ms）' })
-  @Min(0, { message: 'clientTs 必须是合法 epoch ms' })
+  @Min(1, { message: 'clientTs 必须是合法 epoch ms（> 0）' })
   clientTs: number;
 
   /** 时区偏移（分钟），默认 480（Asia/Shanghai，`11` 默认值）；端侧一般不必传 */

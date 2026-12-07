@@ -91,7 +91,8 @@ export type WarningCode =
 export type LedgerNormalizeErrorCode =
   | 'amount_missing'
   | 'agent_json_invalid'
-  | 'direction_missing';
+  | 'direction_missing'
+  | 'entries_missing';
 
 export class LedgerNormalizeError extends Error {
   readonly code: LedgerNormalizeErrorCode;
@@ -744,6 +745,74 @@ export function parseAgentJson(raw: string): RawAgentPayload {
   }
 }
 
+/**
+ * 时间通道（`82` §3.1 / §3.2）
+ *
+ * `82` §3.1 明写 `time_raw` = 「用户原话的时间片段，原样照抄」，且**用途扩大**为
+ * 「服务端解析 `occurred_at_ms` 时分的**输入源之一**」；§3.2 步骤 1/2 的输入明列
+ * `time_raw`。因此：`time_raw` 与 `date_raw` **共存、各有其职，谁都不替代谁**。
+ */
+export interface TimeChannel {
+  clockHour: number | null;
+  clockMinute: number | null;
+  period: TimePeriod | null;
+  /** 承载该时段/钟点的原词（供卡面回显） */
+  periodWord: string;
+  /** 命中的来源：`time_raw` 优先，其次 `date_raw`（M75 T1/T2 内嵌时段仍有效） */
+  source: 'time_raw' | 'date_raw' | 'none';
+}
+
+/**
+ * `82` §3.2 步骤 1 → 2 →（无）：**钟点 > 时段**，`time_raw` 优先于 `date_raw`。
+ *
+ * 🔴 修复的缺口：旧实现只读 `date_raw`，`time_raw` 这条入口**完全没接**，
+ *    且构造 `occurred_at_ms` 时把输出 `timeRaw` 覆写成从 `date_raw` 剥出的时段
+ *    → 「`time_raw="晚上八点"`」既不生效、又被吃掉（盲测 RC-1）。
+ */
+export function resolveTimeChannel(timeRaw: string, dateRes: DateResolution): TimeChannel {
+  const t = typeof timeRaw === 'string' ? timeRaw.trim() : '';
+
+  if (t) {
+    const { period, periodWord } = stripTimePeriods(t);
+    // 步骤 1：time_raw 能解析出钟点（含 下午/晚上 前缀折算 24h）
+    const clock = parseClock(t, period === 'none' ? null : period);
+    if (clock) {
+      return {
+        clockHour: clock.hour,
+        clockMinute: clock.minute,
+        period: null,
+        periodWord,
+        source: 'time_raw',
+      };
+    }
+    // 步骤 2：time_raw 只有时段
+    if (period) {
+      return { clockHour: null, clockMinute: null, period, periodWord, source: 'time_raw' };
+    }
+  }
+
+  // 回落：`date_raw` 内嵌的钟点/时段（M75 T1/T2/T3 承载规则不变）
+  if (dateRes.clockHour !== null) {
+    return {
+      clockHour: dateRes.clockHour,
+      clockMinute: dateRes.clockMinute,
+      period: null,
+      periodWord: dateRes.periodWord,
+      source: 'date_raw',
+    };
+  }
+  if (dateRes.period) {
+    return {
+      clockHour: null,
+      clockMinute: null,
+      period: dateRes.period,
+      periodWord: dateRes.periodWord,
+      source: 'date_raw',
+    };
+  }
+  return { clockHour: null, clockMinute: null, period: null, periodWord: '', source: 'none' };
+}
+
 // ───────────────────────────── 主函数 ─────────────────────────────
 
 export function normalizeLedger(input: NormalizeInput): NormalizeResult {
@@ -799,10 +868,21 @@ export function normalizeLedger(input: NormalizeInput): NormalizeResult {
       warnings.push('category_fallback');
     }
 
-    // ── 日期（M75 阶梯）+ occurred_at_ms（82 §3.2 / C1）
+    // ── 日期（M75 阶梯）→ 时间通道（`82` §3.2：time_raw 优先）→ occurred_at_ms（C1）
     const dateRes = resolveDate(String(raw?.date_raw ?? ''), clientTs, tzOffsetMin);
+    const timeRawInput = typeof raw?.time_raw === 'string' ? raw.time_raw.trim() : '';
+    const ch = resolveTimeChannel(timeRawInput, dateRes);
+    // 用「时间通道」覆盖 dateRes 里的钟点/时段字段后再构造时刻：
+    // 钟点 > 时段 >（当场推断/无），`82` §3.2「前者存在则后者全部不参与」
+    const effectiveRes: DateResolution = {
+      ...dateRes,
+      clockHour: ch.clockHour,
+      clockMinute: ch.clockMinute,
+      period: ch.period,
+      periodWord: ch.periodWord,
+    };
     const { occurredAtMs, timePeriod, future: futureFromTime } = buildOccurredAtMs(
-      dateRes,
+      effectiveRes,
       clientTs,
       tzOffsetMin,
     );
@@ -832,10 +912,13 @@ export function normalizeLedger(input: NormalizeInput): NormalizeResult {
       future,
       dateResolved: dateRes.dateResolved,
       dateRaw: dateRes.dateRaw,
+      // `82` §3.1：`time_raw` 是**用户原话原样照抄**，有就照抄，不得被 date_raw 剥出的时段覆写；
+      // 只有用户没说时间时才回退到从 date_raw 解析出的时段词（供卡面显示形态判定）
       timeRaw:
-        dateRes.clockHour !== null
-          ? `${dateRes.clockHour}点${dateRes.clockMinute ? `${dateRes.clockMinute}分` : ''}`
-          : dateRes.periodWord,
+        timeRawInput ||
+        (ch.clockHour !== null
+          ? `${ch.clockHour}点${ch.clockMinute ? `${ch.clockMinute}分` : ''}`
+          : ch.periodWord),
       timePeriod,
       dateFromFallback: dateRes.dateFromFallback,
     });

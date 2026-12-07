@@ -514,3 +514,83 @@ describe('其它字段（intent / 类目 / 备注 / 置信度 / JSON 解析）',
     expect(r.draft.entries[0].tzOffsetMin).toBe(480);
   });
 });
+
+// ═══════════ 时间通道 `time_raw`（`82` §3.1/§3.2；盲测 RC-1 回归） ═══════════
+
+/**
+ * RC-1（2026-12-07 盲测）根因：`time_raw` 这条入口**从未被读**，且输出 `timeRaw` 被
+ * `date_raw` 剥出的时段**覆写**。`82` §3.1 明写 `time_raw` 是「解析 `occurred_at_ms`
+ * 时分的输入源之一」，§3.2 步骤 1/2 的输入明列 `time_raw`。
+ * 下列用例即以「同一句语义、只换承载字段」的方式锁死两条通道都通、且优先级正确。
+ */
+describe('时间通道（`82` §3.1/§3.2：time_raw 与 date_raw 共存；钟点 > 时段）', () => {
+  it('§3.2 步骤1 · date_raw 带时段 + time_raw 带钟点 → 钟点胜（C-10：11月5号晚上 + 晚上八点半 → 20:30）', () => {
+    const r = run(
+      recordPayload({ date_raw: '11月5号晚上', time_raw: '晚上八点半', note: '吃饭' }),
+      CLIENT_TS,
+    );
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 11, 5, 20, 30));
+    expect(localHourOf(e.occurredAtMs as number)).toBe(20);
+    expect(e.timePeriod).toBe('evening');
+    expect(e.future).toBe(false);
+  });
+
+  it('§3.2 步骤1 · time_raw="凌晨两点" 且 date_raw 空 → 02:00 / timePeriod=none（C-12b，旧实现落 12:00）', () => {
+    const r = run(recordPayload({ date_raw: '', time_raw: '凌晨两点' }), CLIENT_TS);
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).not.toBeNull();
+    expect(localHourOf(e.occurredAtMs as number)).toBe(2);
+    // 02:00 属凌晨档 → `82` §2.1 归 none（不许并进晚上）
+    expect(e.timePeriod).toBe('none');
+  });
+
+  it('§3.2 步骤1 + C1 · time_raw="晚上八点" 晚于 clientTs(12:27) → 该日 00:00 + none + future（D-02b）', () => {
+    const r = run(recordPayload({ date_raw: '', time_raw: '晚上八点' }), CLIENT_TS);
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('§3.1 · time_raw 原样照抄回显，不得被 date_raw 剥出的时段覆写（C-10 的 timeRaw）', () => {
+    const r = run(recordPayload({ date_raw: '11月5号晚上', time_raw: '晚上八点半' }), CLIENT_TS);
+    expect(r.draft.entries[0].timeRaw).toBe('晚上八点半');
+  });
+
+  it('§3.2 步骤2 · 纯时段写在 time_raw（晚上）→ 19:00（CLIENT_EVENING 基准，C-07）', () => {
+    const r = run(recordPayload({ date_raw: '', time_raw: '晚上' }), CLIENT_EVENING);
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 19, 0));
+    expect(e.timePeriod).toBe('evening');
+    expect(e.timeRaw).toBe('晚上');
+  });
+
+  it('🔴 对照组 · 同一语义改由 date_raw 承载，结果必须完全一致（C-07b，防把 date_raw 通道改坏）', () => {
+    const viaTimeRaw = run(recordPayload({ date_raw: '', time_raw: '晚上' }), CLIENT_EVENING);
+    const viaDateRaw = run(recordPayload({ date_raw: '晚上', time_raw: '' }), CLIENT_EVENING);
+    expect(viaDateRaw.draft.entries[0].occurredAtMs).toBe(
+      viaTimeRaw.draft.entries[0].occurredAtMs,
+    );
+    expect(viaDateRaw.draft.entries[0].timePeriod).toBe('evening');
+    expect(viaDateRaw.draft.entries[0].timeRaw).toBe('晚上');
+  });
+
+  it('C1 · clientTs=当天 00:05 + time_raw="晚上" → 00:00 + none + future=true（D-01，旧实现 future=false）', () => {
+    const r = run(
+      recordPayload({ date_raw: '', time_raw: '晚上' }),
+      localMs(2026, 12, 7, 0, 5),
+    );
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('§3.2 步骤1 · time_raw 钟点与 date_raw 日期分属不同字段 → 两通道并用（昨天 + 下午三点半 → 昨天 15:30）', () => {
+    const r = run(recordPayload({ date_raw: '昨天', time_raw: '下午三点半' }), CLIENT_TS);
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 6, 15, 30));
+    expect(e.timePeriod).toBe('afternoon');
+  });
+});
