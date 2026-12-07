@@ -316,6 +316,70 @@ t(
   `同步 step if=${syncStepGuard || '缺失'}；workflow_run 必须跳过（payload 无 pull_request）`,
 );
 
+// ── 2026-12-07（tester-768 盲测）：8 组保护前缀 × 2 份副本 = 16 处必须逐个承重 ──
+// 病根：下面那条「两处 listChangedFiles 同值同步」的取窗起点是 `const PER_PAGE`，
+// 而 `PROTECTED_PATH_PREFIXES` 数组在它**上面** ⇒ 前缀块根本没进比对窗口；
+// 行为层 C5 又只跑 auto-merge.yml 那一份。结果：auto-pr.yml 侧除 'docs/' 外
+// 每条前缀删掉都**全绿**（tester-768 实测删 'migrations/' / 'agents/' → 96/96 全绿）。
+// #770 把前缀从 6 组扩到 8 组后，漂移面从 5 条变成 7 条，而新增的两条正是
+// 'servers/deploy-console/'（发布控制台）与 'packages/mp-e2e/src/'（E2E 守卫）——
+// 最该被守的两条恰好一条都没被守。
+// 判据分两层，缺一不可：
+//   ① 两份副本**逐元素相等**（连顺序一起比）—— 抓「单侧漂移」，即本次的真实缺陷形状；
+//   ② 两份副本都**含全部预期前缀** —— 抓「两份同步删掉同一条」（此时①会绿，属 parity
+//      的固有盲区 G2）。② 用硬编码清单是**有意的摩擦**：前缀清单是安全闸门本体，
+//      改它就应该被迫同时改本清单，让这个动作显式化。
+const prefixArrayOf = (txt) => {
+  const m = txt && txt.match(/const PROTECTED_PATH_PREFIXES = \[([\s\S]*?)\];/);
+  return m ? [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]) : null;
+};
+const amPrefixes = prefixArrayOf(texts['auto-merge.yml']);
+const apPrefixes = prefixArrayOf(texts['auto-pr.yml']);
+const EXPECTED_PREFIXES = [
+  'docs/',
+  'specs/',
+  'scripts/',
+  '.github/',
+  'agents/',
+  'migrations/',
+  'servers/deploy-console/',
+  'packages/mp-e2e/src/',
+];
+const prefixSame =
+  !!amPrefixes &&
+  !!apPrefixes &&
+  amPrefixes.length === apPrefixes.length &&
+  amPrefixes.every((v, i) => v === apPrefixes[i]);
+t(
+  'static:两处 PROTECTED_PATH_PREFIXES 逐元素同值（单侧漂移必红）',
+  prefixSame,
+  amPrefixes && apPrefixes
+    ? prefixSame
+      ? `两份逐元素一致（${amPrefixes.length} 组 × 2 份 = ${amPrefixes.length * 2} 处）`
+      : `已漂移：auto-merge [${amPrefixes.join(', ')}] ≠ auto-pr [${apPrefixes.join(', ')}]`
+    : '没抽到前缀数组 —— 锚点「const PROTECTED_PATH_PREFIXES = [」被改名或数组被删',
+);
+{
+  const missing = [];
+  for (const [file, arr] of [
+    ['auto-merge.yml', amPrefixes],
+    ['auto-pr.yml', apPrefixes],
+  ]) {
+    for (const pre of EXPECTED_PREFIXES) {
+      if (!arr || !arr.includes(pre)) missing.push(`${file} 缺 '${pre}'`);
+    }
+  }
+  t(
+    'static:两份 PROTECTED_PATH_PREFIXES 均含全部 8 条（8×2=16 处，缺一必红）',
+    missing.length === 0,
+    missing.length === 0
+      ? `16 处齐全（${EXPECTED_PREFIXES.length} 组 × 2 份）`
+      : `缺 ${missing.length} 处：${missing.join('；')}` +
+        `（两份同步删同一条时上面「逐元素同值」会绿 —— 本断言是 G2 的兜底；` +
+        `确属有意增删前缀时请同步改 EXPECTED_PREFIXES，不要删断言）`,
+  );
+}
+
 // ── 9455② 治本（2026-12-07）：两处 listChangedFiles 必须**同值同步** ──
 // workflow 之间无法共享 JS 模块，只能留同值副本（auto-merge.yml:176 与 auto-pr.yml:79-80
 // 的注释互相点名）。此前「只改一处」没有任何机器检查会发现：把 auto-pr 那份改回 10 页上限，
@@ -324,6 +388,10 @@ t(
 // 判据：抽出从 `const PER_PAGE` 到 helper 块尾 `};` 的整段（**必须含常量**：
 // 只比 helper 正文会漏掉 PER_PAGE / MAX_PAGES —— 把上限从 200 改回 10 时正文一模一样，
 // 断言照样绿，这个漏洞是变异测试自己抓出来的），去注释、去缩进后逐字比对。
+// ⚠️ 本取窗**不含** `PROTECTED_PATH_PREFIXES`（它在 `const PER_PAGE` 上面）——
+//    前缀清单的同值/完整性由**上一条**「两处 PROTECTED_PATH_PREFIXES 逐元素同值」
+//    +「均含全部 8 条」两条静态断言负责（2026-12-07 tester-768 盲测补）。不要把那条删掉
+//    来「简化」，删了就等于 auto-pr.yml 侧 7 条前缀重新裸奔。
 // **比较代码不比注释**：注释各自解释上下文是好事，行为漂移才是病。
 const helperOf = (txt) => {
   const m =
