@@ -63,7 +63,9 @@ db="$(grep -m1 -E '^--[[:space:]]*@database[[:space:]]+' "$f" | awk '{print $3}'
  -- 0006 小程序模块改名：mini-contract → kedou-ai-minigram（科豆 AI 小程序）
 ```
 
-**微调豁免**：本改动本身零行为变化 —— 注释行不会被 `mysql` 执行；`0006` 在 dev / prod 均已在 `schema_migrations` 记账（重跑会跳过），本机无 `web_system_deploy` 库。改的是「未来新环境从零跑时落在哪个库」，不改任何现存环境的结构或数据。
+**微调豁免**：本改动本身零行为变化 —— 注释行不会被 `mysql` 执行；`0006` 在 dev / prod 均已在 `schema_migrations` 记账（重跑会跳过）。改的是「未来新环境从零跑时落在哪个库」，不改任何现存环境的结构或数据。
+
+> 🔴 **订正（2026-12-07 10:3x，本文件初版写错过）**：初版写「本机无 `web_system_deploy` 库」—— **不成立**。本机该库存在且 **78 张表**，`deploy_modules` 里也有 `key='mini-contract'`（`type='frontend'`）。真情况是：**本机 `deploy_pipeline_templates` 已不存在**（早期已被改名成 `deploy_pipelines`），所以在本机跑 `0006` 会在正文第 35 行 `UPDATE deploy_pipeline_templates` 处**报错中断**（前 10 条 UPDATE 已执行、后 5 条未执行），且不会记账 —— 本机全量迁移因此卡在 33/34。见 §5 第 4 条。
 
 ### 4.1 dev 单跑实测（2026-12-07，事务包裹 · 出错自动回滚）
 
@@ -87,7 +89,7 @@ db="$(grep -m1 -E '^--[[:space:]]*@database[[:space:]]+' "$f" | awk '{print $3}'
 | 1 | 在 **prod** 真正执行 `0006`（改 3 行残留） | 会让 `mini-contract` 模块在 prod 改名，属业务可见变更，需单独拍板；dev 已执行（§4.1） | 先看 dev 上 deploy-console 是否正常，再由你决定 prod 是否跟 |
 | 2 | `0006` 正文只改 `deploy_modules.key/name/dir/type` 与各表 `module_key`，**不改 `deploy_pipelines.key`/`name`/`id`** | 属执行范围问题，§4.1 已实测确认 | dev 现状已留 `key='mini-contract-dev'`、`name='mini-contract 发布'` 旧标识；如需彻底改名须另写一条迁移 |
 | 3 | 另 19 个无注解但打主库的文件 | 无风险，逐个人工加注解收益低 | 下次触碰这些文件时顺手补，不单独立项 |
-| 4 | `0006` 正文第 35 行 `UPDATE deploy_pipeline_templates` | `0009` 已把它 RENAME 成 `deploy_pipelines`，**顺序在 0009 之后跑会报表不存在** | 属「不可重放」限制，不影响按序首次执行；执行前需确认目标环境该表还是旧名 |
+| 4 | `0006` 正文第 35 行 `UPDATE deploy_pipeline_templates` | `0009` 已把它 RENAME 成 `deploy_pipelines`。**本机已实测：该表不存在 ⇒ 0006 在第 35 行报错中断**（前 10 条 `UPDATE` 已生效、后 5 条未执行、不记账，无事务保护） | 三种处置，建议第 2 种：① 保持现状，只保证「按序号首次执行」的环境能跑；② 给该行加「旧表名存在才执行」的动态 SQL（改正文，需单独方案）；③ 本机永久跳过 0006 并在台账备注原因 |
 
 ## 6 复跑命令
 
