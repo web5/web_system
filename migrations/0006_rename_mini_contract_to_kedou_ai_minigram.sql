@@ -35,7 +35,39 @@ WHERE `key` = 'mini-contract';
 UPDATE deploy_deployments            SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_module_stage_commands  SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_pipelines              SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
-UPDATE deploy_pipeline_templates     SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
+
+-- 注意（2026-12-07）：deploy_pipeline_templates 已由 archive/migrations/p9-rename-pipeline-tables.mjs
+--   RENAME 成 deploy_pipelines。p9 是「两张表互换链」，不是单向改名：
+--     deploy_pipelines          → deploy_pipeline_runs    （执行记录；实体 deploy-pipeline.entity.ts:36）
+--     deploy_pipeline_templates → deploy_pipelines        （流水线定义；实体 deploy-pipeline-template.entity.ts:19）
+--   即 `deploy_pipelines` 这个名字在 p9 前后指「两张不同的表」。若硬写旧表名会 ERROR 1146，
+--   mysql 批量模式遇错即中止 → 记账写不进去 → 每次执行都红且永不自愈。
+--   防御范式照抄 0009_pipeline_vars_and_template_env.sql（该文件共 4 处 information_schema：
+--   :16 说明，:56 TABLES 选表，:62 COLUMNS，:70 STATISTICS）；本语句只需要「选表」这一类。
+--   命中 deploy_pipelines 时，语义上打的就是**原 templates 表**（互换链的结果），与 0009 的口径一致，
+--   不是「换一个表名照样打」。
+--
+--   【候选顺序为什么是「旧名优先」，与 0009 相反 —— 不要对调】
+--   0009 写在 p9 改名之后：那处选表时旧名已消失、只剩一个候选，所以 `ORDER BY FIELD` 的顺序对它无所谓
+--   （它写「新名优先」只是在只有一个候选时的无差别写法）。
+--   本语句则按 p9 之前的命名体系书写：第 34 行 `deploy_pipelines` = 执行记录，本行 = 流水线定义表。
+--   在 p9 之前的库上两个候选并存，若「新名优先」会选中执行记录表 —— 与第 34 行撞成同一张、
+--   同时漏掉流水线定义表。故此处必须「旧名优先」；p9 之后旧名不存在、只剩一个候选，两种顺序完全等价。
+--   ⚠️ 不要为了「与 0009 写法一致」把下面 IN / FIELD 里的两个名字对调：
+--      p9 之前的库会因此漏改流水线定义表，并与第 34 行重复打执行记录表。
+--   两张表都不在时打印一行提示，而不是静默通过 —— 避免把「会不会漏改」变成不可见。
+SET @db := DATABASE();
+SET @tpl_table := (
+  SELECT TABLE_NAME FROM information_schema.TABLES
+   WHERE TABLE_SCHEMA = @db
+     AND TABLE_NAME IN ('deploy_pipeline_templates', 'deploy_pipelines')
+   ORDER BY FIELD(TABLE_NAME, 'deploy_pipeline_templates', 'deploy_pipelines') LIMIT 1
+);
+SET @sql := IF(@tpl_table IS NULL,
+  'SELECT ''[0006] deploy_pipeline_templates / deploy_pipelines 均不存在，本条无可改行（非漏改，请确认库已初始化）'' AS migration_0006_warning',
+  CONCAT('UPDATE `', @tpl_table, '` SET module_key = ''kedou-ai-minigram'' WHERE module_key = ''mini-contract'''));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 UPDATE deploy_canary_rules           SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_approvals              SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_release_events         SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
