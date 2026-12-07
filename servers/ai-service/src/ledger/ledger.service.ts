@@ -102,15 +102,21 @@ export class LedgerService {
    * 为什么不靠纯函数：纯函数对 `record+null` 走「兜底降级 clarify」（保 S2 用例与
    * `multi` 降级语义不变），但 M-表对 `record` 要求的是**4xx**，两件事必须分层表达。
    * `multi` 遇 null **不在此拦** —— M72 对 `multi` 的口径是「整句降级 clarify」，交给纯函数。
+   *
+   * 盲测 RC-3（2026-12-07）：`record + entries:[]` 曾 200 + `warnings=[]` → 端侧照 M15 置卡
+   * 渲染 0 行空卡。`record` / `multi` 均为「应产生确认卡」的意图，0 笔即非法输出 → 400
+   * `entries_empty`（`11` M15/M23 反例）。
    */
   private assertRecordComplete(payload: RawAgentPayload): void {
     // 白名单外的 intent 会被纯函数降级 clarify（`78` §2.4），不需要在此拦
     const intentRaw = typeof payload.intent === 'string' ? payload.intent : '';
-    if (intentRaw !== 'record') return;
+    if (intentRaw !== 'record' && intentRaw !== 'multi') return;
 
     const entries = Array.isArray(payload.entries) ? payload.entries : [];
-    // `11` M15 / M23 反例：record 却 0 笔 ⇒ 端侧会照 M15 置卡 → 0 行空卡。属非法输出，拒收。
-    if (entries.length === 0) throw new LedgerNormalizeError('entries_missing');
+    if (entries.length === 0) throw new LedgerNormalizeError('entries_empty');
+
+    // 方向/金额的拒收规则只对 record（`11` M56 / M72；multi 遇 null 走纯函数降级 clarify）
+    if (intentRaw !== 'record') return;
 
     for (const raw of entries) {
       const amountMissing = raw?.amount_cents === null || raw?.amount_cents === undefined;

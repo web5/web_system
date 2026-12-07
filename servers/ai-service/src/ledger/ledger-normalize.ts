@@ -86,13 +86,16 @@ export type WarningCode =
  * - `agent_json_invalid`：`11` §4 步骤 1 —— final 原文取不出 JSON / 解析失败
  * - `direction_missing`：`11` M72 追加（S4 补口）—— `intent=record` 且 `direction=null`
  *   与 `amount_missing` **同规则**（M72 原文：「`record` ❌（与 `amount_cents: null` 同规则）」）。
- *   ⚠️ 原码表只有前两个，本码在 S4 定义，需回写 `78` §2.4 码表。
+ * - `entries_empty`：`11` M15/M23 反例 —— `intent=record|multi` 且 `entries` 为空数组。
+ *   端侧照 M15 置卡会渲染 0 行空卡（盲测 RC-3 实测：200 + `warnings=[]` + 空 entries）。
+ *   ⚠️ 原码表只有前两个，`direction_missing` 在 S4 定义、`entries_empty` 在 S5 修复轮定义，
+ *   后两者均需回写 `78` §2.4 码表（`rd-product` 负责）。
  */
 export type LedgerNormalizeErrorCode =
   | 'amount_missing'
   | 'agent_json_invalid'
   | 'direction_missing'
-  | 'entries_missing';
+  | 'entries_empty';
 
 export class LedgerNormalizeError extends Error {
   readonly code: LedgerNormalizeErrorCode;
@@ -502,13 +505,21 @@ function parseClock(
   return { hour, minute };
 }
 
-/** `82` §2.1：某个本地时刻落在哪个档（用于「当场记」推断） */
-function periodOfHour(hh: number): { period: TimePeriod; hour: number } {
-  if (hh >= 6 && hh < 11) return { period: 'morning', hour: 9 };
-  if (hh >= 11 && hh < 13.5) return { period: 'noon', hour: 12 };
-  if (hh >= 13.5 && hh < 18) return { period: 'afternoon', hour: 15 };
-  if (hh >= 18 && hh < 24) return { period: 'evening', hour: 19 };
-  return { period: 'none', hour: 0 }; // 00:00–05:59 归凌晨（none）
+/**
+ * `82` §2.1：某个本地时刻落在哪个档（用于「当场记」推断 / 卡面档位反推）。
+ *
+ * 🔴 B1（07 §2.1）：入参必须是**小时 + 分钟**，内部换成本地当日分钟数再判档。
+ *    旧实现签名是 `hh: number` 却把边界写成 `13.5`（半小时）—— `getUTCHours()` 恒为整数，
+ *    `hh < 13.5` 对 `hh=13` 恒真 ⇒ `[13:30,14:00)` 结构性并入 noon（分支不可达），
+ *    不是精度损失而是单位错位。分界真源 `82` §2.1 / §6 V6：`11:00` / `13:30` / `18:00` / `06:00`，左闭右开。
+ */
+function periodOfHour(hh: number, mm = 0): { period: TimePeriod; hour: number } {
+  const t = hh * 60 + mm; // 本地当日分钟数
+  if (t >= 360 && t < 660) return { period: 'morning', hour: 9 }; // [06:00,11:00)
+  if (t >= 660 && t < 810) return { period: 'noon', hour: 12 }; // [11:00,13:30)
+  if (t >= 810 && t < 1080) return { period: 'afternoon', hour: 15 }; // [13:30,18:00)
+  if (t >= 1080 && t < 1440) return { period: 'evening', hour: 19 }; // [18:00,24:00)
+  return { period: 'none', hour: 0 }; // [00:00,06:00) 归凌晨（none）
 }
 
 /**
@@ -654,23 +665,35 @@ export function buildOccurredAtMs(
   const midnight = localMidnightUtcMs(res.dayIdx, tzOffsetMin);
   const todayIdx = localDayIndex(clientTs, tzOffsetMin);
 
-  /** 收尾：把「想落的具体整点」与 clientTs 比较，越界则降级为当日 00:00 + none */
-  const settle = (wantedMs: number): { occurredAtMs: number; timePeriod: TimePeriod; future: boolean } => {
-    if (wantedMs > clientTs) {
-      // 用户口述时刻还没到 → 不造未来时间，也不硬塞时段
-      // timePeriod 由 00:00 反推即 'none'，此处显式写死同一语义
-      return { occurredAtMs: midnight, timePeriod: 'none', future: true };
-    }
-    const { hh } = localHourMinute(wantedMs, tzOffsetMin);
-    return { occurredAtMs: wantedMs, timePeriod: periodOfHour(hh).period, future: false };
+  /**
+   * 档位一律由**最终时刻**反推（`82` §1.3「账本从时分反推档位」按区间判，不按整点相等判），
+   * 保证 `timePeriod` 与 `occurredAtMs` 不可能内部矛盾。
+   */
+  const periodAt = (ms: number): TimePeriod => {
+    const { hh, mm } = localHourMinute(ms, tzOffsetMin);
+    return periodOfHour(hh, mm).period;
   };
 
-  // ① 有钟点
+  /**
+   * 收尾 A · **口述路径**（步骤 1 钟点 / 步骤 2 时段）：值来自用户的话。
+   * C1 甲：口述时刻晚于 clientTs → 不造未来时间、也不硬塞时段 → 该日 00:00 + none + future=true。
+   */
+  const settleDeclared = (
+    wantedMs: number,
+  ): { occurredAtMs: number; timePeriod: TimePeriod; future: boolean } => {
+    // 档位由最终时刻反推（`periodAt` 内部带 mm 判档 —— B1：13:30–13:59 不得再落 noon）
+    if (wantedMs > clientTs) {
+      return { occurredAtMs: midnight, timePeriod: 'none', future: true };
+    }
+    return { occurredAtMs: wantedMs, timePeriod: periodAt(wantedMs), future: false };
+  };
+
+  // ① 有钟点（口述）
   if (res.clockHour !== null) {
-    return settle(midnight + res.clockHour * 3_600_000 + (res.clockMinute ?? 0) * 60_000);
+    return settleDeclared(midnight + res.clockHour * 3_600_000 + (res.clockMinute ?? 0) * 60_000);
   }
 
-  // ② 有时段（`82` §2.1 档位代表整点）
+  // ② 有时段（口述；`82` §2.1 档位代表整点）
   if (res.period) {
     const hour =
       res.period === 'morning'
@@ -682,15 +705,27 @@ export function buildOccurredAtMs(
             : res.period === 'evening'
               ? 19
               : 0;
-    return settle(midnight + hour * 3_600_000);
+    return settleDeclared(midnight + hour * 3_600_000);
   }
 
-  // ③ 都没有：当场记 → 取 clientTs 所属档；补记 → 00:00
+  /**
+   * ③ 都没有：当场记 → 用 `clientTs` 所属档推断。
+   *
+   * 🔴 B2（07 §5.1 / §5.1-bis，用户拍板「甲」）：这条路径**不能**复用 `settleDeclared`。
+   *    语义差别：路径①②的输入是用户的话，越界要按 C1 降级；路径③的输入是**我们自己从
+   *    `clientTs` 推出来的猜测**，"wantedMs > clientTs" 只是「代表整点还没到」，
+   *    不代表这是一笔未来账。因此：
+   *    - **B2b 甲**：`occurredAtMs = Math.min(代表整点, clientTs)`（12:27 自动退化为文档原值
+   *      12:00；11:30 → 11:30；06:30 → 06:30；13:44 → 13:44）；
+   *    - **B2a**：`future` 恒 `false` —— 推断值由 `clientTs` 派生，不可能"还没到"。
+   */
   if (res.dayIdx === todayIdx) {
-    const { hh } = localHourMinute(clientTs, tzOffsetMin);
-    const inferred = periodOfHour(hh);
+    const { hh, mm } = localHourMinute(clientTs, tzOffsetMin);
+    const inferred = periodOfHour(hh, mm);
     if (inferred.period !== 'none') {
-      return settle(midnight + inferred.hour * 3_600_000);
+      const representativeMs = midnight + inferred.hour * 3_600_000;
+      const occurredAtMs = Math.min(representativeMs, clientTs);
+      return { occurredAtMs, timePeriod: periodAt(occurredAtMs), future: false };
     }
   }
   return { occurredAtMs: midnight, timePeriod: 'none', future: false };
