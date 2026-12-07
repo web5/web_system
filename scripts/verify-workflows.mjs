@@ -315,6 +315,43 @@ t(
   `同步 step if=${syncStepGuard || '缺失'}；workflow_run 必须跳过（payload 无 pull_request）`,
 );
 
+// ── 9455② 治本（2026-12-07）：两处 listChangedFiles 必须**同值同步** ──
+// workflow 之间无法共享 JS 模块，只能留同值副本（auto-merge.yml:176 与 auto-pr.yml:79-80
+// 的注释互相点名）。此前「只改一处」没有任何机器检查会发现：把 auto-pr 那份改回 10 页上限，
+// 全量照样全绿 —— 而 auto-pr 在建 PR 的同一步就挂 auto-merge（#752 实测 +2 秒），
+// 漏在那边，PR 已经被挂上，auto-merge.yml 再判也救不回来（已挂即幂等跳过）。
+// 判据：抽出从 `const PER_PAGE` 到 helper 块尾 `};` 的整段（**必须含常量**：
+// 只比 helper 正文会漏掉 PER_PAGE / MAX_PAGES —— 把上限从 200 改回 10 时正文一模一样，
+// 断言照样绿，这个漏洞是变异测试自己抓出来的），去注释、去缩进后逐字比对。
+// **比较代码不比注释**：注释各自解释上下文是好事，行为漂移才是病。
+const helperOf = (txt) => {
+  const m =
+    txt &&
+    txt.match(/const PER_PAGE = [\s\S]*?const listChangedFiles = async \(num\) => \{[\s\S]*?\n[ \t]*\};/);
+  if (!m) return null;
+  return codeOnlyJs(m[0])
+    .split('\n')
+    .map((l) => l.replace(/\s*\/\/.*$/, '').trim()) // 行尾注释不进比对
+    .filter(Boolean)
+    .join('\n');
+};
+const amHelper = helperOf(texts['auto-merge.yml']);
+const apHelper = helperOf(texts['auto-pr.yml']);
+t(
+  'static:两处 listChangedFiles 同值同步（PER_PAGE/上限/文案）',
+  !!amHelper && !!apHelper && amHelper === apHelper,
+  amHelper && apHelper
+    ? amHelper === apHelper
+      ? '两份 helper 正文逐字一致'
+      : `两处已漂移（auto-merge ${amHelper.length} 字符 / auto-pr ${apHelper.length} 字符）`
+    : '没抽到 helper 正文 —— 锚点被改名或循环被删',
+);
+t(
+  'static:两处都不再有 `page <= 10` 式的固定 10 页上限',
+  !!amHelper && !!apHelper && !/page\s*<=\s*10\b/.test(amHelper + apHelper),
+  '9455② 病根：10 页上限 × 100 = 1000 个文件，第 11 页起的受保护文件静默漏判',
+);
+
 // ─────────────────────────── 4. mock 运行器 ───────────────────────────
 function newSandbox({ github, core, context }) {
   const sandbox = {
@@ -363,6 +400,10 @@ function runEnable(
     // 变成「命中受保护路径 → 直接 return」。要测受保护路径传 ['docs/x.md', ...]。
     changedFiles = ['src/app.ts', 'src/util.ts'],
     listFilesError = null, // 显式注入 listFiles 读失败；两个 workflow 对此处置**相反**：auto-merge 判红（见下方 C4），auto-pr 只 warning 不挂
+    // 9455② C9 用：替身**每页都返回满页**（页码无限增长也永远 100 条）→ 模拟「API 异常，
+    // 永远看不到空页」。真 API 不可能这样（越界页返回空数组），所以这是**异常注入**，
+    // 不是新语义：默认 false 时替身仍按 per_page/page 真切片，既有用例一个都不受影响。
+    listFilesAlwaysFull = false,
   } = {},
 ) {
   const st = {
@@ -420,6 +461,14 @@ function runEnable(
         listFiles: async ({ per_page = 30, page = 1 } = {}) => {
           st.fileListCalls.push({ per_page, page });
           if (listFilesError) throw listFilesError;
+          // 9455② C9：异常注入 —— 永远返回满页（含页码越界），模拟「API 异常，
+          // 永远看不到不满页」。真 API 行为是越界页返回空数组，故这是**仅在用例里
+          // 显式打开**的故障模式；默认关闭时下面的真切片逻辑不变。
+          if (listFilesAlwaysFull) {
+            return {
+              data: Array.from({ length: per_page }, (_, i) => ({ filename: `src/anomaly/p${page}-${i}.ts` })),
+            };
+          }
           const from = (page - 1) * per_page;
           const slice = changedFiles.slice(from, from + per_page);
           return { data: slice.map((filename) => ({ filename })) };
@@ -593,6 +642,18 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
 }
 
 // ─────────────────────────── 5. 行为用例 ───────────────────────────
+// 分页次数一律用**实测 per_page** 自洽推算（C1 的 c1Per 口径 · 台账 9456）：
+//   calls = floor(N / per_page) + 1
+// 与 C1 的 ceil 只在「N 恰为 per 整数倍」时不同：那时必须多问一页
+//（末页正好满 → 只有下一页的**空数组**能证明已经到底）。写死 per_page 会让
+//「per_page 改 50/30 且终止条件同步改」这种行为完全正确的实现被误红。
+// 定义在模块作用域而不是 if 块内：auto-merge 的 C6–C8 与 auto-pr 的 C11 都要用。
+const perOf = (calls) => (calls[0] && calls[0].per_page) || -1;
+const expectCalls = (calls, n) => {
+  const per = perOf(calls);
+  return per > 0 ? Math.floor(n / per) + 1 : -1;
+};
+
 (async () => {
   if (enableMerge) {
     // 1. 首次：真的挂上
@@ -888,6 +949,117 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
           `notices=${s.notices.length}`,
       );
     }
+
+    // ── 9455② 常驻回归用例（2026-12-07）──
+    // 病根：翻页上限写死 `page <= 10`（× `per_page: 100` = 1000 个文件）。第 11 页起的
+    // 受保护文件**从来没被读到过** → hits 为空 → 流程照常挂上自动合入。这是**静默漏判**
+    // （不报错、判绿），与 #750/#752「受保护 PR 被自动挂上 MERGE」同型且更难发现。
+    // C1（251 个文件）只铺到第 3 页，锁不住 1000 这条线 —— 上限从 10 调到 3 它才红。
+    // 下面几条专门钉边界：越过第 10 页（C6）、恰好 1000 且末页满（C7）、1001 最紧边界（C8）。
+    //
+    // 🔴 不做「满 10 页即判红」（方案 B，已被用户否决 2026-12-06）：那是把静默漏判换成
+    //    大 PR 永久卡死。C9 反过来钉住这条 —— 触顶报错必须是「疑似 API 异常」，
+    //    文案里不许出现「PR 太大/超过 1000 所以判红」这类意思（否则方案 B 借尸还魂）。
+    // 分页次数一律用**实测 per_page** 自洽推算（沿用 C1 的 c1Per 口径 · 台账 9456），
+    // 两个 helper 定义在行为用例段之前的模块作用域（auto-pr 的 C11 也要用）。
+
+    // C6 · 核心用例：受保护文件只在**第 11 页**出现 → 必须拒挂。
+    // 旧实现（10 页上限）只读到前 1000 个，看不到 'docs/page11-protected.md'，会挂上。
+    s = runEnable(enableMerge, {
+      changedFiles: [
+        ...Array.from({ length: 1000 }, (_, i) => `src/bulk/f${i}.ts`), // 铺满第 1–10 页
+        ...Array.from({ length: 19 }, (_, i) => `src/bulk/tail${i}.ts`), // 第 11 页前 19 个
+        'docs/page11-protected.md', // 第 1020 个 = 第 11 页最后一个
+      ],
+    });
+    await tick();
+    const c6Calls = s.fileListCalls;
+    const c6Expect = expectCalls(c6Calls, 1020);
+    t(
+      'behave:C6 受保护文件在第 11 页仍拒挂（>1000 分页死角）',
+      s.mutations.length === 0 &&
+        s.failed.length === 0 &&
+        s.autoMerge === null &&
+        c6Calls.length === c6Expect &&
+        c6Calls.every((c, i) => c.page === i + 1) &&
+        s.notices.length === 1 &&
+        s.notices[0].includes('受保护路径'),
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+        `notices=${s.notices.length} listFiles=${c6Calls.length} 次` +
+        `（应 floor(1020/per_page)+1=${c6Expect} 次；旧 10 页上限只会有 10 次且漏判 → 挂上）`,
+    );
+
+    // C7 · 边界：**恰好 1000 个文件且第 10 页满**、无受保护文件 → 必须照常挂上，
+    // 且必须多问第 11 页（拿到空页）才算到底。两个方向都锁：
+    //   · 少问一页 → 就无法区分「恰好 1000」和「还有第 11 页」，与 C6/C8 一起构成判据；
+    //   · 误把「末页满」当异常判红（方案 B）→ mutation=0，这里立刻红。
+    s = runEnable(enableMerge, {
+      changedFiles: Array.from({ length: 1000 }, (_, i) => `src/bulk/f${i}.ts`),
+    });
+    await tick();
+    const c7Calls = s.fileListCalls;
+    const c7Expect = expectCalls(c7Calls, 1000);
+    t(
+      'behave:C7 恰好 1000 个（末页满）照常挂上且翻到空页为止',
+      s.mutations.length === 1 &&
+        s.failed.length === 0 &&
+        !!s.autoMerge &&
+        s.notices.length === 0 &&
+        c7Calls.length === c7Expect,
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+        `listFiles=${c7Calls.length} 次（应 floor(1000/per_page)+1=${c7Expect} 次）`,
+    );
+
+    // C8 · 最紧边界：第 **1001** 个文件（第 11 页第一个）是受保护文件 → 必须拒挂。
+    // 与 C6 的差别：C6 是「第 11 页里靠后」，C8 是「刚跨过第 10 页的第 1 个」——
+    // 只多读一个就够，任何「多翻一页但又中途截断」的半吊子实现会在这里露馅。
+    s = runEnable(enableMerge, {
+      changedFiles: [
+        ...Array.from({ length: 1000 }, (_, i) => `src/bulk/f${i}.ts`),
+        'docs/first-of-page11.md',
+      ],
+    });
+    await tick();
+    const c8Calls = s.fileListCalls;
+    const c8Expect = expectCalls(c8Calls, 1001);
+    t(
+      'behave:C8 第 1001 个文件受保护必须拒挂（最紧边界）',
+      s.mutations.length === 0 &&
+        s.failed.length === 0 &&
+        s.autoMerge === null &&
+        c8Calls.length === c8Expect &&
+        s.notices.length === 1 &&
+        s.notices[0].includes('受保护路径'),
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+        `listFiles=${c8Calls.length} 次（应 ${c8Expect} 次）`,
+    );
+
+    // C9 · 安全上限（防无限翻页）：替身**每页都返回满页**模拟 API 异常 →
+    // 实现必须抛错判红，且文案必须是「疑似 GitHub API 异常：文件列表翻页触顶 200 页」。
+    // 🔴 反向断言同样重要：文案里不许出现「PR 太大 / 超过 1000 / 文件数超过上限」这类意思 ——
+    //    那会让「大 PR 永远卡死」以另一种名目回来（方案 B，用户 2026-12-06 已否决）。
+    // 🔴 也不许改成「静默 break」：那等于保留漏判（C9 的 setFailed=1 就是这条的反证）。
+    s = runEnable(enableMerge, { listFilesAlwaysFull: true });
+    await tick();
+    t(
+      'behave:C9 一直满页时触顶 200 页判红且文案为「疑似 GitHub API 异常」',
+      s.failed.length === 1 &&
+        /疑似 GitHub API 异常：文件列表翻页触顶 200 页/.test(s.failed[0]) &&
+        s.mutations.length === 0 &&
+        s.notices.length === 0 &&
+        !/(PR|合并请求).{0,6}(太大|过大|过多)|超过\s*1000|文件数.{0,4}上限/.test(s.failed[0]),
+      s.failed[0] ? s.failed[0].slice(0, 140) : 'setFailed 未被调用 —— 无限翻页无刹车 / 或退化成静默 break',
+    );
+
+    // C10 · 回归：不满页时**不许**多问（原实现的 `data.length < per_page` 早停必须保留）。
+    // 默认 fixture 只有 2 个文件 → 1 次调用就够。退化成「先翻两页再说」或多问一轮都会红。
+    s = runEnable(enableMerge);
+    await tick();
+    t(
+      'behave:C10 不满页只问一次（早停未被破坏）',
+      s.fileListCalls.length === 1 && s.mutations.length === 1 && s.failed.length === 0,
+      `listFiles=${s.fileListCalls.length} 次（应 1 次）mutation=${s.mutations.length}`,
+    );
   }
 
   if (prBlock) {
@@ -908,6 +1080,77 @@ function runMasterSync(script, prs, { after = null, graphqlFails = false } = {})
       s.warnings.length > 0 && s.failed.length === 0,
       `warnings=${s.warnings.length} setFailed=${s.failed.length}`,
     );
+
+    // ── 9455② · auto-pr.yml 里的**同值副本**必须同步修（2026-12-07）──
+    // 为什么必须在这里也测：auto-pr 在「建 PR 的同一步」就挂 auto-merge（#752 实测 +2 秒），
+    // 比 auto-merge.yml 的 pull_request 事件更早 —— **只修 auto-merge.yml 等于没修**，
+    // 大 PR 会在 auto-pr 这一步就被挂上，后面 auto-merge.yml 再判也救不回来（已挂即幂等跳过）。
+    // 三个 copy 的一致性此前没有任何断言，删掉 auto-pr 的循环也不会有用例变红。
+
+    // C11 · auto-pr：受保护文件在第 11 页 → 必须不挂（且只 log 不 warning）。
+    s = runEnable(prBlock, {
+      changedFiles: [
+        ...Array.from({ length: 1000 }, (_, i) => `src/bulk/f${i}.ts`),
+        ...Array.from({ length: 19 }, (_, i) => `src/bulk/tail${i}.ts`),
+        'docs/page11-protected.md',
+      ],
+    });
+    await tick();
+    const c11Calls = s.fileListCalls;
+    const c11Expect = expectCalls(c11Calls, 1020);
+    t(
+      'behave:C11 auto-pr 副本也拒挂第 11 页的受保护文件',
+      s.mutations.length === 0 &&
+        s.warnings.length === 0 &&
+        s.autoMerge === null &&
+        c11Calls.length === c11Expect &&
+        s.logs.join(' ').includes('命中受保护路径'),
+      `mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+        `listFiles=${c11Calls.length} 次（应 ${c11Expect} 次）`,
+    );
+
+    // C11b · auto-pr：恰好 1000 个且末页满、无受保护 → 照常挂上（防误红 + 防漏翻最后一页）。
+    s = runEnable(prBlock, {
+      changedFiles: Array.from({ length: 1000 }, (_, i) => `src/bulk/f${i}.ts`),
+    });
+    await tick();
+    const c11bCalls = s.fileListCalls;
+    const c11bExpect = expectCalls(c11bCalls, 1000);
+    t(
+      'behave:C11b auto-pr 恰好 1000 个照常挂上（翻到空页为止）',
+      s.mutations.length === 1 &&
+        s.warnings.length === 0 &&
+        !!s.autoMerge &&
+        c11bCalls.length === c11bExpect,
+      `mutation=${s.mutations.length} listFiles=${c11bCalls.length} 次（应 ${c11bExpect} 次）`,
+    );
+
+    // C12 · auto-pr 读失败 / 触顶的处置必须**保持**原语义：warning + 不挂，绝不判红
+    //（auto-pr 不是判红的地方，判红归 auto-merge.yml —— 两个 workflow 对同一故障的
+    //  处置相反，源码 365 行的注释明写了这点，但此前无断言）。
+    // 触顶那一条顺带钉住「两处触顶文案同值」：auto-pr 的 warning 里必须出现
+    // 与 auto-merge.yml 完全相同的「疑似 GitHub API 异常：文件列表翻页触顶 200 页」。
+    for (const [label, opts, expectText] of [
+      ['读失败', { listFilesError: new Error('API rate limited') }, null],
+      [
+        '一直满页触顶',
+        { listFilesAlwaysFull: true },
+        /疑似 GitHub API 异常：文件列表翻页触顶 200 页/,
+      ],
+    ]) {
+      s = runEnable(prBlock, { changedFiles: ['src/app.ts'], ...opts });
+      await tick();
+      t(
+        `behave:C12 auto-pr ${label} 只 warning 不判红且不挂`,
+        s.warnings.length === 1 &&
+          s.failed.length === 0 &&
+          s.mutations.length === 0 &&
+          s.autoMerge === null &&
+          (!expectText || expectText.test(s.warnings[0])),
+        `warnings=${s.warnings.length} setFailed=${s.failed.length} mutation=${s.mutations.length} ` +
+          `msg=${(s.warnings[0] || '').slice(0, 90)}`,
+      );
+    }
   }
 
   if (syncBlock) {

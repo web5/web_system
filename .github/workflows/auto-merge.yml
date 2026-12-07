@@ -199,19 +199,34 @@ jobs:
               return !path.includes('/') && /\.md$/i.test(path);
             };
 
-            // 取 PR 改动文件列表（分页到 1000 个；本仓库远达不到，留上限只为防死循环）。
+            // 取 PR 改动文件列表：**一直翻页到不满页为止**（2026-12-07 / 9455② 方案 A）。
+            // 旧实现写死 `page <= 10`（× per_page:100 = 1000 个文件），第 11 页起根本没读 ——
+            // 超过 1000 文件的 PR 里落在那之后的受保护路径会**静默漏判**（不报错、照常挂自动合入）。
+            // 为什么不「满 10 页就判红」（方案 B，用户 2026-12-06 否决）：那是把静默漏判换成
+            //   大 PR 永久卡死 —— 坏的是**读取不完整**，不是判据本身。而且这一段 2026-11-30 落地时
+            //   的注释本意就写着「留上限只为防死循环」，那个 10 页上限从来不是判红判据。
+            // 所以正确形态是「提高安全上限 + 触顶报错」：真 API 分页必然收敛，触顶只可能是 API 异常。
+            // 终止条件 `data.length < PER_PAGE` 同时覆盖「短页」与「空页」（真 API 越界页返回空数组）。
+            // ⚠️ auto-pr.yml 有**同值副本**（workflow 之间无法共享 JS 模块）：
+            //    PER_PAGE / MAX_PAGES / 触顶文案三样必须逐字同步，只改一处等于没改。
             // 🔴 读失败**不吞**，抛给外层 setFailed：宁可误红，也不静默放行 ——
             //    放行等于给受保护路径开了自动合并的口子（与 #396「宁可误红不可静默不合」同向）。
+            const PER_PAGE = 100; // 与 auto-pr.yml 同值（GitHub listFiles 单页上限）
+            const MAX_PAGES = 200; // 200 × 100 = 20000 个文件；**只作防呆刹车**，触顶即 API 异常
             const listChangedFiles = async (num) => {
               const out = [];
-              for (let page = 1; page <= 10; page += 1) {
+              for (let page = 1; page <= MAX_PAGES; page += 1) {
                 const { data } = await github.rest.pulls.listFiles({
-                  owner, repo, pull_number: num, per_page: 100, page,
+                  owner, repo, pull_number: num, per_page: PER_PAGE, page,
                 });
                 out.push(...((data || []).map((f) => f && f.filename).filter(Boolean)));
-                if (!data || data.length < 100) break;
+                if (!data || data.length < PER_PAGE) return out; // 短页 / 空页 = 到底
               }
-              return out;
+              throw new Error(
+                `PR #${num} 疑似 GitHub API 异常：文件列表翻页触顶 ${MAX_PAGES} 页` +
+                `（连续 ${MAX_PAGES} 页都是满页 ${PER_PAGE} 条，始终没见到短页或空页；` +
+                `真 API 分页必然收敛）。已中止，不按不完整的文件列表判受保护路径`,
+              );
             };
 
             const enableOne = async (num) => {
