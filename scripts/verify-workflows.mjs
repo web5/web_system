@@ -1195,19 +1195,32 @@ const expectCalls = (calls, n) => {
     }
 
     // C25 · 反证（防**过度拦截**，2026-12-07）：前缀不能扩成整个 'servers/' 或整个 'packages/'。
-    // 本仓日常迭代的主体就在 apps/ 与 packages/ 下（types / ui / shared…）。若有人图省事
-    // 把清单写成 'packages/' 或 'servers/'，日常 PR 会**永远挂不上**自动合入 —— 不误合，
-    // 但静默卡死流程，与过度放行同样是事故，只是形状更安静。
-    // 这里取两个**紧邻**新前缀但不在其中的路径：apps/web-console/src/app.ts（同层业务前端）
-    // 与 packages/types/src/index.ts（packages 下、但不在 mp-e2e/src/ 下）。
-    // 两侧都必须照常挂上；把前缀写宽成 'packages/'、'servers/'、'apps/' 时此用例必红。
+    // 本仓日常迭代的主体就在 apps/ / servers/ / packages/ 三处（servers 下 11 个业务服务、
+    // packages 下 types / ui / shared…）。若有人图省事把清单写成 'servers/' 或 'packages/'，
+    // 日常 PR 会**永远挂不上**自动合入 —— 不误合，但静默卡死流程，与过度放行同样是事故，
+    // 只是形状更安静。
+    //
+    // 🔴 2026-12-07 盲测修正（tester-767）：本用例原先只取 apps/ 与 packages/ 两个样本，
+    //    **`servers/` 维度一个样本都没有**，但注释与 detail 却写着「写宽成 servers/ 时必红」。
+    //    实测：两份同步追加 'servers/' → **101/101 全绿、0 红** —— 断言是假守卫；
+    //    而写宽成 'servers/' 会让 11 个业务服务永久挂不上（其中 servers/deploy-console/
+    //    正是本单要保护的对象，'servers/' 恰是它最容易被写宽成的前缀）。
+    //    故**三个维度各取一个样本**，缺一维即假守卫：
+    //      apps/     → apps/web-console/src/app.ts（同层业务前端）
+    //      servers/  → servers/ai-agent/src/app.module.ts（**非** deploy-console 的普通服务）
+    //      packages/ → packages/types/src/index.ts（packages 下、但不在 mp-e2e/src/ 下）
+    //    三者都必须照常挂上；把前缀写宽成 'apps/'、'servers/'、'packages/' 任一维时此用例必红。
     {
-      const businessFiles = ['apps/web-console/src/app.ts', 'packages/types/src/index.ts'];
+      const businessFiles = [
+        'apps/web-console/src/app.ts',
+        'servers/ai-agent/src/app.module.ts',
+        'packages/types/src/index.ts',
+      ];
       const am = runEnable(enableMerge, { changedFiles: businessFiles });
       const ap = runEnable(prBlock, { changedFiles: businessFiles });
       await tick();
       t(
-        'behave:C25 发布闸门外的业务路径必须照常挂上（防过度拦截反证）',
+        'behave:C25 发布闸门外的业务路径必须照常挂上（防过度拦截反证 · apps/servers/packages 三维）',
         am.mutations.length === 1 &&
           !!am.autoMerge &&
           am.failed.length === 0 &&
@@ -1216,7 +1229,8 @@ const expectCalls = (calls, n) => {
         `files=${businessFiles.join(' + ')} ｜ auto-merge: mutation=${am.mutations.length} ` +
           `autoMerge=${am.autoMerge ? '已挂' : 'null'} ｜ auto-pr: mutation=${ap.mutations.length} ` +
           `autoMerge=${ap.autoMerge ? '已挂' : 'null'}` +
-          `（前缀被写宽成 'packages/' / 'servers/' / 'apps/' 时此用例必红）`,
+          `（前缀被写宽成 'packages/' / 'servers/' / 'apps/' 任一维时此用例必红 —— ` +
+          `三维各一样本，缺维即假守卫）`,
       );
     }
 
