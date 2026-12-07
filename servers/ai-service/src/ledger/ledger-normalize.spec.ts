@@ -1,0 +1,516 @@
+/**
+ * ledger-normalize.spec.ts —— 记账 M0 · S2 归一化单测
+ *
+ * 每个 describe 的标题都带**文档号 + M 号**（`11` M25/M30/M43/M56/M72/M74/M75、`82` §3.2、`78` §2.4），
+ * 便于反查口径来源。判据引用规则见 `11` M41/M49：一律写「文档号+编号」，禁止裸写编号。
+ *
+ * 基准时刻固定注入，**不读系统时钟**（被测函数本身也不读）。
+ */
+import {
+  AMOUNT_MAX_CENTS,
+  buildOccurredAtMs,
+  checkAmountCents,
+  LedgerNormalizeError,
+  normalizeLedger,
+  parseAgentJson,
+  resolveDate,
+  type RawAgentPayload,
+  type RawEntry,
+} from './ledger-normalize';
+
+const TZ = 480; // Asia/Shanghai
+const DAY = 86_400_000;
+
+/** 本地时刻 → UTC epoch ms（测试侧独立日历助手，不碰被测模块内部） */
+const localMs = (y: number, m: number, d: number, hh = 0, mm = 0): number =>
+  Date.UTC(y, m - 1, d, hh, mm) - TZ * 60_000;
+
+/** 取某个 UTC ms 在本地的「小时」（测试侧独立助手） */
+const localHourOf = (utcMs: number): number => new Date(utcMs + TZ * 60_000).getUTCHours();
+
+/**
+ * `82` §2.1 四档边界的**独立复刻**，只用于断言「timePeriod 与最终时刻自洽」。
+ * 刻意不复用被测模块的 periodOfHour —— 复用会让断言变成同义反复。
+ */
+const periodOfHourForTest = (hh: number): string => {
+  if (hh >= 6 && hh < 11) return 'morning';
+  if (hh >= 11 && hh < 13.5) return 'noon';
+  if (hh >= 13.5 && hh < 18) return 'afternoon';
+  if (hh >= 18 && hh < 24) return 'evening';
+  return 'none'; // 00:00–05:59 归凌晨
+};
+
+/** 主基准：2026-12-07（周一）12:27 —— 与 `82` §3.2 的「午饭三十五 + 12:27 → 今天 12:00」同源 */
+const CLIENT_TS = localMs(2026, 12, 7, 12, 27);
+/** 次基准：2026-12-07 20:05 —— 用于验证「钟点」不被 clamp 干扰（15:30 已过去） */
+const CLIENT_EVENING = localMs(2026, 12, 7, 20, 5);
+
+/** 构造最小 record payload */
+const recordPayload = (over: Partial<RawEntry> = {}): RawAgentPayload => ({
+  intent: 'record',
+  entries: [
+    {
+      direction: 'expense',
+      amount_cents: 3500,
+      category_code: 'food',
+      date_raw: '',
+      note: '午饭',
+      confidence: 0.92,
+      ...over,
+    },
+  ],
+  question: '',
+  query_range: '',
+  confidence: 0.92,
+});
+
+const run = (payload: RawAgentPayload, clientTs = CLIENT_TS) =>
+  normalizeLedger({ agentJson: payload, rawText: '', clientTs, tzOffsetMin: TZ });
+
+// ═══════════════════════════ 金额：`11` M25 / M30 ═══════════════════════════
+
+describe('金额（`11` M25/M30：先判 null 再判范围；0 合法；范围 0..1e8）', () => {
+  it('M25/M30 · 0 是合法金额，绝不等于「缺失」', () => {
+    const r = run(recordPayload({ amount_cents: 0 }));
+    expect(r.draft.entries[0].amountCents).toBe(0);
+    expect(r.draft.entries[0].amountCents).not.toBeNull();
+    expect(r.warnings).not.toContain('amount_missing');
+    expect(r.draft.intent).toBe('record');
+  });
+
+  it('M30 · 上限 1e8 恰好合法（闭区间）', () => {
+    const r = run(recordPayload({ amount_cents: AMOUNT_MAX_CENTS }));
+    expect(r.draft.entries[0].amountCents).toBe(AMOUNT_MAX_CENTS);
+    expect(r.warnings).not.toContain('amount_out_of_range');
+  });
+
+  it('M30 · 1e8+1 越界 → 该笔降级 clarify，金额置 null', () => {
+    const r = run(recordPayload({ amount_cents: AMOUNT_MAX_CENTS + 1 }));
+    expect(r.draft.entries[0].amountCents).toBeNull();
+    expect(r.draft.intent).toBe('clarify');
+    expect(r.warnings).toContain('amount_out_of_range');
+  });
+
+  it('M30 · 负数越界 → 降级 clarify', () => {
+    const r = run(recordPayload({ amount_cents: -1 }));
+    expect(r.draft.entries[0].amountCents).toBeNull();
+    expect(r.draft.intent).toBe('clarify');
+    expect(r.warnings).toContain('amount_out_of_range');
+  });
+
+  it('M25 · 小数分（非整数）非法 → 降级 clarify', () => {
+    const r = run(recordPayload({ amount_cents: 12.5 }));
+    expect(r.draft.entries[0].amountCents).toBeNull();
+    expect(r.warnings).toContain('amount_out_of_range');
+  });
+
+  it('M25 · checkAmountCents 直接断言：null 走"缺失"而非被当 0/越界', () => {
+    expect(checkAmountCents(null)).toEqual({ kind: 'missing' });
+    expect(checkAmountCents(undefined)).toEqual({ kind: 'missing' });
+    expect(checkAmountCents(0)).toEqual({ kind: 'valid', value: 0 });
+    expect(checkAmountCents(AMOUNT_MAX_CENTS)).toEqual({ kind: 'valid', value: AMOUNT_MAX_CENTS });
+    expect(checkAmountCents(AMOUNT_MAX_CENTS + 1)).toEqual({ kind: 'out_of_range' });
+  });
+
+  it('M25 · clarify 下 amount_cents=null 是合法缺失，不丢弃、不降级', () => {
+    const r = run({
+      intent: 'clarify',
+      entries: [{ direction: 'expense', amount_cents: null, category_code: 'food', date_raw: '昨天' }],
+      question: '这笔多少钱？',
+      confidence: 0.7,
+    });
+    expect(r.draft.intent).toBe('clarify');
+    expect(r.draft.entries).toHaveLength(1);
+    expect(r.draft.entries[0].amountCents).toBeNull();
+    expect(r.warnings).toContain('amount_missing');
+  });
+});
+
+// ═══════════════════════════ `11` M56 拒收 ═══════════════════════════
+
+describe('M56 · intent=record 且 amount_cents=null → 拒收（S4 映射 4xx）', () => {
+  it('③ record + amount null 必须抛带码错误，不得宽松放行', () => {
+    expect(() => run(recordPayload({ amount_cents: null }))).toThrow(LedgerNormalizeError);
+    try {
+      run(recordPayload({ amount_cents: null }));
+      throw new Error('should have thrown');
+    } catch (e) {
+      expect(e).toBeInstanceOf(LedgerNormalizeError);
+      expect((e as LedgerNormalizeError).code).toBe('amount_missing');
+    }
+  });
+});
+
+// ═══════════════════════════ 方向：`11` M43 / M72 ═══════════════════════════
+
+describe('方向（`11` M43/M72：null 仅 clarify 放行）', () => {
+  it('M43 · clarify 下 direction=null 放行', () => {
+    const r = run({
+      intent: 'clarify',
+      entries: [{ direction: null, amount_cents: 3500, category_code: 'food', date_raw: '昨天' }],
+      question: '是支出还是收入？',
+    });
+    expect(r.draft.entries[0].direction).toBeNull();
+  });
+
+  it('M43/M70 · 方向不明时**金额必须保住**（成对断言：direction===null 且 amountCents===50000）', () => {
+    const r = run({
+      intent: 'clarify',
+      entries: [{ direction: null, amount_cents: 50000, category_code: 'other', date_raw: '', note: '' }],
+      question: '是他借给你还是你借给他？',
+    });
+    expect(r.draft.entries[0].direction).toBeNull();
+    expect(r.draft.entries[0].amountCents).toBe(50000);
+  });
+
+  it('M72 · record 遇 direction=null → 整句降级 clarify', () => {
+    const r = run(recordPayload({ direction: null }));
+    expect(r.draft.intent).toBe('clarify');
+    expect(r.draft.entries[0].direction).toBeNull();
+  });
+
+  it('M72 · multi 遇 direction=null → 整句降级 clarify（确认卡无方向切换入口）', () => {
+    const r = run({
+      intent: 'multi',
+      entries: [
+        { direction: 'expense', amount_cents: 1200, category_code: 'food' },
+        { direction: null, amount_cents: 3000, category_code: 'transport' },
+      ],
+    });
+    expect(r.draft.intent).toBe('clarify');
+  });
+
+  it('M72 · record + expense 正常保持 record', () => {
+    const r = run(recordPayload());
+    expect(r.draft.intent).toBe('record');
+    expect(r.draft.entries[0].direction).toBe('expense');
+  });
+
+  it('值域外的方向字符串 → 视为未判定，record 降级 clarify', () => {
+    const r = run(recordPayload({ direction: 'out' as unknown as 'expense' }));
+    expect(r.draft.intent).toBe('clarify');
+    expect(r.draft.entries[0].direction).toBeNull();
+  });
+});
+
+// ═══════════════════════════ 日期阶梯：`11` M75 / M74 ═══════════════════════════
+
+describe('日期阶梯（`11` M75：剥时段→排除集→日号族→月级→日级→纯时段→无）', () => {
+  it('M74 · `上上周三` → dateRaw="" + dateResolved=false + confidence<0.6，**不得抽出「上周三」**', () => {
+    const r = run(recordPayload({ date_raw: '上上周三', amount_cents: 3000, category_code: 'food' }));
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('');
+    expect(e.dateResolved).toBe(false);
+    expect(e.confidence).toBeLessThan(0.6);
+    expect(e.dateFromFallback).toBe(true);
+    // 金额与分类照抽、整笔不丢（M75 0-bis）
+    expect(e.amountCents).toBe(3000);
+    expect(e.categoryCode).toBe('food');
+    // 反向断言：绝不能是「上周三」那一周
+    expect(e.occurredAtMs).not.toBe(localMs(2026, 12, 2));
+  });
+
+  it('M74 · `上上礼拜三` 同属超集排除族 → fallback', () => {
+    const r = run(recordPayload({ date_raw: '上上礼拜三', amount_cents: 3000 }));
+    expect(r.draft.entries[0].dateRaw).toBe('');
+    expect(r.draft.entries[0].dateFromFallback).toBe(true);
+  });
+
+  it('M74 · 正向对照：`上礼拜三` 必须可解（排除集不得误杀合法词）', () => {
+    const r = run(recordPayload({ date_raw: '上礼拜三', amount_cents: 3000, confidence: 0.9 }));
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('上礼拜三');
+    expect(e.dateFromFallback).toBe(false);
+    expect(e.confidence).toBeGreaterThanOrEqual(0.6);
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 2)); // 上周三 = 12-02
+  });
+
+  it('M75 顺序红线 · `上上周晚上三`（时段插在排除词中间）仍必须 fallback', () => {
+    const r = run(recordPayload({ date_raw: '上上周晚上三', amount_cents: 3000 }));
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('');
+    expect(e.dateFromFallback).toBe(true);
+    expect(e.dateResolved).toBe(false);
+  });
+
+  it('M60/M75 step1 · `11月5号` → day + dateRaw 保留原词（不许先命中 N月 变 month）', () => {
+    const r = run(recordPayload({ date_raw: '11月5号' }));
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('11月5号');
+    expect(e.occurredAtMs).toBe(localMs(2026, 11, 5));
+  });
+
+  it('M75 step1 · `上个月五号` → day（中文日号归一）', () => {
+    const r = run(recordPayload({ date_raw: '上个月五号' }));
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('上个月五号');
+    expect(e.occurredAtMs).toBe(localMs(2026, 11, 5));
+  });
+
+  it('M31 · `上个月` 无日号 → occurredAtMs=null（月级不落具体某天）', () => {
+    const r = run(recordPayload({ date_raw: '上个月' }));
+    expect(r.draft.entries[0].occurredAtMs).toBeNull();
+  });
+
+  it('M31 · `11月` 无日号 → occurredAtMs=null', () => {
+    const r = run(recordPayload({ date_raw: '11月' }));
+    expect(r.draft.entries[0].occurredAtMs).toBeNull();
+  });
+
+  it('M75 step4 · 纯时段 `晚上` → dateRaw="" + 时段进 timeRaw + 落今天 19:00 且**不**标日期没听清', () => {
+    // 用 evening 基准：19:00 < 20:05，不受「恒不晚于 clientTs」硬约束影响
+    const r = run(recordPayload({ date_raw: '晚上' }), CLIENT_EVENING);
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('');
+    expect(e.timeRaw).toBe('晚上');
+    expect(e.dateResolved).toBe(true); // M75 step4：dateFromFallback=false
+    expect(e.dateFromFallback).toBe(false);
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 19, 0));
+  });
+
+  it('🔴 C1 甲（12:27 说「晚上」）：19:00 晚于 clientTs → 落该日 00:00 + none + future=true', () => {
+    const r = run(recordPayload({ date_raw: '晚上' }));
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+    // 不得再 clamp 到 clientTs（旧实现）
+    expect(e.occurredAtMs).not.toBe(CLIENT_TS);
+    expect(e.occurredAtMs).toBeLessThanOrEqual(CLIENT_TS);
+  });
+
+  it('🔴 C1 甲：口述时刻晚于 clientTs 时，timePeriod 必须与最终时刻自洽（防「12:27 标 evening」）', () => {
+    // 12:27 说「晚上」→ 落 00:00 → 00:00 属凌晨（none），绝不能是 evening
+    const e = run(recordPayload({ date_raw: '晚上' })).draft.entries[0];
+    expect(e.timePeriod).toBe(periodOfHourForTest(localHourOf(e.occurredAtMs!)));
+    expect(e.timePeriod).toBe('none');
+  });
+
+  it('M75 step4 · `凌晨` 归 none → 落 00:00，不许并进「晚上」', () => {
+    const r = run(recordPayload({ date_raw: '凌晨' }));
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+  });
+
+  it('M75 step5 · 完全没提日期 → precision none + 当场记取 clientTs 档（12:27 → 12:00）', () => {
+    const r = run(recordPayload({ date_raw: '' }));
+    const e = r.draft.entries[0];
+    expect(e.dateRaw).toBe('');
+    expect(e.dateResolved).toBe(true);
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 12, 0));
+  });
+
+  it('M75 step3 · `昨天` → 前一天 00:00（补记不猜时段）', () => {
+    const r = run(recordPayload({ date_raw: '昨天' }));
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 6));
+  });
+
+  it('M75 step3 · `前天` / `大前天` 各自偏移正确', () => {
+    expect(run(recordPayload({ date_raw: '前天' })).draft.entries[0].occurredAtMs).toBe(
+      localMs(2026, 12, 5),
+    );
+    expect(run(recordPayload({ date_raw: '大前天' })).draft.entries[0].occurredAtMs).toBe(
+      localMs(2026, 12, 4),
+    );
+  });
+
+  it('M75 step3 · `明天` → future=true（确认卡强制展开日期）', () => {
+    const r = run(recordPayload({ date_raw: '明天' }));
+    expect(r.draft.entries[0].future).toBe(true);
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 8));
+  });
+
+  it('`78` §2.4 · `这周三`（12-09）晚于今天 → future=true', () => {
+    const r = run(recordPayload({ date_raw: '这周三' }));
+    expect(r.draft.entries[0].future).toBe(true);
+  });
+
+  it('M75 step1 · `三天前` → N天前 归 day', () => {
+    const r = run(recordPayload({ date_raw: '三天前' }));
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 4));
+  });
+
+  it('M75 0-bis ④ · 裸 `5号` → fallback（无月上下文时不许猜）', () => {
+    const r = run(recordPayload({ date_raw: '5号' }));
+    expect(r.draft.entries[0].dateFromFallback).toBe(true);
+    expect(r.draft.entries[0].dateRaw).toBe('');
+  });
+
+  it('M75 0-bis ④ · 反例：`11月5号` 有月上下文 → **不算**裸 N号，必须可解', () => {
+    const r = run(recordPayload({ date_raw: '11月5号' }));
+    expect(r.draft.entries[0].dateFromFallback).toBe(false);
+  });
+
+  it('M75 0-bis ③ · 裸 `礼拜三`（无「上」前缀）→ fallback', () => {
+    const r = run(recordPayload({ date_raw: '礼拜三' }));
+    expect(r.draft.entries[0].dateFromFallback).toBe(true);
+  });
+});
+
+// ═══════════════════════════ occurred_at_ms 三段构造：`82` §3.2 / `83` §1.2 ═══════════════════════════
+
+describe('occurred_at_ms（`82` §3.2：钟点 > 时段 > 当场推断 > 无）', () => {
+  it('① 有钟点：`下午三点半` → 15:30（用 evening 基准避开 clamp 干扰）', () => {
+    const r = run(recordPayload({ date_raw: '下午三点半' }), CLIENT_EVENING);
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 7, 15, 30));
+  });
+
+  it('① 有钟点 + 时基：`今天上午十点` → 10:00', () => {
+    const r = run(recordPayload({ date_raw: '今天上午十点' }), CLIENT_EVENING);
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 7, 10, 0));
+  });
+
+  it('② 时段：`昨天下午` → 昨天 15:00', () => {
+    const r = run(recordPayload({ date_raw: '昨天下午' }));
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 6, 15, 0));
+  });
+
+  it('🔴 C1 甲（12:27 说「今天下午三点半」）：15:30 晚于 clientTs → 00:00 + none + future=true（不 clamp）', () => {
+    const r = run(recordPayload({ date_raw: '今天下午三点半' }));
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+    expect(e.occurredAtMs).not.toBe(CLIENT_TS); // 旧实现会 clamp 成 clientTs → 这条会转红
+  });
+
+  it('🔴 C1 甲 · ③ 当场推断同样受「不造未来时间」约束（06:05 属上午档 09:00 > clientTs）', () => {
+    const early = localMs(2026, 12, 7, 6, 5);
+    const e = run(recordPayload({ date_raw: '' }), early).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('🔴 C1 甲 · 自洽矩阵：各情形 timePeriod 都必须等于最终时刻所属档', () => {
+    const cases: Array<{ raw: string; clientTs: number }> = [
+      { raw: '', clientTs: CLIENT_TS }, // → 12:00 noon
+      { raw: '晚上', clientTs: CLIENT_EVENING }, // → 19:00 evening
+      { raw: '下午三点半', clientTs: CLIENT_EVENING }, // → 15:30 afternoon
+      { raw: '今天上午十点', clientTs: CLIENT_EVENING }, // → 10:00 morning
+      { raw: '凌晨', clientTs: CLIENT_TS }, // → 00:00 none
+      { raw: '晚上', clientTs: CLIENT_TS }, // → 00:00 none（越界降级）
+      { raw: '前天', clientTs: CLIENT_TS }, // → 补记 00:00 none
+    ];
+    for (const c of cases) {
+      const e = run(recordPayload({ date_raw: c.raw }), c.clientTs).draft.entries[0];
+      expect({ raw: c.raw, period: e.timePeriod }).toEqual({
+        raw: c.raw,
+        period: periodOfHourForTest(localHourOf(e.occurredAtMs!)),
+      });
+      // 且恒不晚于 clientTs（C1 保留的硬约束方向）
+      expect(e.occurredAtMs).toBeLessThanOrEqual(c.clientTs);
+    }
+  });
+
+  it('③ 补记落 00:00（不猜时段）：`前天午饭`', () => {
+    const r = run(recordPayload({ date_raw: '前天' }));
+    expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 5, 0, 0));
+  });
+});
+
+// ═══════════════════════════ resolveDate 直接单测（变异验证的靶点） ═══════════════════════════
+
+describe('resolveDate 直接断言（`11` M75 阶梯顺序）', () => {
+  it('排除集命中 → precision none / dateRaw 空 / dateFromFallback true', () => {
+    const d = resolveDate('上上周三', CLIENT_TS, TZ);
+    expect(d.precision).toBe('none');
+    expect(d.dateRaw).toBe('');
+    expect(d.dateFromFallback).toBe(true);
+    expect(d.dateResolved).toBe(false);
+  });
+
+  it('解析用 pin、回填用 raw（`昨天晚上` 的 dateRaw 仍是整串）', () => {
+    const d = resolveDate('昨天晚上', CLIENT_TS, TZ);
+    expect(d.pin).toBe('昨天'); // 剥掉时段后的串
+    expect(d.dateRaw).toBe('昨天晚上'); // 回填照抄原始整串
+    expect(d.precision).toBe('day');
+    expect(d.dayIdx).toBe(
+      Math.floor((localMs(2026, 12, 6) + TZ * 60_000) / DAY),
+    );
+  });
+
+  it('buildOccurredAtMs 对月级返回 null（M31）', () => {
+    const d = resolveDate('上个月', CLIENT_TS, TZ);
+    expect(buildOccurredAtMs(d, CLIENT_TS, TZ).occurredAtMs).toBeNull();
+  });
+});
+
+// ═══════════════════════════ 其它字段：`11` §4 / `78` §2.4 ═══════════════════════════
+
+describe('其它字段（intent / 类目 / 备注 / 置信度 / JSON 解析）', () => {
+  it('`11` §4 步骤2 · intent 白名单外 → 按 clarify + warning intent_invalid', () => {
+    const r = run({ intent: 'unknown', entries: [{ direction: 'expense', amount_cents: 100 }] });
+    expect(r.draft.intent).toBe('clarify');
+    expect(r.warnings).toContain('intent_invalid');
+  });
+
+  it('`77` §3.2 · 类目白名单外 → other + category_fallback', () => {
+    const r = run(recordPayload({ category_code: 'not-a-code' }));
+    expect(r.draft.entries[0].categoryCode).toBe('other');
+    expect(r.warnings).toContain('category_fallback');
+  });
+
+  it('`77` §3.2 · salary 仅 income：expense + salary → other', () => {
+    const r = run(recordPayload({ category_code: 'salary', direction: 'expense' }));
+    expect(r.draft.entries[0].categoryCode).toBe('other');
+    expect(r.warnings).toContain('category_fallback');
+  });
+
+  it('`77` §3.2 · salary + income → 保留 salary', () => {
+    const r = run(recordPayload({ category_code: 'salary', direction: 'income' }));
+    expect(r.draft.entries[0].categoryCode).toBe('salary');
+  });
+
+  it('`11` §4 步骤8 · note 为空 → 用类目中文名', () => {
+    const r = run(recordPayload({ note: '' }));
+    expect(r.draft.entries[0].note).toBe('餐饮');
+  });
+
+  it('`11` §4 步骤8 · note 超 60 字符 → 截断到 60', () => {
+    const r = run(recordPayload({ note: '啊'.repeat(80) }));
+    expect(Array.from(r.draft.entries[0].note)).toHaveLength(60);
+  });
+
+  it('`78` §2.4 · entries 为空时 entries=[] 不报错', () => {
+    const r = run({ intent: 'query', entries: [], query_range: 'this_month' });
+    expect(r.draft.entries).toEqual([]);
+    expect(r.draft.queryRange).toBe('this_month');
+  });
+
+  it('`11` §4 步骤1 · 兼容 ```json 围栏与前后杂字', () => {
+    const raw = '好的，结果如下：\n```json\n{"intent":"record","entries":[{"direction":"expense","amount_cents":3500}]}\n```\n以上。';
+    const r = normalizeLedger({ agentJson: raw, clientTs: CLIENT_TS, tzOffsetMin: TZ });
+    expect(r.draft.entries[0].amountCents).toBe(3500);
+  });
+
+  it('`11` §4 步骤1 · 无法解析 → 抛 agent_json_invalid', () => {
+    expect(() => parseAgentJson('完全不是 JSON')).toThrow(LedgerNormalizeError);
+    try {
+      parseAgentJson('nope');
+    } catch (e) {
+      expect((e as LedgerNormalizeError).code).toBe('agent_json_invalid');
+    }
+  });
+
+  it('置信度缺失 → 回落到 0.5 且被夹在 0..1', () => {
+    const r = run(recordPayload({ confidence: undefined as unknown as number }));
+    expect(r.draft.entries[0].confidence).toBe(0.5);
+  });
+
+  it('multi 两笔 → 两笔都归一化，金额分别保留', () => {
+    const r = run({
+      intent: 'multi',
+      entries: [
+        { direction: 'expense', amount_cents: 1200, category_code: 'food' },
+        { direction: 'expense', amount_cents: 3000, category_code: 'transport' },
+      ],
+    });
+    expect(r.draft.entries).toHaveLength(2);
+    expect(r.draft.entries.map((e) => e.amountCents)).toEqual([1200, 3000]);
+  });
+
+  it('tzOffsetMin 默认 480（未传时不报错且等于 Asia/Shanghai）', () => {
+    const r = normalizeLedger({ agentJson: recordPayload(), clientTs: CLIENT_TS });
+    expect(r.draft.entries[0].tzOffsetMin).toBe(480);
+  });
+});

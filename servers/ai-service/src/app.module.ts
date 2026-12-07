@@ -10,6 +10,7 @@ import { BianbianModule } from './bianbian/bianbian.module';
 import { ArtworksModule } from './artworks/artworks.module';
 import { TtsModule } from './tts/tts.module';
 import { AsrModule } from './asr/asr.module';
+import { LedgerModule } from './ledger/ledger.module';
 import { AuthModule } from './auth/auth.module';
 import { AgentModule } from './agent/agent.module';
 import { AgentLogModule } from './agent-log/agent-log.module';
@@ -115,6 +116,8 @@ import { StorageDirsModule } from './storage/storage-dirs.module';
     AgentDefModule,
     SkillModule,
     HealthModule,
+    // 记账 M0（`78` §0 文件面第 7 项）：`POST /api/ai/ledger/normalize`，纯计算不落库
+    LedgerModule,
   ],
 })
 export class AppModule {}
