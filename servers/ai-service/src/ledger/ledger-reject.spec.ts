@@ -7,11 +7,13 @@
  * |---|---|---|
  * | RC-2 `clientTs=0` 未拦 | DTO（`class-validator`） | `0` / 负数 / 非整数 → 校验不通过（HTTP 层即 400） |
  * | RC-3 `record` + `entries:[]` | service 前置校验 | 抛 `entries_empty`，且码表映射 **400** |
+ * | A3 `clientTs` 量级不设下限（2026-12-07 用户拍板） | DTO（`class-validator`） | 10 位 Unix **秒**值（`1.78e9`）→ 400 且原因可读；13 位 **毫秒**（`1.79e12`）→ 通过 |
  *
  * 🔴 为什么要单独一个文件：`ledger-normalize.spec.ts` 只测零依赖纯函数；本文件要引 Nest DTO /
  *    service / controller 常量，依赖面不同，混在一起会让纯函数用例被框架依赖拖累。
  */
 import 'reflect-metadata';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { LEDGER_ERROR_HTTP_STATUS, LEDGER_ERROR_MESSAGES } from './ledger-errors';
@@ -56,9 +58,93 @@ describe('RC-2 · clientTs 必须为**正整数**（0 / 负数 / 非整数一律
     }
   });
 
-  it('正向对照：正整数合法（含 1ms，只要求 > 0）', async () => {
-    expect(await constraintOf(buildDto({ clientTs: 1 }), 'clientTs')).toBeUndefined();
+  it('正向对照：**13 位毫秒**合法（`1ms` 那条已作废 —— A3 把下界抬到 `1e12`，见下节）', async () => {
     expect(await constraintOf(buildDto({ clientTs: CLIENT_TS }), 'clientTs')).toBeUndefined();
+    expect(
+      await constraintOf(buildDto({ clientTs: 1_796_626_800_000 }), 'clientTs'),
+    ).toBeUndefined();
+  });
+});
+
+// ═══════════ A3（2026-12-07 用户拍板「按建议来」）· `clientTs` 量级边界 ═══════════
+/**
+ * 为什么卡量级：`clientTs` 是归一化里**唯一的「现在」**（`82` §3.2）。
+ * 10 位 Unix **秒**值（如 `1780000000`）一旦被当毫秒用，`occurredAtMs` 落 1970-01-21 一带，
+ * 而 `warnings` 与正常请求**逐字相同**（零信号）⇒ 静默错日。
+ *
+ * 🔴 断言里的边界值**故意写死字面量、不引 DTO 常量**：若测试引用实现的常量，
+ *    实现把 `1e12` 改成 `1e9` 测试会跟着变绿 —— 那是自证绿，不是护栏。
+ *    真源 = `108` §A3（`@Min(1e12) @Max(4.1e12)`）。
+ */
+describe('A3 · clientTs 量级边界（10 位秒值 ⇒ 400；13 位毫秒 ⇒ 通过）', () => {
+  const MIN_MS = 1_000_000_000_000; // 2001-09-09T01:46:40Z
+  const MAX_MS = 4_100_000_000_000; // 2099-12-03T16:53:20Z
+
+  it('🔴 10 位秒值必须被拦，且**原因可读**（含「毫秒」二字，不是笼统 400）', async () => {
+    const tenDigitSamples = [
+      1_780_000_000, // 2026-05-28 附近（典型「秒」量级）
+      1_796_626_800, // 本单真实请求 1796626800000 的「去掉三位」形态
+      1_796_655_600, // 同上（另一条真实样本 1796655600000）
+      Math.floor(Date.now() / 1000), // 端侧若写 Math.floor(Date.now()/1000)
+    ];
+    for (const bad of tenDigitSamples) {
+      const c = await constraintOf(buildDto({ clientTs: bad }), 'clientTs');
+      expect({ bad, rejected: c !== undefined }).toEqual({ bad, rejected: true });
+      const text = Object.values(c as Record<string, string>).join(' ');
+      expect({ bad, hasMsWord: text.includes('毫秒') }).toEqual({ bad, hasMsWord: true });
+    }
+  });
+
+  it('🔴 反证：10 位值若被当毫秒用，确实落 1970（这就是必须拒的理由）', () => {
+    expect(new Date(1_780_000_000).getUTCFullYear()).toBe(1970);
+    expect(new Date(1_796_626_800_000).getUTCFullYear()).toBe(2026);
+  });
+
+  it('正向对照：13 位合法毫秒通过（含 `Date.now()` 与真实日志样本）', async () => {
+    for (const good of [CLIENT_TS, Date.now(), 1_796_626_800_000, 1_796_655_600_000]) {
+      expect({ good, rejected: await constraintOf(buildDto({ clientTs: good }), 'clientTs') }).toEqual({
+        good,
+        rejected: undefined,
+      });
+    }
+  });
+
+  it('边界四点：`MIN-1` 拒 / `MIN` 过 / `MAX` 过 / `MAX+1` 拒', async () => {
+    expect(await constraintOf(buildDto({ clientTs: MIN_MS - 1 }), 'clientTs')).toBeDefined();
+    expect(await constraintOf(buildDto({ clientTs: MIN_MS }), 'clientTs')).toBeUndefined();
+    expect(await constraintOf(buildDto({ clientTs: MAX_MS }), 'clientTs')).toBeUndefined();
+    expect(await constraintOf(buildDto({ clientTs: MAX_MS + 1 }), 'clientTs')).toBeDefined();
+  });
+
+  it('`0` / 负数仍被拦（A3 下界严格包含旧 `@Min(1)`：能力零损失、不得回退）', async () => {
+    for (const bad of [0, -1]) {
+      const c = await constraintOf(buildDto({ clientTs: bad }), 'clientTs');
+      expect({ bad, rejected: c !== undefined }).toEqual({ bad, rejected: true });
+    }
+  });
+
+  it('🔴 走**全局 ValidationPipe** 实跑：10 位秒值 ⇒ 真 400（不只是「constraint 非空」）', async () => {
+    // 复刻 `main.ts:29-35` 的三开关；DTO 校验失败由 ValidationPipe 抛 BadRequestException ⇒ 400
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    });
+    const meta = { type: 'body' as const, metatype: NormalizeLedgerDto };
+    const body = {
+      agentJson: '{"intent":"record","entries":[]}',
+      clientTs: 1_780_000_000, // ← 10 位秒值
+      tzOffsetMin: TZ,
+    };
+    let caught: unknown;
+    try {
+      await pipe.transform(body, meta);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(BadRequestException);
+    expect((caught as BadRequestException).getStatus()).toBe(400);
+    expect(JSON.stringify((caught as BadRequestException).getResponse())).toContain('毫秒');
   });
 });
 

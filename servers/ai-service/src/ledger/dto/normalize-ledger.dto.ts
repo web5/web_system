@@ -33,6 +33,29 @@ export const LEDGER_DIRECTIONS = ['expense', 'income'] as const;
 export type LedgerDirectionValue = (typeof LEDGER_DIRECTIONS)[number];
 
 /**
+ * `clientTs` 合法区间（UTC epoch **毫秒**）—— A3（2026-12-07 用户拍板「按建议来」）。
+ *
+ * | 边界 | 值 | 对应时刻 |
+ * |---|---|---|
+ * | 下界 `MIN` | `1e12` | `2001-09-09T01:46:40Z` |
+ * | 上界 `MAX` | `4.1e12` | `2099-12-03T16:53:20Z` |
+ *
+ * 🔴 为什么必须卡量级（只卡 `> 0` 不够）：
+ *   `clientTs` 是归一化里**唯一的「现在」**（`82` §3.2），所有折算的分日/分档都挂在它上面。
+ *   若端侧传 10 位 Unix **秒**值（如 `1780000000`）而服务端当毫秒用，
+ *   `occurredAtMs` 会落 **1970-01-21** 一带 —— 且 `warnings` 与正常请求**逐字相同**（零信号）。
+ *   这是「静默错日」：用户看不出、日志看不出、卡面还显示得像对的。
+ *   卡住量级 ⇒ 端侧误传秒值时**当场 400**（fail fast），而不是静默落 1970。
+ *
+ * 为什么不做「10 位自动 ×1000」兼容：那会把「端侧传错」永久藏起来，且 10/13 位混传时
+ *   无从判定谁对（只能猜）。400 是可观测的错，静默换算是不可观测的错。
+ * 为什么上界给到 2099（而不是「今天 + N 年」）：端侧时钟漂移与「未来记账」（`06` T-4 的
+ *   `future=true` 语义）都不该被 400 误杀 —— 这条只管**量级**，不管「是否未来」。
+ */
+export const LEDGER_CLIENT_TS_MIN_MS = 1_000_000_000_000;
+export const LEDGER_CLIENT_TS_MAX_MS = 4_100_000_000_000;
+
+/**
  * `agentJson` 的入参形态约束：**字符串**（契约主形态）或**已解析对象**（兼容形态）。
  *
  * `78` §2.3 定义的是字符串（agent `final` 原文），理由是「端侧先 parse 再传，
@@ -80,11 +103,22 @@ export class NormalizeLedgerDto {
   rawText?: string;
 
   @ApiProperty({
-    description: '端侧按下录音的 UTC epoch ms（跨零点基准，也是唯一的「现在」）',
+    description:
+      '端侧按下录音的 UTC epoch **毫秒**（跨零点基准，也是唯一的「现在」）。合法区间 1e12 ~ 4.1e12；10 位秒值会被 400 拒绝',
     example: 1796020800000,
   })
   @IsInt({ message: 'clientTs 必须是整数（UTC epoch ms）' })
-  @Min(1, { message: 'clientTs 必须是合法 epoch ms（> 0）' })
+  // ⚠️ 原 `@Min(1)` 已被下界 `1e12` **严格包含**（`1e12 > 1`），故删除以免 400 信封里出现
+  //    两条互相冗余的 min 文案；「`0` / 负数被拦」的能力由下面的 `@Min(MIN)` 继续保证（spec 有断言）。
+  @Min(LEDGER_CLIENT_TS_MIN_MS, {
+    // 400 信封里的 message 是**纯文本**（端侧可能直接展示），故不写 markdown 标记
+    message:
+      'clientTs 必须是毫秒级 UTC epoch（≥ 1e12，即 2001-09-09 之后）；10 位 Unix 秒值会被拒绝',
+  })
+  @Max(LEDGER_CLIENT_TS_MAX_MS, {
+    message:
+      'clientTs 必须是毫秒级 UTC epoch（≤ 4.1e12，即 2099-12-03 之前）；数量级过大，疑似单位错误',
+  })
   clientTs: number;
 
   /** 时区偏移（分钟），默认 480（Asia/Shanghai，`11` 默认值）；端侧一般不必传 */
