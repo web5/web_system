@@ -1,12 +1,19 @@
 import {
+  ArgumentsHost,
   Body,
+  Catch,
   Controller,
+  ExceptionFilter,
+  Get,
   HttpCode,
+  HttpException,
   HttpStatus,
   Logger,
+  MethodNotAllowedException,
   Post,
   Req,
   Res,
+  UseFilters,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -46,6 +53,62 @@ export const LEDGER_ERROR_MESSAGES: Record<LedgerNormalizeErrorCode, string> = {
 };
 
 /**
+ * 本控制器专用的异常过滤器（**路由级**，不碰全局）
+ *
+ * 为什么需要：全局 `UnifiedExceptionFilter` 把所有异常都写成 **HTTP 200 + code**，
+ * 于是「DTO 校验失败」「缺 token」「方法不允许」在本 route 上都会变成 200，
+ * 与 `11` M56 的「必须 4xx」以及本单 S4 判据（401 / 405）冲突。
+ *
+ * 作用面严格限定：只 `@UseFilters` 在 `LedgerController` 上，**其它服务/接口零影响**。
+ * 响应体仍是仓内统一形状 `{ code, message, data }`，只是 HTTP 状态改成真值。
+ */
+@Catch()
+export class LedgerHttpStatusFilter implements ExceptionFilter {
+  private readonly logger = new Logger(LedgerHttpStatusFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost) {
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const resp = exception.getResponse();
+      const raw =
+        typeof resp === 'string'
+          ? resp
+          : ((resp as { message?: string | string[] }).message ?? exception.message);
+      const message = Array.isArray(raw) ? raw.join('；') : raw;
+      const bizCode =
+        status === HttpStatus.BAD_REQUEST
+          ? 4000
+          : status === HttpStatus.UNAUTHORIZED
+            ? 4010
+            : status === HttpStatus.NOT_FOUND
+              ? 4040
+              : status === HttpStatus.METHOD_NOT_ALLOWED
+                ? 4050
+                : 5000;
+      this.logger.warn(`normalize 链路异常 → HTTP ${status} / code ${bizCode}：${message}`);
+      res.status(status).json({ code: bizCode, message, data: null });
+      return;
+    }
+
+    // 非 HttpException 才可能是真故障 → 500（不吞细节，但生产不泄露内部信息）
+    const message =
+      exception instanceof Error ? exception.message : '服务器开小差了，请稍后重试';
+    this.logger.error(
+      `normalize 未捕获异常：${message}`,
+      exception instanceof Error ? exception.stack : undefined,
+    );
+    res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
+      code: 5000,
+      message: process.env.NODE_ENV === 'production' ? '服务器开小差了，请稍后重试' : message,
+      data: null,
+    });
+  }
+}
+
+/**
  * 记账 M0 · 归一化接口
  *
  * 🔴 路由必须是 `ai/ledger`（⇒ 端侧 `/api/ai/ledger/normalize`）：
@@ -59,10 +122,23 @@ export const LEDGER_ERROR_MESSAGES: Record<LedgerNormalizeErrorCode, string> = {
 @ApiBearerAuth()
 @Controller('ai/ledger')
 @UseGuards(AuthGuard)
+@UseFilters(LedgerHttpStatusFilter)
 export class LedgerController {
   private readonly logger = new Logger(LedgerController.name);
 
   constructor(private readonly ledgerService: LedgerService) {}
+
+  /**
+   * `GET /ai/ledger/normalize` —— 显式 405
+   *
+   * 存在理由：① HTTP 语义正确（路径存在、只允许 POST）；② S4 判据要求「非 404 才算路由通」。
+   * 若无此 handler，Nest 对「方法不匹配」回落 404，会被误判成「路由写错」。
+   */
+  @Get('normalize')
+  @ApiOperation({ summary: '（占位）方法不允许 —— 归一化只接受 POST' })
+  notAllowedGet(): never {
+    throw new MethodNotAllowedException('normalize 只接受 POST');
+  }
 
   @Post('normalize')
   @HttpCode(HttpStatus.OK)
