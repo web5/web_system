@@ -252,8 +252,9 @@ jobs:
             //              → 01:57:04 ready_for_review → 01:57:09 merged（ready 后 5 秒、零 review）
             //    建 draft 之后的链路（三处都核对过，见下）：
             //      ① 人必须**显式**点「Ready for review」才能进入可合状态 —— 多一道人工闸门；
-            //      ② GitHub 拒绝给 draft PR 挂自动合入，本文件下方 enableAutoMerge 会失败并被
-            //         catch 成 warning（本文件挂不上只 warning 不判红，见该函数注释）；
+            //      ② GitHub 拒绝给 draft PR 挂自动合入，所以下方 enableAutoMerge 挂不上。
+            //         两种走向都只 warning 不判红：命中受保护路径时它在上面的判据就 return 了
+            //         （无 warning，实测 #764）；非受保护路径会走到 GraphQL 失败并被 catch 成 warning。
             //      ③ auto-merge.yml 对 draft 有两道挡：step 级 `pull_request.draft == false`
             //         （auto-merge.yml:72）与脚本内 `if (pr.isDraft) 跳过`（auto-merge.yml:268）
             //         —— 所以「本文件建 draft」不会把 auto-merge.yml 逼红。
@@ -271,7 +272,9 @@ jobs:
             //    前置条件（仓库设置一次）：① Settings→General 勾选 Allow auto-merge
             //    ② master 分支保护把 quality-gate 的 job 设为必需检查。
             //    ③ draft：上面第 3 步新建的 PR 默认是 draft，GitHub 不允许给 draft 挂自动合入，
-            //       所以这一步**必然**产出一条 warning —— 这是预期行为（人工转 Ready 后由
-            //       auto-merge.yml 的 ready_for_review 事件接手），不要当故障排查。
+            //       所以这一步**挂不上**——按判据先后有两种走向，都不判红：
+            //       · 命中受保护路径 → 函数内上方就 return（**无 warning**，实测 #764 即此走向）
+            //       · 非受保护路径 → 走到 GraphQL 失败，被 catch 成 1 条 warning
+            //       人工转 Ready 后由 auto-merge.yml 的 ready_for_review 事件接手，不要当故障排查。
             await enableAutoMerge(pr.number);
             return { created: true, number: pr.number, url: pr.html_url };
