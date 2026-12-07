@@ -8,8 +8,11 @@ import {
   IsString,
   Max,
   Min,
+  Validate,
   ValidateIf,
   ValidateNested,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -30,20 +33,39 @@ export const LEDGER_DIRECTIONS = ['expense', 'income'] as const;
 export type LedgerDirectionValue = (typeof LEDGER_DIRECTIONS)[number];
 
 /**
+ * `agentJson` 的入参形态约束：**字符串**（契约主形态）或**已解析对象**（兼容形态）。
+ *
+ * `78` §2.3 定义的是字符串（agent `final` 原文），理由是「端侧先 parse 再传，
+ * 解析失败就在端侧炸、服务端拿不到原文无法兜底」。为不丢这个兜底，字符串是**主形态**；
+ * 但端侧若已完成解析（联调/内部调用常见），也接受对象 —— 服务端照常做 schema 校验，
+ * 不会因为「已经 parse 过」而少校验任何一条。两种形态都不接受数组/数字/null。
+ */
+@ValidatorConstraint({ name: 'isAgentJsonPayload', async: false })
+export class IsAgentJsonPayload implements ValidatorConstraintInterface {
+  validate(v: unknown): boolean {
+    if (typeof v === 'string') return v.trim().length > 0;
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+  }
+  defaultMessage(): string {
+    return 'agentJson 必须是 agent final 字符串，或已解析的 payload 对象';
+  }
+}
+
+/**
  * 请求体（`78` §2.3）
  *
- * `agentJson` 收的是 **agent `final` 的原文字符串**，不是已解析对象 ——
- * 模型常带 ```json 围栏/前后杂字，归一化第 1 步就是「取首个 `{` 到末个 `}`」（`11` §4 步骤 1）。
- * 若端侧先 `JSON.parse` 再传，解析失败会在端侧炸、服务端拿不到原文、无法兜底。
+ * `agentJson` 主形态是**字符串**（agent `final` 原文）—— 模型常带 ```json 围栏/前后杂字，
+ * 归一化第 1 步就是「取首个 `{` 到末个 `}`」（`11` §4 步骤 1）。
  */
 export class NormalizeLedgerDto {
   @ApiProperty({
-    description: 'agent 的 final 原文（字符串，不是对象；允许 ```json 围栏与前后杂字）',
+    description:
+      'agent 的 final 原文（字符串，允许 ```json 围栏与前后杂字）；也接受已解析的 payload 对象',
     example: '{"intent":"record","entries":[{"direction":"expense","amount_cents":3500}]}',
   })
-  @IsString({ message: 'agentJson 必须是字符串（agent final 原文）' })
   @IsNotEmpty({ message: 'agentJson 不能为空' })
-  agentJson: string;
+  @Validate(IsAgentJsonPayload)
+  agentJson: string | Record<string, unknown>;
 
   /**
    * ASR 原文（`78` §2.3 标为必填，用于 §4 步骤 4「交叉核对」量级）。
