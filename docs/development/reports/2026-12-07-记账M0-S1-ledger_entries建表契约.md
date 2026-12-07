@@ -25,7 +25,7 @@
 |---|---|---|---|---|---|
 | 1 | `raw_text` | `VARCHAR(60)` | **`VARCHAR(255)`** | `11` **M12** | ASR 长句被截断，纠错调优样本失真；`60`/`120` 两个旧值均作废 |
 | 2 | 新增列 | — | **`client_ts BIGINT`**、**`agent_confidence float`**（M12）；**`model_id` / `fallback_used` / `agent_def_id`**（M63） | `11` M12 / M63 | `client_ts` 缺 → 跨零点记账无法定基准；`agent_confidence` 用 DECIMAL/bigint 会被 **mysql2 读成 string**，比对静默错；M63 三列缺 → 合规判据 `17` C16 直接判「未实现」 |
-| 3 | `direction` | `ENUM(...) NOT NULL DEFAULT 'expense'` | **`ENUM('expense','income') NOT NULL`，不写 DEFAULT** | `11` **M72** | 静默默认方向 = 方向记反的静默错账，月底合计错且无法归因 |
+| 3 | `direction` | `ENUM(...) NOT NULL DEFAULT 'expense'` | **`ENUM('expense','income') NULL` + 表级 `CHECK (direction IS NOT NULL)`，不写 DEFAULT** | `11` **M72** + R1 决策（2026-12-07 甲案） | 静默默认方向 = 方向记反的静默错账，月底合计错且无法归因。🔴 **仅去掉 DEFAULT 不够**：`ENUM NOT NULL` 无 DEFAULT 时 MySQL 隐式取首值 `expense`，漏传仍静默写 expense（实测 3819 前不报错）。故改可空列 + CHECK 真拦 |
 | 4 | `date_precision` | 有 | **不建该列** | `11` **M31** | 月级精度是 draft 层字段、用完即弃；落库后 `occurred_at_ms` 会被误当「本月同日」，用户查某天看到不属于那天的钱 |
 | 5 | `user_id` | `BIGINT` | **`VARCHAR(64)`** | `11` §6 / `78` §1.3 | 科豆 AI 用户 id 非数值，BIGINT 存不下 |
 

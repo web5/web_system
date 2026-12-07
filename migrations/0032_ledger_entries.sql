@@ -15,8 +15,13 @@
 --       - M31  不建 date_precision 列：月级精度是 draft 层字段、用完即弃。
 --             故本表无 date_precision，occurred_at_ms 永远指向具体某天
 --       - M63  留痕三列 model_id / fallback_used / agent_def_id（见下）
---       - M72  direction ENUM('expense','income') NOT NULL，**不给 DEFAULT** —— 不许静默默认方向。
---             `direction: null` 只在 clarify 草稿层放行，DB 层不给 null 留口子
+--       - M72  direction 必须去掉 DEFAULT 'expense'，**不许静默默认方向**。
+--             `direction: null` 只在 clarify 草稿层放行，DB 层不给 null 留口子。
+--             🔴 实现注意（R1，2026-12-07 用户拍板「甲」）：`ENUM ... NOT NULL` 且不写 DEFAULT 时，
+--             MySQL 会**隐式取枚举首值 `expense`** 当默认 → 漏传该列仍静默写 expense（`STRICT_TRANS_TABLES`
+--             拦不住，实测见 01-S1 产物 §5-R1）。故改为「可空列 + 表级 CHECK (direction IS NOT NULL)」：
+--             漏传 / 显式 NULL → 落 NULL → CHECK 拒绝（错误 3819）→ 真正做到「不许静默」。
+--             偏离 `78`/`12` 的 NOT NULL 字面写法，取舍理由见 01-S1-建表与落账-rd-engineer.md §5-R1。
 --
 -- 金额一律**整数分**（INT UNSIGNED），禁止 float/double；**0 是合法金额**（免费领取 / 0 元挂号）。
 -- 幂等：CREATE TABLE IF NOT EXISTS（与 0029/0030 同风格），可重复执行。
@@ -36,7 +41,7 @@ CREATE TABLE IF NOT EXISTS `ledger_entries` (
   `id`               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   `user_id`          VARCHAR(64)  NOT NULL COMMENT '归属用户，取自 token；仓库口径 varchar(64)，非 bigint',
   `client_id`        VARCHAR(64)  NOT NULL COMMENT '端侧幂等键（uuid v4）；配 uniq_ledger_user_client 防连点/重传重复记账',
-  `direction`        ENUM('expense','income') NOT NULL COMMENT '收支方向；M72：DB 层禁 null 且禁静默默认方向，故不写 DEFAULT',
+  `direction`        ENUM('expense','income') NULL COMMENT '收支方向；M72：DB 层禁静默默认方向 —— 可空列 + 表级 CHECK 真拦（NOT NULL 的 ENUM 会被 MySQL 隐式取首值 expense）',
   `amount_cents`     INT UNSIGNED NOT NULL COMMENT '金额（分），整数存储避免浮点误差；0 为合法金额',
   `category_code`    VARCHAR(16)  NOT NULL DEFAULT 'other' COMMENT 'other|food|transport|shopping|home|fun|medical|edu|social|salary（共 10 code）',
   `note`             VARCHAR(60)  NOT NULL DEFAULT '' COMMENT '备注，端侧限 30 字，库里留余量',
@@ -57,5 +62,6 @@ CREATE TABLE IF NOT EXISTS `ledger_entries` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_ledger_user_client` (`user_id`,`client_id`),
   KEY `idx_ledger_user_time` (`user_id`,`occurred_at_ms`),
-  KEY `idx_ledger_user_cat`  (`user_id`,`direction`,`category_code`)
+  KEY `idx_ledger_user_cat`  (`user_id`,`direction`,`category_code`),
+  CONSTRAINT `chk_ledger_direction_not_null` CHECK (`direction` IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='语音记账账目';
