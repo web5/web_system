@@ -105,15 +105,42 @@ jobs:
                   // 扩展名不区分大小写（.md / .MD 都算），避免留一个靠改大小写就能绕过的口子。
                   return !path.includes('/') && /\.md$/i.test(path);
                 };
+                // 取 PR 改动文件列表：**一直翻页到不满页为止**（2026-12-07 / 9455② 方案 A）。
+                // ⚠️ 同值副本：下面这段 helper 与 auto-merge.yml 的 listChangedFiles **逐字同步**
+                //    （workflow 之间无法共享 JS 模块，只能留副本；只改一处等于没改 —— 本函数在
+                //    「建 PR 的同一步」就挂 auto-merge（#752 实测 +2 秒），比 auto-merge.yml 的
+                //    pull_request 事件更早，漏在这里 PR 已经被挂上了）。
+                // MAX_PAGES 只作防呆刹车（真 API 分页必然收敛），触顶即 API 异常，不是「PR 太大」。
+                const PER_PAGE = 100; // 与 auto-merge.yml 同值（GitHub listFiles 单页上限）
+                const MAX_PAGES = 200; // 200 × 100 = 20000 个文件；**只作防呆刹车**，触顶即 API 异常
+                const listChangedFiles = async (num) => {
+                  const out = [];
+                  for (let page = 1; page <= MAX_PAGES; page += 1) {
+                    const { data } = await github.rest.pulls.listFiles({
+                      owner, repo, pull_number: num, per_page: PER_PAGE, page,
+                    });
+                    // 🔴 `data` 必须是数组。旧写法 `if (!data || data.length < PER_PAGE) return out;`
+                    //    把「data 是假值」与「页到底」合流 ⇒ `data=null` 时返回空列表 ⇒ 无受保护路径
+                    //    ⇒ 静默放行自动合入（762 盲测 F1 · AM10/AP8）。假值必须与「短页/空页」拆开判。
+                    if (!Array.isArray(data)) {
+                      throw new Error(
+                        `PR #${num} 疑似 GitHub API 异常：listFiles 第 ${page} 页返回的 data 不是数组` +
+                        `（${data === null ? 'null' : typeof data}）。为避免按不完整文件列表判受保护路径，本次判失败`,
+                      );
+                    }
+                    out.push(...data.map((f) => f && f.filename).filter(Boolean));
+                    if (data.length < PER_PAGE) return out; // 短页 / 空页 = 到底
+                  }
+                  throw new Error(
+                    `PR #${num} 疑似 GitHub API 异常：文件列表翻页触顶 ${MAX_PAGES} 页` +
+                    `（连续 ${MAX_PAGES} 页都是满页 ${PER_PAGE} 条，始终没见到短页或空页；` +
+                    `真 API 分页必然收敛）。已中止，不按不完整的文件列表判受保护路径`,
+                  );
+                };
+
                 let changed = [];
                 try {
-                  for (let page = 1; page <= 10; page += 1) {
-                    const { data } = await github.rest.pulls.listFiles({
-                      owner, repo, pull_number: num, per_page: 100, page,
-                    });
-                    changed.push(...((data || []).map((f) => f && f.filename).filter(Boolean)));
-                    if (!data || data.length < 100) break;
-                  }
+                  changed = await listChangedFiles(num);
                 } catch (e) {
                   // 读不到就**不挂**（少挂无害：auto-merge.yml 会重试并负责判红），
                   // 绝不因为读失败就把受保护路径的 PR 挂上。
