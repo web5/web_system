@@ -35,7 +35,27 @@ WHERE `key` = 'mini-contract';
 UPDATE deploy_deployments            SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_module_stage_commands  SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_pipelines              SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
-UPDATE deploy_pipeline_templates     SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
+
+-- 注意（2026-12-07）：deploy_pipeline_templates 已由 archive/migrations/p9-rename-pipeline-tables.mjs
+--   RENAME 成 deploy_pipelines（2026-09-17，晚于本文件）。若硬写旧表名会 ERROR 1146，
+--   mysql 批量模式遇错即中止 → 记账写不进去 → 每次执行都红且永不自愈
+--   （同 0009_pipeline_vars_and_template_env.sql:51-59 的处理方式：information_schema 选表 + PREPARE）。
+--   故此处动态选「存在的那张」表。优先级取「旧名优先」，与 0009 的「新名优先」相反，理由：
+--   p9 之前 deploy_pipelines 是另一张表（发布单，已改名 deploy_pipeline_runs），拿它当本条的
+--   目标是打错表；p9 之后旧名不存在、只剩一个候选，两种顺序行为等价。
+--   两张表都不在时打印一行提示而不是静默通过 —— 避免把「会不会漏改」变成不可见。
+SET @db := DATABASE();
+SET @tpl_table := (
+  SELECT TABLE_NAME FROM information_schema.TABLES
+   WHERE TABLE_SCHEMA = @db
+     AND TABLE_NAME IN ('deploy_pipeline_templates', 'deploy_pipelines')
+   ORDER BY FIELD(TABLE_NAME, 'deploy_pipeline_templates', 'deploy_pipelines') LIMIT 1
+);
+SET @sql := IF(@tpl_table IS NULL,
+  'SELECT ''[0006] deploy_pipeline_templates / deploy_pipelines 均不存在，本条无可改行（非漏改，请确认库已初始化）'' AS migration_0006_warning',
+  CONCAT('UPDATE `', @tpl_table, '` SET module_key = ''kedou-ai-minigram'' WHERE module_key = ''mini-contract'''));
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 UPDATE deploy_canary_rules           SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_approvals              SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_release_events         SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
