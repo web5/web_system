@@ -21,38 +21,18 @@ import type { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { LedgerService } from './ledger.service';
 import { NormalizeLedgerDto } from './dto/normalize-ledger.dto';
-import { LedgerNormalizeError, type LedgerNormalizeErrorCode } from './ledger-normalize';
+import { LedgerNormalizeError } from './ledger-normalize';
+import { LEDGER_ERROR_HTTP_STATUS, LEDGER_ERROR_MESSAGES } from './ledger-errors';
+
+// 码表定义已抽到 `./ledger-errors`（纯数据、可被单测直接消费）；此处 re-export 保持对外可发现性
+export { LEDGER_ERROR_HTTP_STATUS, LEDGER_ERROR_MESSAGES };
 
 /**
- * C3 落点：`LedgerNormalizeError` 码 → HTTP 状态映射（**本单定义，需回写 `78` §2.4**）
- *
- * | 码 | 状态 | 依据 |
- * |---|---|---|
- * | `amount_missing` | **400** | `11` M56「record + amount_cents=null → 服务端拒收整条（4xx）」 |
- * | `direction_missing` | **400** | `11` M72「record ❌（与 amount_cents:null **同规则**）」 |
- * | `agent_json_invalid` | **400** | `11` §4 步骤 1（final 原文取不出 JSON，属客户端输入问题） |
- *
- * 🔴 **不发 5xx**：以上全部是「输入不合契约」，不是服务端故障；5xx 只留给真正的未捕获异常
- *    （由全局 `UnifiedExceptionFilter` 兜，与本映射无关）。
- * 🔴 为什么不用 `throw new BadRequestException`：全局过滤器
- *    `common/filters/unified-exception.filter.ts:59` 把**任何**异常都写成
- *    `response.status(HttpStatus.OK)` —— 抛异常只能得到 **HTTP 200 + code 4000**，
- *    满足不了 M56「必须 4xx」的验收。故这里显式 `res.status(...)` 后返回统一体。
+ * 为什么不用 `throw new BadRequestException`：全局过滤器
+ * `common/filters/unified-exception.filter.ts:59` 把**任何**异常都写成
+ * `response.status(HttpStatus.OK)` —— 抛异常只能得到 **HTTP 200 + code 4000**，
+ * 满足不了 M56「必须 4xx」的验收。故这里显式 `res.status(...)` 后返回统一体。
  */
-export const LEDGER_ERROR_HTTP_STATUS: Record<LedgerNormalizeErrorCode, number> = {
-  amount_missing: HttpStatus.BAD_REQUEST,
-  direction_missing: HttpStatus.BAD_REQUEST,
-  agent_json_invalid: HttpStatus.BAD_REQUEST,
-  entries_missing: HttpStatus.BAD_REQUEST,
-};
-
-/** 拒收文案（端侧可直接展示；`78` §2.4：warnings 不用于展示，故这里给的是人话） */
-export const LEDGER_ERROR_MESSAGES: Record<LedgerNormalizeErrorCode, string> = {
-  amount_missing: '这笔没说金额，请再说一次',
-  direction_missing: '这笔没说是收入还是支出，请再说一次',
-  agent_json_invalid: '识别结果格式异常，请再说一次',
-  entries_missing: '这笔账没听清，请再说一次',
-};
 
 /**
  * 本控制器专用的异常过滤器（**路由级**，不碰全局）
@@ -147,7 +127,7 @@ export class LedgerController {
   @ApiOperation({
     summary: 'agent final JSON → 归一化 LedgerDraft（纯计算，不落库）',
     description:
-      '响应 `data = { draft, warnings }`（`78` §2.4）。拒收走 400：amount_missing / direction_missing / agent_json_invalid。',
+      '响应 `data = { draft, warnings }`（`78` §2.4）。拒收走 400：amount_missing / direction_missing / agent_json_invalid / entries_empty。',
   })
   @ApiResponse({ status: 200, description: '归一化成功，code=0' })
   @ApiResponse({ status: 400, description: '契约级拒收（M56 / M72 / 非法 final 原文）' })

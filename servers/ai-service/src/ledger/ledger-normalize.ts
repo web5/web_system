@@ -95,7 +95,7 @@ export type LedgerNormalizeErrorCode =
   | 'amount_missing'
   | 'agent_json_invalid'
   | 'direction_missing'
-  | 'entries_missing';
+  | 'entries_empty';
 
 export class LedgerNormalizeError extends Error {
   readonly code: LedgerNormalizeErrorCode;
