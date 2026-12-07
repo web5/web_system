@@ -38,7 +38,11 @@ export class LedgerService {
    */
   async normalize(dto: NormalizeLedgerDto, userRef?: string): Promise<NormalizeResult> {
     // ① 取 final 原文 → 解析（兼容 ```json 围栏与前后杂字；失败 → agent_json_invalid）
-    const payload: RawAgentPayload = parseAgentJson(dto.agentJson);
+    //    也接受端侧已解析好的对象（DTO 的 IsAgentJsonPayload 已放行该形态）
+    const payload: RawAgentPayload =
+      typeof dto.agentJson === 'string'
+        ? parseAgentJson(dto.agentJson)
+        : (dto.agentJson as RawAgentPayload);
 
     // ② 第二道：已解析 payload 的**形状与值域**（脏 direction / entries 非数组 → 400）
     await this.assertPayloadShape(payload);
