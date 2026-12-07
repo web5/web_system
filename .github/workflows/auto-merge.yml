@@ -250,7 +250,17 @@ jobs:
                     `（${data === null ? 'null' : typeof data}）。为避免按不完整文件列表判受保护路径，本次判失败`,
                   );
                 }
-                out.push(...data.map((f) => f && f.filename).filter(Boolean));
+                // G1（2026-12-07）：重命名时 REST 每个元素是
+                // { filename:<新路径>, previous_filename:<源路径>, status:'renamed' }。
+                // 旧实现只读 filename —— `git mv servers/deploy-console/src/x.ts` 到非保护目录后
+                // filename 落在普通目录、闸门判 false，保护文件被静默挪走并自动合入。
+                // 故 source(previous_filename) 与 target(filename) 都必须进受保护判定，任一命中即拒挂；
+                // previous_filename 仅在重命名时存在，普通改动没有该字段（不会误伤）。
+                for (const f of data) {
+                  if (!f) continue;
+                  if (f.filename) out.push(f.filename);
+                  if (f.previous_filename) out.push(f.previous_filename);
+                }
                 if (data.length < PER_PAGE) return out; // 短页 / 空页 = 到底
               }
               throw new Error(
