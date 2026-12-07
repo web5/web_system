@@ -656,6 +656,10 @@ function runEnable(
     // 默认给**非受保护路径**：既有用例的原语义是「该挂上就挂上」，默认值不能把它们
     // 变成「命中受保护路径 → 直接 return」。要测受保护路径传 ['docs/x.md', ...]。
     changedFiles = ['src/app.ts', 'src/util.ts'],
+    // G1（2026-12-07）：模拟「重命名」条目 —— key=新路径(filename)，value=源路径(previous_filename)。
+    // git mv 场景：filename 落在非保护目录、previous_filename 仍是保护路径（真实 REST 元素形如
+    // { filename:<新>, previous_filename:<源>, status:'renamed' }）。默认空 = 普通改动，无此字段。
+    previousFilenames = {},
     listFilesError = null, // 显式注入 listFiles 读失败；两个 workflow 对此处置**相反**：auto-merge 判红（见下方 C4），auto-pr 只 warning 不挂
     // 9455② C9 用：替身**每页都返回满页**（页码无限增长也永远 100 条）→ 模拟「API 异常，
     // 永远看不到空页」。真 API 不可能这样（越界页返回空数组），所以这是**异常注入**，
@@ -749,7 +753,13 @@ function runEnable(
           }
           const from = (page - 1) * per_page;
           const slice = changedFiles.slice(from, from + per_page);
-          return { data: slice.map((filename) => ({ filename })) };
+          // G1：重命名条目带 previous_filename（源路径）；普通改动不带 —— 与真 REST 一致。
+          return {
+            data: slice.map((filename) => {
+              const prev = previousFilenames[filename];
+              return prev ? { filename, previous_filename: prev } : { filename };
+            }),
+          };
         },
       },
       repos: { compareCommits: async () => ({ data: { commits: [{ commit: { message: 'test commit' } }] } }) },
@@ -1300,6 +1310,61 @@ const expectCalls = (calls, n) => {
           `autoMerge=${ap.autoMerge ? '已挂' : 'null'}` +
           `（前缀被写宽成 'packages/' / 'servers/' / 'apps/' 任一维时此用例必红 —— ` +
           `三维各一样本，缺维即假守卫）`,
+      );
+    }
+
+    // ── G1（2026-12-07）：`git mv` 绕过保护前缀闸门 ──
+    // 病根：listChangedFiles 只读 filename，不读 previous_filename。于是
+    //   git mv servers/deploy-console/src/x.ts apps/portal/src/moved.ts
+    // 之后 REST 元素的 filename 落在非保护目录 apps/，闸门判 false ⇒ 保护文件被静默挪走并
+    // 自动合入、零 review。真实 PR 的元素是 { filename:<新>, previous_filename:<源>, status:'renamed' }。
+    // ⚠️ 本用例用脚本模拟喂等价条目给等价逻辑（**脚本模拟，非真实 PR**）：
+    //    runEnable 的 listFiles 替身按 previousFilenames 生成带 previous_filename 的条目。
+    {
+      // C26 · 该红必须红：源路径受保护、目标路径非保护 → 必须拒挂（两侧 workflow 同时钉）。
+      const movedDst = 'apps/portal/src/moved-from-console.ts';
+      const optsMoved = {
+        changedFiles: [movedDst],
+        previousFilenames: { [movedDst]: 'servers/deploy-console/src/pipeline/steps/pull.executor.ts' },
+      };
+      const am = runEnable(enableMerge, optsMoved);
+      const ap = runEnable(prBlock, optsMoved);
+      await tick();
+      t(
+        'behave:C26 git mv 保护路径→非保护目录 必须拒挂（双 workflow，读 previous_filename）',
+        am.mutations.length === 0 &&
+          am.autoMerge === null &&
+          am.notices.length === 1 &&
+          am.notices[0].includes('受保护路径') &&
+          ap.mutations.length === 0 &&
+          ap.autoMerge === null &&
+          ap.logs.join(' ').includes('命中受保护路径'),
+        `filename=${movedDst} ｜ previous_filename=servers/deploy-console/... ｜ ` +
+          `auto-merge: mutation=${am.mutations.length} autoMerge=${am.autoMerge ? '已挂' : 'null'} ｜ ` +
+          `auto-pr: mutation=${ap.mutations.length} autoMerge=${ap.autoMerge ? '已挂' : 'null'}` +
+          `（只读 filename 的旧实现会判 false→挂上→此用例红；删掉 previous_filename 处理即复现 G1）`,
+      );
+
+      // C26b · 不该红不许红：非保护目录内的普通重命名不得误判，两侧都必须照常挂上。
+      const renamedDst = 'apps/portal/src/renamed.ts';
+      const optsRenamed = {
+        changedFiles: [renamedDst],
+        previousFilenames: { [renamedDst]: 'apps/portal/src/original.ts' },
+      };
+      const am2 = runEnable(enableMerge, optsRenamed);
+      const ap2 = runEnable(prBlock, optsRenamed);
+      await tick();
+      t(
+        'behave:C26b 非保护目录内普通重命名不得误判（照常挂上，双 workflow）',
+        am2.mutations.length === 1 &&
+          !!am2.autoMerge &&
+          am2.failed.length === 0 &&
+          ap2.mutations.length === 1 &&
+          !!ap2.autoMerge,
+        `filename=${renamedDst} ｜ previous_filename=apps/portal/src/original.ts ｜ ` +
+          `auto-merge: mutation=${am2.mutations.length} autoMerge=${am2.autoMerge ? '已挂' : 'null'} ｜ ` +
+          `auto-pr: mutation=${ap2.mutations.length} autoMerge=${ap2.autoMerge ? '已挂' : 'null'}` +
+          `（把 previous_filename 无差别当受保护、或误把 apps/ 判受保护时此用例必红）`,
       );
     }
 
