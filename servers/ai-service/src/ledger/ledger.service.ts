@@ -109,6 +109,9 @@ export class LedgerService {
     if (intentRaw !== 'record') return;
 
     const entries = Array.isArray(payload.entries) ? payload.entries : [];
+    // `11` M15 / M23 反例：record 却 0 笔 ⇒ 端侧会照 M15 置卡 → 0 行空卡。属非法输出，拒收。
+    if (entries.length === 0) throw new LedgerNormalizeError('entries_missing');
+
     for (const raw of entries) {
       const amountMissing = raw?.amount_cents === null || raw?.amount_cents === undefined;
       if (amountMissing) throw new LedgerNormalizeError('amount_missing');

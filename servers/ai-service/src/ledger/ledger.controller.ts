@@ -43,6 +43,7 @@ export const LEDGER_ERROR_HTTP_STATUS: Record<LedgerNormalizeErrorCode, number> 
   amount_missing: HttpStatus.BAD_REQUEST,
   direction_missing: HttpStatus.BAD_REQUEST,
   agent_json_invalid: HttpStatus.BAD_REQUEST,
+  entries_missing: HttpStatus.BAD_REQUEST,
 };
 
 /** 拒收文案（端侧可直接展示；`78` §2.4：warnings 不用于展示，故这里给的是人话） */
@@ -50,6 +51,7 @@ export const LEDGER_ERROR_MESSAGES: Record<LedgerNormalizeErrorCode, string> = {
   amount_missing: '这笔没说金额，请再说一次',
   direction_missing: '这笔没说是收入还是支出，请再说一次',
   agent_json_invalid: '识别结果格式异常，请再说一次',
+  entries_missing: '这笔账没听清，请再说一次',
 };
 
 /**
