@@ -223,9 +223,17 @@ async function bootstrap() {
       return next();
     }
 
-    // deploy-console 独立 SPA
+    // 🔴 /console 不经 gateway：deploy-console 由 nginx 直连 :6200（剥掉 /console 前缀）
+    //    依据：specs/iam-multi-system/design.md、docs/development/local-dev-guide.md §端口与入口。
+    //    历史分支「读 PUBLIC_ROOT/console/index.html 当独立 SPA」已于 2026-12-07 移除：
+    //    它只在 nginx 没配 console 分流时才被走到，且产物缺失时返回 HTTP 200 +
+    //    "index.html not found for console" 的空壳，把「入口配错」伪装成正常响应。
+    //    现在显式 404，让错配立刻可见。
     if (path === '/console' || path.startsWith('/console/')) {
-      return sendIndex('console', req, res);
+      return res.status(404).json({
+        code: 404,
+        message: '/console 不经 gateway：deploy-console 由 nginx 直连 :6200（剥 /console 前缀）',
+      });
     }
 
     // 根路径 → 基座 shell
