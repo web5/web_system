@@ -120,13 +120,23 @@ describe('step-registry（内置步骤配置化声明）', () => {
       expect(afterSync).toHaveBeenCalledWith(ctx);
     });
 
-    it('afterRun 不是到 run 的别名（两条路径语义不同：run 会 syncToBranch，脚本路径已自行拉码）', () => {
+    // ⚠️ 与上一条互补，缺一即漏：本条（run 零调用）单独拦不住「afterRun 改成空实现」
+    // （`afterRun: () => {}`）——空实现时 run 当然 0 次；空实现这条变异由上一条
+    // （afterSync 必须被调用）拦。故两条必须并存，别删上一条。
+    it('afterRun 不是转发到 run（两条路径语义不同：run 会 syncToBranch，脚本路径已自行拉码）', async () => {
+      const run = jest.fn();
       const ex = {
         ...stub(),
-        pull: { run: jest.fn(), afterSync: jest.fn() },
+        pull: { run, afterSync: jest.fn() },
       } as unknown as BuiltinExecutors;
       const reg = buildBuiltinSteps(ex);
-      expect(reg.pull.afterRun).not.toBe(reg.pull.run);
+      // 🔴 原写法 `expect(reg.pull.afterRun).not.toBe(reg.pull.run)` 是 tautology：
+      // buildBuiltinSteps 里 run / afterRun 都是新建的箭头包装函数，引用永不相同，
+      // 无论 afterRun 指向 run（`afterRun: ex.pull.run`）还是转调 run
+      // （`afterRun: (ctx) => ex.pull.run(ctx)`），原断言都照样绿 —— 2026-12-07 变异实证。
+      await reg.pull.afterRun!(p() as never);
+      // 真判据：调用 afterRun 不得把 pull.run 执行一次（afterRun 应只委托 afterSync）。
+      expect(run).toHaveBeenCalledTimes(0);
     });
   });
 });
