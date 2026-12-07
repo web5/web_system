@@ -416,3 +416,58 @@ jobs:
       # 基线机制与 audit-proto-registry 同款：存量缺口不阻断，新增违规必红。
       - name: 审计 specs/（R1 命名 / R2 状态缺失 / R3 状态越界 / R4 死链 / R5 空壳 / R7 无可验判据）
         run: node scripts/audit-specs.mjs
+
+  # workflow 行为断言门禁（2026-12-07 立）：把 scripts/verify-workflows.mjs 接进 CI
+  #
+  # 补的是什么空档：在本 job 出现之前，`grep -c verify-workflows quality-gate.yml` = **0**
+  #   —— harness 只在人手动跑时生效。谁本地不跑，就能直接改 auto-merge.yml / auto-pr.yml
+  #   的翻页逻辑或档 3 前缀并合进 master。**#763 的语义级断言、#764 的 draft 断言，
+  #   在那之前都只是本地守卫**，CI 不认。
+  #
+  # 它测什么（不是「YAML 是否合法」那一层，那些 gates-lint / 各 job 已在别处覆盖）：
+  #   把 YAML 里的内联 JS 抽出来**真跑**（vm 沙箱），mock `rest.pulls.listFiles`
+  #   （按 per_page/page 真切片）与 `rest.pulls.create`（记 createCalls 实参），
+  #   断言「行为 + 静态同值 + 语义级数据流」三层。翻页死角（第 11 页 / 1001 个 / 3000 个）
+  #   这类 bug 只有真跑 mock 才抓得到，静态 grep 一条都抓不到。
+  #
+  # 为什么**独立 job** 而不是塞进上面某个 job 的 steps：
+  #   ① 失败归因清晰——红的是「workflow 断言」，不是「改动包 build/test」，看 check 名字就知道从哪查；
+  #   ② 不拖慢已有 job 的墙钟（本 job 与它们并行）；
+  #   ③ 与 release 流程解耦：将来只想跑它时可直接 workflow_dispatch 定位。
+  #
+  # 为什么**不用 pnpm install**（这一步要省下来，别「顺手补齐」）：
+  #   脚本 import 只有 node:fs / node:path / node:vm / node:child_process / node:url / node:module，
+  #   零第三方依赖。YAML 解析按 `js-yaml → yaml → ruby` 阶梯降级：干净检出没有 node_modules，
+  #   故实际走 `ruby -ryaml`（ubuntu-latest 镜像自带 ruby）。为把「环境缺 ruby」与
+  #   「workflow 断言真红」分开，第一步显式预检解析器；没有它时失败信息是
+  #   `spawnSync ruby ENOENT`，会被误读成断言失败。
+  #   实测（干净 worktree、无 node_modules、node v22.23.4）：96/96 通过、exit 0、
+  #   real 5.28–5.30s（user 0.25s —— 大头是两次 ruby 启动）。timeout-minutes: 5 留足余量。
+  #
+  # ⚠️ 独立 job ≠ 必需检查：分支保护的 required status checks 只认 Settings 里那个白名单，
+  #   新 job 默认只保证「**跑了会红**」，不保证「**不跑不许合**」。要后者必须由人手动在
+  #   Settings → Branches → master → Require status checks 里勾上
+  #   `workflow 断言（verify-workflows）`（与本文件里「改动包 build/test」改名会永久 BLOCKED
+  #   是同一个机制、同一个坑：名字必须两边一致）。
+  workflow-assert:
+    name: workflow 断言（verify-workflows）
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # 与 redline-scan / gate-cases / e2e-smoke 同版本（22）。脚本本身纯 .mjs，
+      # 20 也能跑，但实测基线与本地口径都是 22，不另开第三种版本。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 干净检出无 node_modules → 脚本退到 ruby 解析 YAML。先断言这条退路在，免得
+      # 「ruby 缺失」被报成「workflow 断言失败」（两者的处置完全不同）。
+      - name: 预检 YAML 解析器（ruby 降级路径）
+        run: ruby -ryaml -e 'puts "ruby yaml ok：" + RUBY_VERSION'
+
+      # 退出码 0=全通过 / 1=有失败项。不带 --schema：那一层要 gh 认证与联网，
+      # 且它验的是「线上 GraphQL 还记得我们」，不属于 PR 门禁的职责。
+      - name: 跑 verify-workflows.mjs（YAML + 内联脚本语法 + mock 行为 + 语义断言）
+        run: node scripts/verify-workflows.mjs
