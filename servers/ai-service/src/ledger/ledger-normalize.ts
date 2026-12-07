@@ -95,7 +95,7 @@ export type LedgerNormalizeErrorCode =
   | 'amount_missing'
   | 'agent_json_invalid'
   | 'direction_missing'
-  | 'entries_empty';
+  | 'entries_missing';
 
 export class LedgerNormalizeError extends Error {
   readonly code: LedgerNormalizeErrorCode;
@@ -708,13 +708,24 @@ export function buildOccurredAtMs(
     return settleDeclared(midnight + hour * 3_600_000);
   }
 
-  // ③ 都没有：当场记 → 取 clientTs 所属档；补记 → 00:00
-  //    （B1 已让判档带上分钟；本提交不改变落点策略 —— 见下一提交 B2）
+  /**
+   * ③ 都没有：当场记 → 用 `clientTs` 所属档推断。
+   *
+   * 🔴 B2（07 §5.1 / §5.1-bis，用户拍板「甲」）：这条路径**不能**复用 `settleDeclared`。
+   *    语义差别：路径①②的输入是用户的话，越界要按 C1 降级；路径③的输入是**我们自己从
+   *    `clientTs` 推出来的猜测**，"wantedMs > clientTs" 只是「代表整点还没到」，
+   *    不代表这是一笔未来账。因此：
+   *    - **B2b 甲**：`occurredAtMs = Math.min(代表整点, clientTs)`（12:27 自动退化为文档原值
+   *      12:00；11:30 → 11:30；06:30 → 06:30；13:44 → 13:44）；
+   *    - **B2a**：`future` 恒 `false` —— 推断值由 `clientTs` 派生，不可能"还没到"。
+   */
   if (res.dayIdx === todayIdx) {
     const { hh, mm } = localHourMinute(clientTs, tzOffsetMin);
     const inferred = periodOfHour(hh, mm);
     if (inferred.period !== 'none') {
-      return settleDeclared(midnight + inferred.hour * 3_600_000);
+      const representativeMs = midnight + inferred.hour * 3_600_000;
+      const occurredAtMs = Math.min(representativeMs, clientTs);
+      return { occurredAtMs, timePeriod: periodAt(occurredAtMs), future: false };
     }
   }
   return { occurredAtMs: midnight, timePeriod: 'none', future: false };

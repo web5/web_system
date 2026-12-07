@@ -372,16 +372,16 @@ describe('occurred_at_ms（`82` §3.2：钟点 > 时段 > 当场推断 > 无）'
   });
 
   /**
-   * ⚠️ 本用例锁的是**当前**口径：path③ 的推断整点越界时走 C1 降级（00:00 + none + future=true）。
-   *    `future=true` 已被认定为假值、落点也应改为 `min(代表整点, clientTs)`（`07` §5.1-bis 甲），
-   *    但那属 B2，改动在**下一个提交**，届时本用例的期望值会随之翻转。
+   * 🔴 B2a / B2b（07 §5.1-bis，用户拍板「甲」）：当场推断路径不再走「超则 00:00 + none + future」。
+   *    精确形式 `occurredAtMs = Math.min(代表整点, clientTs)`，`future` **恒 false**。
+   *    期望值逐条写死（不调被测函数算），若实现回退成旧口径 → 本用例直接转红。
    */
-  it('🔴 C1 甲 · ③ 当场推断同样受「不造未来时间」约束（06:05 属上午档 09:00 > clientTs）', () => {
+  it('🔴 B2 · ③ 当场推断：`min(代表整点, clientTs)` 且 future 恒 false（06:05 → 06:05/morning）', () => {
     const early = localMs(2026, 12, 7, 6, 5);
     const e = run(recordPayload({ date_raw: '' }), early).draft.entries[0];
-    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
-    expect(e.timePeriod).toBe('none');
-    expect(e.future).toBe(true);
+    expect(e.occurredAtMs).toBe(early); // min(09:00, 06:05) = 06:05
+    expect(e.timePeriod).toBe('morning');
+    expect(e.future).toBe(false);
   });
 
   it('🔴 C1 甲 · 自洽矩阵：各情形 timePeriod 与 occurredAtMs 都必须等于**写死的期望值**', () => {
@@ -708,5 +708,105 @@ describe('档位边界（`82` §2.1 左闭右开 / §6 V6 逐点：11:00、13:30
     const e = run(recordPayload({ date_raw: '13点30分' }), LATE).draft.entries[0];
     expect(e.occurredAtMs).not.toBe(localMs(2026, 12, 7, 12, 0));
     expect(e.timePeriod).not.toBe('noon');
+  });
+});
+
+// ═══════════ 当场推断 path③（B2a/B2b：`min(代表整点, clientTs)` + future 恒 false） ═══════════
+
+/**
+ * 路径③ = 无日期、无钟点、无时段（`date_raw=""`、无 `time_raw`），且日期 = 当天。
+ * 期望 `occurredAtMs = Math.min(档位代表整点, clientTs)`，`timePeriod` 由该时刻反推，
+ * `future` 恒 `false`（推断值由 clientTs 派生，不可能"还没到"）。
+ *
+ * 12:27 那行是本轮最关键的不变量：`min(12:00, 12:27) = 12:00` ⇒ 与 `82` §3.2 例、
+ * §6 V3、S5 A-01 的 P0 硬断言**逐字不冲突**（甲案零回归）。
+ */
+describe('当场推断 path③（B2：`min(代表整点, clientTs)`，future 恒 false）', () => {
+  const table: Array<{ hh: number; mm: number; expHh: number; expMm: number; period: string }> = [
+    // clientTs → occurredAtMs / period（期望值写死；02:00 落 none 档 → 00:00）
+    { hh: 2, mm: 0, expHh: 0, expMm: 0, period: 'none' }, // 凌晨档：不造未来，落 00:00（`82` §6 V10 回归项）
+    { hh: 6, mm: 30, expHh: 6, expMm: 30, period: 'morning' }, // min(09:00, 06:30)
+    { hh: 11, mm: 30, expHh: 11, expMm: 30, period: 'noon' }, // min(12:00, 11:30)
+    { hh: 12, mm: 27, expHh: 12, expMm: 0, period: 'noon' }, // min(12:00, 12:27) = 12:00（A-01 零回归）
+    { hh: 13, mm: 30, expHh: 13, expMm: 30, period: 'afternoon' }, // P-1330：min(15:00,13:30)
+    { hh: 13, mm: 44, expHh: 13, expMm: 44, period: 'afternoon' }, // min(15:00, 13:44)（B1 联动）
+    { hh: 14, mm: 0, expHh: 14, expMm: 0, period: 'afternoon' }, // min(15:00, 14:00)
+    { hh: 18, mm: 0, expHh: 18, expMm: 0, period: 'evening' }, // `82` §6 V10：18:00 归晚上
+    { hh: 19, mm: 30, expHh: 19, expMm: 0, period: 'evening' }, // 回归项：min(19:00, 19:30) = 19:00
+  ];
+
+  it.each(table)(
+    'clientTs=$hh:$mm → $expHh:$expMm / $period / future=false',
+    ({ hh, mm, expHh, expMm, period }) => {
+      const clientTs = localMs(2026, 12, 7, hh, mm);
+      const e = run(recordPayload({ date_raw: '' }), clientTs).draft.entries[0];
+      expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, expHh, expMm));
+      expect(e.timePeriod).toBe(period);
+      expect(e.future).toBe(false);
+      // 硬约束：恒不晚于 clientTs（min 天然满足）
+      expect(e.occurredAtMs).toBeLessThanOrEqual(clientTs);
+    },
+  );
+
+  it('🔴 B2a 反向断言：03:00（凌晨档 none）仍落 00:00 且 future=false（不造未来）', () => {
+    const clientTs = localMs(2026, 12, 7, 3, 0);
+    const e = run(recordPayload({ date_raw: '' }), clientTs).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(false);
+  });
+
+  it('🔴 补记（前天、无时间）不走推断：仍落 00:00 / none（B2 只作用于「当场记」）', () => {
+    const e = run(recordPayload({ date_raw: '前天' }), localMs(2026, 12, 7, 11, 30)).draft
+      .entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 5, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(false);
+  });
+});
+
+// ═══════════ 反向护栏：`future` 必须**按路径**判，不许在 settle 里一刀切 ═══════════
+
+/**
+ * 这是「有没有按路径区分」的唯一探测器（`rd-tester` §9 / `rd-debugger` §5.1-bis）。
+ *
+ * 两条路径在**甲案**下都会产出 `00:00 + none` 这一族结果，**看着一样，`future` 必须相反**：
+ *
+ * | 路径 | 输入 | 结果 | `future` | 理由 |
+ * |---|---|---|---|---|
+ * | ①钟点/②时段（用户**口述**）越界 | `date_raw="晚上"` + clientTs 12:27 | 00:00 / none | **true** | 用户说的 19:00 还没到（C1 甲，D-01/D-03/C-07 家族） |
+ * | ③当场推断 | 无任何时间词 + clientTs 11:30 | 11:30 / noon | **false** | 值由 clientTs 派生，不可能"还没到" |
+ *
+ * 若有人图省事在 `settle()` 公共分支统一改成 `future:false`，上面第 1 行必红；
+ * 若统一改成 `true`，第 2 行必红。
+ */
+describe('反向护栏 · `future` 按路径区分（口述越界 true / path③ 推断 false）', () => {
+  it('口述越界 → 00:00 + none + future=**true**（不是 false）', () => {
+    const e = run(recordPayload({ date_raw: '晚上' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('口述钟点越界（今天下午三点半 @12:27）→ 00:00 + none + future=**true**', () => {
+    const e = run(recordPayload({ date_raw: '今天下午三点半' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('time_raw 口述越界（晚上 @12:27）→ 00:00 + none + future=**true**（C-07/D-01 家族）', () => {
+    const e = run(recordPayload({ date_raw: '', time_raw: '晚上' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('path③ 推断（11:30）→ 11:30 + noon + future=**false**，且**绝不**出现 00:00+future=true', () => {
+    const e = run(recordPayload({ date_raw: '' }), localMs(2026, 12, 7, 11, 30)).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 11, 30));
+    expect(e.timePeriod).toBe('noon');
+    expect(e.future).toBe(false);
+    expect([e.occurredAtMs, e.future]).not.toEqual([localMs(2026, 12, 7, 0, 0), true]);
   });
 });
