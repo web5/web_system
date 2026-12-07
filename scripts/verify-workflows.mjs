@@ -1148,6 +1148,9 @@ const expectCalls = (calls, n) => {
     // 此前只有 `docs/` 被 C1 顺带承重：删掉 'migrations/'（#759 刚扩的那一面）全量仍全绿，
     // 'specs/' 'scripts/' '.github/' 'agents/' 在脚本里连路径都没出现过 —— 删哪条都没人察觉。
     // 参数化一条，让每个前缀都有独立的拒挂证据。
+    // 2026-12-07 新增的两组（'servers/deploy-console/'、'packages/mp-e2e/src/'）**不进本循环**：
+    // 下面 C23/C24 用真实事故路径、且同时钉住两个 workflow，覆盖面严格强于本循环的 probe.txt，
+    // 再往这里加一遍只是重复计数（不凑数）。
     for (const pre of ['docs/', 'specs/', 'scripts/', '.github/', 'agents/', 'migrations/']) {
       s = runEnable(enableMerge, { changedFiles: [`${pre}probe.txt`] });
       await tick();
@@ -1156,6 +1159,64 @@ const expectCalls = (calls, n) => {
         s.mutations.length === 0 && s.autoMerge === null && s.notices.length === 1,
         `pre=${pre} mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
           `notices=${s.notices.length}`,
+      );
+    }
+
+    // ── C23/C24 · 2026-12-07 扩档 3：**发布闸门自身**的路径必须拒挂（实证 PR #761）──
+    // 为什么要常驻：本仓 100/100 已合 PR 零 review，其中 66 个业务 PR 也 66/66 零 review ——
+    // 唯一挡得住「无人点击就进 master」的就是这份前缀清单。而 PR #761（发布前校验
+    // 「commitId 是 origin/master 祖先」）改的正是 servers/deploy-console/ 下的
+    // pull.executor.ts / ancestor-guard.ts，当时**不在**清单里 → 被自动合入、零 review。
+    // 闸门本身被闸门自己放过去，这就是要堵的口子；所以这里用的是**真实事故路径**，
+    // 不是再拿 probe.txt 走一遍前缀匹配（那只能证明字符串 startsWith 有效）。
+    // 参数化：两条路径各跑一遍，且每条在**同一次断言**里同时钉住 auto-merge.yml 与 auto-pr.yml
+    // 两侧 —— auto-pr 在建 PR 的同一步就挂 auto-merge（见 C11 上方注释，#752 实测 +2 秒），
+    // 只钉一侧等于只堵一半。
+    for (const [label, realPath] of [
+      ['发布控制台 #761', 'servers/deploy-console/src/pipeline/steps/pull.executor.ts'],
+      ['小程序 E2E 守卫', 'packages/mp-e2e/src/version-guard.js'],
+    ]) {
+      const am = runEnable(enableMerge, { changedFiles: [realPath] });
+      const ap = runEnable(prBlock, { changedFiles: [realPath] });
+      await tick();
+      t(
+        `behave:C23/C24 ${label}路径必须拒挂（双 workflow）`,
+        am.mutations.length === 0 &&
+          am.autoMerge === null &&
+          am.notices.length === 1 &&
+          ap.mutations.length === 0 &&
+          ap.autoMerge === null &&
+          ap.logs.join(' ').includes('命中受保护路径'),
+        `path=${realPath} ｜ auto-merge: mutation=${am.mutations.length} ` +
+          `autoMerge=${am.autoMerge ? '已挂' : 'null'} notices=${am.notices.length} ｜ ` +
+          `auto-pr: mutation=${ap.mutations.length} autoMerge=${ap.autoMerge ? '已挂' : 'null'}` +
+          `（删掉对应前缀时此用例必红 —— 见产物里的变异 M1/M2）`,
+      );
+    }
+
+    // C25 · 反证（防**过度拦截**，2026-12-07）：前缀不能扩成整个 'servers/' 或整个 'packages/'。
+    // 本仓日常迭代的主体就在 apps/ 与 packages/ 下（types / ui / shared…）。若有人图省事
+    // 把清单写成 'packages/' 或 'servers/'，日常 PR 会**永远挂不上**自动合入 —— 不误合，
+    // 但静默卡死流程，与过度放行同样是事故，只是形状更安静。
+    // 这里取两个**紧邻**新前缀但不在其中的路径：apps/web-console/src/app.ts（同层业务前端）
+    // 与 packages/types/src/index.ts（packages 下、但不在 mp-e2e/src/ 下）。
+    // 两侧都必须照常挂上；把前缀写宽成 'packages/'、'servers/'、'apps/' 时此用例必红。
+    {
+      const businessFiles = ['apps/web-console/src/app.ts', 'packages/types/src/index.ts'];
+      const am = runEnable(enableMerge, { changedFiles: businessFiles });
+      const ap = runEnable(prBlock, { changedFiles: businessFiles });
+      await tick();
+      t(
+        'behave:C25 发布闸门外的业务路径必须照常挂上（防过度拦截反证）',
+        am.mutations.length === 1 &&
+          !!am.autoMerge &&
+          am.failed.length === 0 &&
+          ap.mutations.length === 1 &&
+          !!ap.autoMerge,
+        `files=${businessFiles.join(' + ')} ｜ auto-merge: mutation=${am.mutations.length} ` +
+          `autoMerge=${am.autoMerge ? '已挂' : 'null'} ｜ auto-pr: mutation=${ap.mutations.length} ` +
+          `autoMerge=${ap.autoMerge ? '已挂' : 'null'}` +
+          `（前缀被写宽成 'packages/' / 'servers/' / 'apps/' 时此用例必红）`,
       );
     }
 
