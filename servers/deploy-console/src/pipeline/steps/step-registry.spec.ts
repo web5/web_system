@@ -120,6 +120,9 @@ describe('step-registry（内置步骤配置化声明）', () => {
       expect(afterSync).toHaveBeenCalledWith(ctx);
     });
 
+    // ⚠️ 与上一条互补，缺一即漏：本条（run 零调用）单独拦不住「afterRun 改成空实现」
+    // （`afterRun: () => {}`）——空实现时 run 当然 0 次；空实现这条变异由上一条
+    // （afterSync 必须被调用）拦。故两条必须并存，别删上一条。
     it('afterRun 不是转发到 run（两条路径语义不同：run 会 syncToBranch，脚本路径已自行拉码）', async () => {
       const run = jest.fn();
       const ex = {
