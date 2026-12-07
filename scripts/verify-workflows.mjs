@@ -613,6 +613,10 @@ function runEnable(
     notices: [],
     logs: [],
     fileListCalls: [], // 记下 per_page/page，分页行为可被断言
+    // 2026-12-07 补：记下 pulls.create 的**实参**（整对象），
+    // 让「建单必须默认 draft」可被断言（此前替身不记参数，draft: true 被删也全绿）。
+    // 沿用 fileListCalls 的既有风格：st 上开一个数组，替身里 push。
+    createCalls: [],
   };
   const pr = {
     id: 'PR_node_1',
@@ -642,9 +646,12 @@ function runEnable(
     rest: {
       pulls: {
         list: async () => ({ data: [] }),
-        create: async () => ({
-          data: { number: 1001, id: 1, node_id: 'PR_node_1', html_url: 'https://example/1001' },
-        }),
+        create: async (args) => {
+          st.createCalls.push(args); // 见 st.createCalls 注释：记实参供 draft 断言
+          return {
+            data: { number: 1001, id: 1, node_id: 'PR_node_1', html_url: 'https://example/1001' },
+          };
+        },
         // 档 3（2026-11-30）新增：auto-merge.yml 的 listChangedFiles() 与 auto-pr.yml
         // 里的同值副本都调 rest.pulls.listFiles。本 harness 原来没有这一块 ——
         // 于是 12 个 behave 用例集体红成 `github.rest.pulls.listFiles is not a function`
@@ -1409,6 +1416,32 @@ const expectCalls = (calls, n) => {
       'behave:auto-pr 建 PR 后挂上',
       s.mutations.length === 1 && s.warnings.length === 0 && s.logs.join(' ').includes('已启用自动合入'),
       `mutation=${s.mutations.length} warnings=${s.warnings.length}`,
+    );
+
+    // AP-draft · 建单参数防呆（2026-12-07）：`draft: true` 是 #764 加的防呆，但当时
+    // **没有任何用例**断言建单参数 —— `grep -n "已创建\|pulls.create\|createArgs"` 零命中，
+    // 删掉 `draft: true` 后 96 条照样全绿，等于防呆可被静默删除（与 #396 同类）。
+    // 复用上面同一次 runEnable(prBlock) 捕获的实参（见 st.createCalls），不另跑一遍。
+    const apCreate = s.createCalls;
+    const apCreated = apCreate.length === 1 ? apCreate[0] : null;
+    t(
+      'behave:auto-pr 建 PR 必须默认 draft:true',
+      apCreate.length === 1 && !!apCreated && apCreated.draft === true,
+      `create 调用 ${apCreate.length} 次，draft=${apCreated ? JSON.stringify(apCreated.draft) : 'N/A'}。` +
+        `auto-pr 必须默认 draft：Ready 窗口真实存在，#763 就是在 ready 后 5 秒被合掉的`,
+    );
+    // 反向断言：实参里不得出现**显式** `draft: false`（把防呆写反、或后面再覆盖一遍都算）。
+    // 与上一条分工：删掉 draft 键 → 上条红、本条绿（未显式 false，符合预期）；
+    // 改成 draft:false → 两条皆红。
+    t(
+      'behave:auto-pr 建 PR 实参不得显式 draft:false',
+      apCreate.length === 1 &&
+        !!apCreated &&
+        !(Object.prototype.hasOwnProperty.call(apCreated, 'draft') && apCreated.draft === false),
+      apCreated
+        ? `draft 键存在=${Object.prototype.hasOwnProperty.call(apCreated, 'draft')} ` +
+          `draft=${JSON.stringify(apCreated.draft)}`
+        : `未捕获到 create 实参（create 调用 ${apCreate.length} 次）`,
     );
 
     // 6. 负向：本文件只 warning 不判红（建 PR 才是主职责，判红由 auto-merge.yml 负责）
