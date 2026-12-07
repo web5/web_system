@@ -19,9 +19,10 @@
  *   node scripts/verify-workflows.mjs --verbose  # 打印每个用例的日志细节
  * 退出码：0 全通过 / 1 有失败项
  *
- * 明确不做：
- *  - 不接 CI。`--schema` 需要 gh 认证与联网；CI 侧该管的是「YAML 结构是否合法」，
- *    不是「GraphQL schema 是否还记得我们」。本地改完 workflow 跑一次即可。
+ * 明确不做 → 已接 CI（2026-12-07 订正）：
+ *  - CI 已接：`quality-gate.yml` 的独立 job「workflow 断言（verify-workflows）」（#768 / 342a5170）
+ *    会跑离线用例；但它**不是必需检查** ⇒ 强度是「会红、但能合」。
+ *  - `--schema` 那层需 gh 认证与联网，确实不进 CI，只在本地跑。
  *  - 不 mock GraphQL 的 schema 校验本身（做不到：假 graphql 只会照单全收），
  *    所以用例静态断言与 `--schema` 是**并列的两层**，缺一层就等于没测。
  */
