@@ -86,7 +86,7 @@ db="$(grep -m1 -E '^--[[:space:]]*@database[[:space:]]+' "$f" | awk '{print $3}'
 > **a) 「正文第 35 行」→ 应表述为「第 5 条 `UPDATE` 语句」，并绑定版本号。** 行号会随文件头注释和后续 PR 漂移，语句序号不会：
 > - **审计基线 `5438dea7`**（本文所有分析的版本）：`0006` 正文共 **15 条 `UPDATE`**【实测：`grep -c '^UPDATE '` = 15】，`deploy_pipeline_templates` 是**第 5 条**，在 **L38**；加 `@database` 注解前的旧版（`402f6305^` / `c5737e44`）在 **L35**；
 > - 初版写「第 35 行」**当时就已不自洽** —— 初版与注解在同一个 PR（#765）落地，注解新增的 3 行头注释把该行推到了 38；
-> - 🔴 **该语句在 `b12908d0`（#772）之后已被重写为动态选表**（符号：`SET @tpl_table` 查 `information_schema.TABLES` + `SET @sql`/`PREPARE stmt`；在 `5a47b7da` 上位于 **L77–L87**），表缺失时降级为一条 `SELECT … AS migration_0006_warning` 而**不再报 `ERROR 1146`**；此时 `grep -c '^UPDATE '` 为 **14**（那条动态的不计入）。⇒ **本文接下来的 ① 描述的是 `b12908d0` 之前的历史版本，现 `master` 上这条错误路径已不存在。**
+> - 🔴 **该语句在 `b12908d0`（#772）之后已被重写为动态选表**（符号：`SET @tpl_table` 查 `information_schema.TABLES` + `SET @sql`/`PREPARE stmt`；写作时 `5a47b7da` 上位于 **L77–L87**），表缺失时降级为一条 `SELECT … AS migration_0006_warning` 而**不再报 `ERROR 1146`**；此时 `grep -c '^UPDATE '` 为 **14**（那条动态的不计入）。⇒ **本文接下来的 ① 描述的是 `b12908d0` 之前的历史版本；该错误路径自 `b12908d0` 起已不存在。**
 > - ⚠️ **请按符号名检索，不要按行号检索**：`0006` 的行号到今天已经漂了**四次**（#765 注解 +3 行 → #772 动态选表 → #774 无 → **#778 补注释 +18 行**）。每次引用行号都会在下一次 PR 后失效，这是本文 ① 之外最容易被继承的坑。
 >
 > **b) 「前 10 条 UPDATE 已执行、后 5 条未执行」→ 改为「前 4 条生效 / 后 11 条未执行」，并且必须绑定环境。**
@@ -126,7 +126,7 @@ db="$(grep -m1 -E '^--[[:space:]]*@database[[:space:]]+' "$f" | awk '{print $3}'
 | 1 | ~~在 **prod** 真正执行 `0006`（改 3 行残留）~~ → **已发生**：`0006_rename` 记账 `web_system_deploy.schema_migrations @ 2026-12-07 10:31:00`；dev `@ 10:21:00` | 原文写作「待做 + 需单独拍板」；该拍板当天已作出并执行。**判据不是看记账行**（记账行可能是 `--baseline-through` 只记账不执行留下的），而是 `deploy_modules` 里 `kedou-ai-minigram` 行的 `updated_at`：dev **`2026-12-07 10:17:44`**、prod **`2026-12-07 10:31:02`**（该行 `created_at` 是 `2026-08-15`，说明是原地改名不是新建）⇒ `:24` 真改到了行。产物：`/Users/geekwen/AiWorkspace/30-任务产物/2026-12-07-0006查库定案/01-执行记录.md` §2.3 | 无需动作。复核口径已变：**不要用「记账行在不在」判断是否执行过**，用 `updated_at` + 15 张表残留计数。关于「基线记账路径是否走到过本文件」尚有一处口径分歧未定，见 §7.5 第 4 项 |
 | 2 | `0006` 正文只改 `deploy_modules.key/name/dir/type` 与各表 `module_key`，**不改 `deploy_pipelines.key`/`name`/`id`** | 属执行范围问题，§4.1 已实测确认 | dev 现状已留 `key='mini-contract-dev'`、`name='mini-contract 发布'` 旧标识；如需彻底改名须另写一条迁移 |
 | 3 | 另 19 个无注解但打主库的文件 | 无风险，逐个人工加注解收益低 | 下次触碰这些文件时顺手补，不单独立项 |
-| 4 | **审计基线 `5438dea7` 上**：`0006` 正文里的 `UPDATE deploy_pipeline_templates` = **第 5 条 `UPDATE`**（L38；加注解前旧版 L35；正文共 15 条 `UPDATE`【实测】）。<br>🔴 **`b12908d0`（#772）已把该语句重写为动态选表**（现 `master` `5a47b7da` 上 L77–L87，`SET @tpl_table` + `PREPARE`/`EXECUTE`，表缺失时降级为 `SELECT … AS migration_0006_warning`）⇒ **原 `ERROR 1146` 路径在现 `master` 上已消失**，本行的缺陷是**历史状态** | **改名归因订正：不是 `0009`。** <br>· **`0009` 全文 0 条 `RENAME` 语句**【实测：`grep -nE '^\s*(RENAME\|ALTER)'` 无命中】；`rename` 只命中 **2 行注释**，且注释自己就写着「已由 `archive/migrations/p9-rename-pipeline-tables.mjs` RENAME 成 `deploy_pipelines`（**2026-09-17**，晚于本文件）」。<br>· **`0009` 含 4 处 `information_schema`**【实测】：`:16` 注释 + `:56`/`:62`/`:70` 三处**防御性查询**（表在就改、不在就降级 `SELECT 1`）⇒ `0009` 是**防御**那次改名，**不执行**改名。<br>· 真改名的 `archive/migrations/p9-rename-pipeline-tables.mjs`（原 `scripts/migrations/`，`28c90da3`「归档历史迁移脚本并删除零引用调试脚本」移入 archive）是**双向 RENAME**：`:117 RENAME deploy_pipelines → deploy_pipeline_runs`、`:119 RENAME deploy_pipeline_templates → deploy_pipelines`【实测】⇒ **`deploy_pipelines` 这个名字 p9 前后指两张不同的表**（p9 前＝执行记录/发布单，p9 后＝流水线定义）。实体侧独立佐证【实测】：`deploy-pipeline-template.entity.ts:19 @Entity('deploy_pipelines')`、`deploy-pipeline.entity.ts:36 @Entity('deploy_pipeline_runs')`。<br>**中断后果（必须绑环境）**：**仅当该库的 `deploy_pipeline_templates` 不存在**时 ⇒ `ERROR 1146`、**前 4 条生效 / 后 11 条未执行**。该分布已由**影子库单文件重放实测证实**（`tester-replay` C2：`ERROR 1146 at line 38`、4/4 表落地、记账 0 行）。<br>🔴 **dev / prod 不属该场景**【实测，连库只读】：15 张表残留全 0、`deploy_pipeline_templates` 两环境**都存在**（dev create `2026-09-29`、prod `2026-09-14` 早于 p9），表内唯一行 `module_key='*'` 命中 0 行不报错 ⇒ **0006 在 dev/prod 跑到底，无半应用** —— 两环境的正确结论是「**未发生中断**」，**不是**「断在第 5 条」。<br>⚠️ **但「15 表归零」≠「已经干净」**：`0006` 覆盖面外仍有 2 处 `mini-contract` 残留 —— `deploy_environments.module_key` dev 2 / prod 2 行（孤儿），`deploy_pipeline_runs.module_key` dev 1/567、prod 0/15（`0006` 零提及该表）。【转述 `aud-tables` #18】。 | ~~三种处置~~ → **②已由 #772 实施完毕**（动态选表 + 缺表降级），无需另开方案。<br>剩余可选：③ 本机若仍要跳过 `0006`，在台账备注原因。<br>**新建议**：① 复核 `deploy_pipeline_runs` 的 dev 1 行残留（`tester-replay`/`aud-tables` Q3）；② 若要重跑本机验证，「前 4 / 后 11」必须**在 `deploy_pipeline_templates` 缺失的库**上取，且「落地几条」取决于第一个缺的表排第几，不可一律套 4 |
+| 4 | **审计基线 `5438dea7` 上**：`0006` 正文里的 `UPDATE deploy_pipeline_templates` = **第 5 条 `UPDATE`**（L38；加注解前旧版 L35；正文共 15 条 `UPDATE`【实测】）。<br>🔴 **`b12908d0`（#772）已把该语句重写为动态选表**（`5a47b7da` 上 L77–L87，`SET @tpl_table` + `PREPARE`/`EXECUTE`，表缺失时降级为 `SELECT … AS migration_0006_warning`）⇒ **原 `ERROR 1146` 路径自 `b12908d0` 起已消失**，本行的缺陷是**历史状态** | **改名归因订正：不是 `0009`。** <br>· **`0009` 全文 0 条 `RENAME` 语句**【实测：`grep -nE '^\s*(RENAME\|ALTER)'` 无命中】；`rename` 只命中 **2 行注释**，且注释自己就写着「已由 `archive/migrations/p9-rename-pipeline-tables.mjs` RENAME 成 `deploy_pipelines`（**2026-09-17**，晚于本文件）」。<br>· **`0009` 含 4 处 `information_schema`**【实测】：`:16` 注释 + `:56`/`:62`/`:70` 三处**防御性查询**（表在就改、不在就降级 `SELECT 1`）⇒ `0009` 是**防御**那次改名，**不执行**改名。<br>· 真改名的 `archive/migrations/p9-rename-pipeline-tables.mjs`（原 `scripts/migrations/`，`28c90da3`「归档历史迁移脚本并删除零引用调试脚本」移入 archive）是**双向 RENAME**：`:117 RENAME deploy_pipelines → deploy_pipeline_runs`、`:119 RENAME deploy_pipeline_templates → deploy_pipelines`【实测】⇒ **`deploy_pipelines` 这个名字 p9 前后指两张不同的表**（p9 前＝执行记录/发布单，p9 后＝流水线定义）。实体侧独立佐证【实测】：`deploy-pipeline-template.entity.ts:19 @Entity('deploy_pipelines')`、`deploy-pipeline.entity.ts:36 @Entity('deploy_pipeline_runs')`。<br>**中断后果（必须绑环境）**：**仅当该库的 `deploy_pipeline_templates` 不存在**时 ⇒ `ERROR 1146`、**前 4 条生效 / 后 11 条未执行**。该分布已由**影子库单文件重放实测证实**（`tester-replay` C2：`ERROR 1146 at line 38`、4/4 表落地、记账 0 行）。<br>🔴 **dev / prod 不属该场景**【实测，连库只读】：15 张表残留全 0、`deploy_pipeline_templates` 两环境**都存在**（dev create `2026-09-29`、prod `2026-09-14` 早于 p9），表内唯一行 `module_key='*'` 命中 0 行不报错 ⇒ **0006 在 dev/prod 跑到底，无半应用** —— 两环境的正确结论是「**未发生中断**」，**不是**「断在第 5 条」。<br>⚠️ **但「15 表归零」≠「已经干净」**：`0006` 覆盖面外仍有 2 处 `mini-contract` 残留 —— `deploy_environments.module_key` dev 2 / prod 2 行（孤儿），`deploy_pipeline_runs.module_key` dev 1/567、prod 0/15（`0006` 零提及该表）。【转述 `aud-tables` #18】。 | ~~三种处置~~ → **②已由 #772 实施完毕**（动态选表 + 缺表降级），无需另开方案。<br>剩余可选：③ 本机若仍要跳过 `0006`，在台账备注原因。<br>**新建议**：① 复核 `deploy_pipeline_runs` 的 dev 1 行残留（`tester-replay`/`aud-tables` Q3）；② 若要重跑本机验证，「前 4 / 后 11」必须**在 `deploy_pipeline_templates` 缺失的库**上取，且「落地几条」取决于第一个缺的表排第几，不可一律套 4 |
 
 ## 6 复跑命令
 
@@ -183,6 +183,9 @@ ssh ubuntu@175.27.189.123 'PW=$(grep -E "^DB_PASSWORD=" /data/web_system/.env | 
 
 - **依据（二）：「前 4 落地 + 记账 0 行」已被影子库实测证实**【实测】
 
+  > **适用范围（先读这句）**：本条**只回答「缺表分支被触发时，`0006` 会落地几条、记账写不写」这一个机制问题**；**不用于判定 dev / prod 的现状** —— 那两处的现状见**依据（三）连库实测**（结论是「未发生中断」）。
+  > 为什么必须分开：dev / prod 的 `deploy_pipeline_templates` **都存在** ⇒ 缺表分支**永远走不到** ⇒ 连库直查只能得到「该分支未触发」，给不出「触发后会怎样」。两条证据是**分层**，不是重复叙事。
+
   `tester-replay` C2 格（本机 MySQL 8.4.0；fixture A = post-p9 只建前 4 张表、不含 `deploy_pipeline_templates`；台账埋在 `web_system`；用 `5438dea7` 带注解版 `0006`）：
 
   ```
@@ -223,7 +226,7 @@ ssh ubuntu@175.27.189.123 'PW=$(grep -E "^DB_PASSWORD=" /data/web_system/.env | 
 - **依据（四）：`b12908d0`（#772）之后这条错误路径已不存在**【实测】
 
   ```
-  $ grep -c '^UPDATE ' migrations/0006_...sql        # 现 master 5a47b7da
+  $ grep -c '^UPDATE ' migrations/0006_...sql        # 写作时 master 5a47b7da
   14                                                  ← 那条动态的不再是静态 UPDATE
   $ grep -n "SET @db\|SET @tpl_table\|SET @sql\|PREPARE stmt" migrations/0006_...sql
   77:SET @db := DATABASE();
@@ -389,7 +392,7 @@ ssh ubuntu@175.27.189.123 'PW=$(grep -E "^DB_PASSWORD=" /data/web_system/.env | 
 ### 7.7 遗留（与 §5 并列，不覆盖 §5）
 
 1. **① 已从「推理」升为「实测，但绑环境」**（本文件三订）：影子库 C2 格实测证实「4 落地 / 11 未执行 / 记账 0 行」；同时 dev/prod 实测**无半应用**。⇒ 原遗留「只能在本机跑到中断才能取证」**已不需要** —— 影子库路径既免写真实库、又可重复（`tester-replay` 还做了 C2-rerun 两连跑）。但「落地几条」**不是常数**，取决于第一个缺失的表排第几。
-2. ~~行号会再漂一次~~ **已发生并已处理**：`#772`（`b12908d0`）已合入 `origin/master`，`0006` 改为动态选表，静态 `UPDATE` 从 15 条降为 14 条。本文件已改为「版本号 + 语句序号」双主键，并在 §5 第 4 行标注「原 `ERROR 1146` 路径在现 `master` 上已消失」。
+2. ~~行号会再漂一次~~ **已发生并已处理**：`#772`（`b12908d0`）已合入 `origin/master`，`0006` 改为动态选表，静态 `UPDATE` 从 15 条降为 14 条。本文件已改为「版本号 + 语句序号」双主键，并在 §5 第 4 行标注「原 `ERROR 1146` 路径自 `b12908d0` 起已消失」。
 3. `docs/development/miniprogram-follow-ups.md` 的 T1 仍是「⬜ 未执行」，已过期；本次未改（另一文件）。
 4. **`0031_rename_mini_contract_pipeline_identity.sql` 的双库记账时间早于它进 `master`**：`aud-tables` 记录显示该文件在 dev `10:49:58` / prod `10:50:08` 已写入记账，而它由 #774（`d04dcd72`）才进 `master` ⇒ **存在「先执行后合入」的窗口**。本文只记录，不作判定（超出本文范围，建议由发布口径负责人定性）。
 5. **`0006` 覆盖面外仍有 2 处 `mini-contract` 残留未处置**（见 §7.1 依据（三）边界表 b/c）：`deploy_environments.module_key` dev 2 / prod 2 行（孤儿行）、`deploy_pipeline_runs.module_key` dev 1 / prod 0 行。**`0006` 结构上改不到它们**（前者只改已废弃的 `ports` 列、后者全文零提及）⇒ 必读**另写一条迁移**，不是「重跑 0006」能解决的。建议归属：`aud-tables` 的 #18 口径 + 迁移作者。
