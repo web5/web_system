@@ -94,7 +94,29 @@ jobs:
                 //      为什么用结构性判据而不是「三个文件名的白名单」：白名单对将来新增的根级 md
                 //      （如 CONTRIBUTING.md / CODE_OF_CONDUCT.md）默认放行，会重演本次要修的「裸奔」；
                 //      而「不含 '/'」在结构上只可能是仓库根目录的文件，深层 md 一个都碰不到。
-                const PROTECTED_PATH_PREFIXES = ['docs/', 'specs/', 'scripts/', '.github/', 'agents/', 'migrations/'];
+                //
+                // 🔴 2026-12-07 再扩两组（堵「发布闸门自身被自动合入」，实证 PR #761）：
+                //   ③ 'servers/deploy-console/' —— 发布控制台本体。PR #761（发布前校验
+                //      「commitId 是 origin/master 祖先」）改的就是 servers/deploy-console/src/
+                //      下的 pull.executor.ts / ancestor-guard.ts，当时**不在**本清单里 → 被自动合入
+                //      且零 review。这就是「闸门本身被闸门自己放过去」的形状，最该人审的一块反而裸奔。
+                //   ④ 'packages/mp-e2e/src/' —— 小程序真机 E2E 基建与守卫（KEYS/pages/version
+                //      守卫 + runner + assert）。理由同 ③：守卫的实现/判据被改了，以后所有 E2E 的
+                //      通过与不通过都会被悄悄改变，必须人审。
+                //   为什么是这两个**目录级**前缀、而不是整个 'servers/' 或 'packages/'：servers/ 下
+                //      还有 ai-agent / gateway / todo-service 等一批业务服务，packages/ 下还有
+                //      types / ui / shared，全冻会把日常迭代卡死（那是过度拦截）。受保护范围只取
+                //      「改了就会改变发布闸门/E2E 守卫行为」的那两块。反证见 behave:C25。
+                const PROTECTED_PATH_PREFIXES = [
+                  'docs/',
+                  'specs/',
+                  'scripts/',
+                  '.github/',
+                  'agents/',
+                  'migrations/',
+                  'servers/deploy-console/',
+                  'packages/mp-e2e/src/',
+                ];
 
                 // 前缀匹配，不是 substring：'docs/x.md' 命中 'docs/'；根目录 'docs.md' **不**命中前缀
                 //（但它会命中下面第二条「根级 *.md」判据 —— 那是 2026-12-01 有意扩的覆盖面）。
@@ -244,16 +266,37 @@ jobs:
               `> 请 review 后合并。若描述需完善，可手动编辑。`,
             ].join('\n');
 
-            // 3) 创建 PR
+            // 3) 创建 PR —— **默认 draft**（2026-12-07 改）
+            //    为什么不再直接建 Ready：自动建的 PR 出生即 Ready，等于把一个**未经 review** 的
+            //    闸门改动摆在一键可合的位置，实测两次都被人一键合掉：
+            //      · #762：01:45:19 auto_merge_enabled → 01:45:23 merged（4 秒）
+            //      · #763：01:54:06 convert_to_draft（人工抢救转回）
+            //              → 01:57:04 ready_for_review → 01:57:09 merged（ready 后 5 秒、零 review）
+            //    建 draft 之后的链路（三处都核对过，见下）：
+            //      ① 人必须**显式**点「Ready for review」才能进入可合状态 —— 多一道人工闸门；
+            //      ② GitHub 拒绝给 draft PR 挂自动合入，所以下方 enableAutoMerge 挂不上。
+            //         两种走向都只 warning 不判红：命中受保护路径时它在上面的判据就 return 了
+            //         （无 warning，实测 #764）；非受保护路径会走到 GraphQL 失败并被 catch 成 warning。
+            //      ③ auto-merge.yml 对 draft 有两道挡：step 级 `pull_request.draft == false`
+            //         （auto-merge.yml:72）与脚本内 `if (pr.isDraft) 跳过`（auto-merge.yml:268）
+            //         —— 所以「本文件建 draft」不会把 auto-merge.yml 逼红。
+            //    为什么不是「建完立刻 convert_to_draft」：Ready 窗口真实存在，上面 #763 就是在
+            //    这个窗口里被合的。`draft: true` 让 PR **从未**处于可合状态，没有窗口可抢。
             const { data: pr } = await github.rest.pulls.create({
               owner, repo, title, head, base, body,
+              draft: true, // ← 2026-12-07 防呆：见上方 #762/#763 时间线
             });
-            console.log(`PR 已创建: #${pr.number} ${pr.html_url}`);
+            console.log(`PR 已创建（draft，需人工转 Ready）: #${pr.number} ${pr.html_url}`);
 
             // 4) 启用自动合入（**merge**，仓库惯例为 merge commit）：分支保护要求的 checks
             //    全绿后 GitHub 自动合。另见 auto-merge.yml —— 它对**所有** PR 做同样的兜底，
             //    并且**挂不上时判红**（本文件只 warning，因为建 PR 才是主职责）。
             //    前置条件（仓库设置一次）：① Settings→General 勾选 Allow auto-merge
             //    ② master 分支保护把 quality-gate 的 job 设为必需检查。
+            //    ③ draft：上面第 3 步新建的 PR 默认是 draft，GitHub 不允许给 draft 挂自动合入，
+            //       所以这一步**挂不上**——按判据先后有两种走向，都不判红：
+            //       · 命中受保护路径 → 函数内上方就 return（**无 warning**，实测 #764 即此走向）
+            //       · 非受保护路径 → 走到 GraphQL 失败，被 catch 成 1 条 warning
+            //       人工转 Ready 后由 auto-merge.yml 的 ready_for_review 事件接手，不要当故障排查。
             await enableAutoMerge(pr.number);
             return { created: true, number: pr.number, url: pr.html_url };
