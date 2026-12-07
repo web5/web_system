@@ -618,29 +618,47 @@ export function resolveDate(
 
 /**
  * `82` §3.2 / `83` §1.2：occurred_at_ms 三段构造。
- * 优先级：钟点 > 时段 > 当场推断 > 无；🔴 结果恒不晚于 clientTs。
+ * 优先级：钟点 > 时段 > 当场推断 > 无。
+ *
+ * 🔴 C1 决策（2026-12-07，用户定「甲」，见 C1-C2-决策记录.md）：
+ *   `occurred_at_ms` **不晚于 clientTs 即可，不必等于**。若钟点/时段整点 **> clientTs**
+ *   （基准时刻早于用户口述时刻）→ 落**该日 00:00** + `timePeriod='none'` + `future=true`，
+ *   **不再 clamp 到 clientTs**。理由：`82` §2.1「宁可不显示时段，也不硬塞」——
+ *   旧实现 clamp 成 12:27 却仍标 evening，时间与档位**内部矛盾**。
+ *
+ * 🔴 自洽由构造保证：`timePeriod` 一律由**最终 occurredAtMs 的时分反推**（不是与时刻并行赋值），
+ *   因此不可能再出现「落 12:27 却标 evening」这类不一致。
  */
 export function buildOccurredAtMs(
   res: DateResolution,
   clientTs: number,
   tzOffsetMin: number,
-): { occurredAtMs: number | null; timePeriod: TimePeriod } {
+): { occurredAtMs: number | null; timePeriod: TimePeriod; future: boolean } {
   // 月级：不落具体某天（M31）
   if (res.precision === 'month' || res.dayIdx === null) {
-    return { occurredAtMs: null, timePeriod: res.period ?? 'none' };
+    return { occurredAtMs: null, timePeriod: 'none', future: false };
   }
 
   const midnight = localMidnightUtcMs(res.dayIdx, tzOffsetMin);
   const todayIdx = localDayIndex(clientTs, tzOffsetMin);
 
+  /** 收尾：把「想落的具体整点」与 clientTs 比较，越界则降级为当日 00:00 + none */
+  const settle = (wantedMs: number): { occurredAtMs: number; timePeriod: TimePeriod; future: boolean } => {
+    if (wantedMs > clientTs) {
+      // 用户口述时刻还没到 → 不造未来时间，也不硬塞时段
+      // timePeriod 由 00:00 反推即 'none'，此处显式写死同一语义
+      return { occurredAtMs: midnight, timePeriod: 'none', future: true };
+    }
+    const { hh } = localHourMinute(wantedMs, tzOffsetMin);
+    return { occurredAtMs: wantedMs, timePeriod: periodOfHour(hh).period, future: false };
+  };
+
   // ① 有钟点
   if (res.clockHour !== null) {
-    const ms = midnight + res.clockHour * 3_600_000 + (res.clockMinute ?? 0) * 60_000;
-    const period = periodOfHour(res.clockHour).period;
-    return { occurredAtMs: Math.min(ms, clientTs), timePeriod: period };
+    return settle(midnight + res.clockHour * 3_600_000 + (res.clockMinute ?? 0) * 60_000);
   }
 
-  // ② 有时段
+  // ② 有时段（`82` §2.1 档位代表整点）
   if (res.period) {
     const hour =
       res.period === 'morning'
@@ -652,7 +670,7 @@ export function buildOccurredAtMs(
             : res.period === 'evening'
               ? 19
               : 0;
-    return { occurredAtMs: Math.min(midnight + hour * 3_600_000, clientTs), timePeriod: res.period };
+    return settle(midnight + hour * 3_600_000);
   }
 
   // ③ 都没有：当场记 → 取 clientTs 所属档；补记 → 00:00
@@ -660,11 +678,10 @@ export function buildOccurredAtMs(
     const { hh } = localHourMinute(clientTs, tzOffsetMin);
     const inferred = periodOfHour(hh);
     if (inferred.period !== 'none') {
-      const ms = midnight + inferred.hour * 3_600_000;
-      return { occurredAtMs: Math.min(ms, clientTs), timePeriod: inferred.period };
+      return settle(midnight + inferred.hour * 3_600_000);
     }
   }
-  return { occurredAtMs: midnight, timePeriod: 'none' };
+  return { occurredAtMs: midnight, timePeriod: 'none', future: false };
 }
 
 // ───────────────────────────── 金额（M25 / M30 / M56） ─────────────────────────────
@@ -771,13 +788,17 @@ export function normalizeLedger(input: NormalizeInput): NormalizeResult {
       warnings.push('category_fallback');
     }
 
-    // ── 日期（M75 阶梯）+ occurred_at_ms（82 §3.2）
+    // ── 日期（M75 阶梯）+ occurred_at_ms（82 §3.2 / C1）
     const dateRes = resolveDate(String(raw?.date_raw ?? ''), clientTs, tzOffsetMin);
-    const { occurredAtMs, timePeriod } = buildOccurredAtMs(dateRes, clientTs, tzOffsetMin);
+    const { occurredAtMs, timePeriod, future: futureFromTime } = buildOccurredAtMs(
+      dateRes,
+      clientTs,
+      tzOffsetMin,
+    );
     if (dateRes.dateFromFallback) warnings.push('date_unresolved');
-    // `78` §2.4：future = 换算结果 > 今天（不止 明天/后天，如「这周三」说了未来那天也算）
+    // `78` §2.4：future = 换算结果 > 今天；C1 追加：口述时刻晚于 clientTs 也是 future
     const todayIdx = localDayIndex(clientTs, tzOffsetMin);
-    const future = dateRes.dayIdx !== null && dateRes.dayIdx > todayIdx;
+    const future = (dateRes.dayIdx !== null && dateRes.dayIdx > todayIdx) || futureFromTime;
 
     // ── 置信度：日期 fallback 必须 < 0.6（M74）
     let confidence = clampConfidence(raw?.confidence);

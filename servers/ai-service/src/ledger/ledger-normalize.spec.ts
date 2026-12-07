@@ -25,6 +25,21 @@ const DAY = 86_400_000;
 const localMs = (y: number, m: number, d: number, hh = 0, mm = 0): number =>
   Date.UTC(y, m - 1, d, hh, mm) - TZ * 60_000;
 
+/** 取某个 UTC ms 在本地的「小时」（测试侧独立助手） */
+const localHourOf = (utcMs: number): number => new Date(utcMs + TZ * 60_000).getUTCHours();
+
+/**
+ * `82` §2.1 四档边界的**独立复刻**，只用于断言「timePeriod 与最终时刻自洽」。
+ * 刻意不复用被测模块的 periodOfHour —— 复用会让断言变成同义反复。
+ */
+const periodOfHourForTest = (hh: number): string => {
+  if (hh >= 6 && hh < 11) return 'morning';
+  if (hh >= 11 && hh < 13.5) return 'noon';
+  if (hh >= 13.5 && hh < 18) return 'afternoon';
+  if (hh >= 18 && hh < 24) return 'evening';
+  return 'none'; // 00:00–05:59 归凌晨
+};
+
 /** 主基准：2026-12-07（周一）12:27 —— 与 `82` §3.2 的「午饭三十五 + 12:27 → 今天 12:00」同源 */
 const CLIENT_TS = localMs(2026, 12, 7, 12, 27);
 /** 次基准：2026-12-07 20:05 —— 用于验证「钟点」不被 clamp 干扰（15:30 已过去） */
@@ -253,10 +268,22 @@ describe('日期阶梯（`11` M75：剥时段→排除集→日号族→月级�
     expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 19, 0));
   });
 
-  it('🔴 硬约束（12:27 说「晚上」）：19:00 属未来 → 被 clamp 到 clientTs（见产物「遗留-C1」）', () => {
+  it('🔴 C1 甲（12:27 说「晚上」）：19:00 晚于 clientTs → 落该日 00:00 + none + future=true', () => {
     const r = run(recordPayload({ date_raw: '晚上' }));
-    expect(r.draft.entries[0].occurredAtMs).toBeLessThanOrEqual(CLIENT_TS);
-    expect(r.draft.entries[0].occurredAtMs).toBe(CLIENT_TS);
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+    // 不得再 clamp 到 clientTs（旧实现）
+    expect(e.occurredAtMs).not.toBe(CLIENT_TS);
+    expect(e.occurredAtMs).toBeLessThanOrEqual(CLIENT_TS);
+  });
+
+  it('🔴 C1 甲：口述时刻晚于 clientTs 时，timePeriod 必须与最终时刻自洽（防「12:27 标 evening」）', () => {
+    // 12:27 说「晚上」→ 落 00:00 → 00:00 属凌晨（none），绝不能是 evening
+    const e = run(recordPayload({ date_raw: '晚上' })).draft.entries[0];
+    expect(e.timePeriod).toBe(periodOfHourForTest(localHourOf(e.occurredAtMs!)));
+    expect(e.timePeriod).toBe('none');
   });
 
   it('M75 step4 · `凌晨` 归 none → 落 00:00，不许并进「晚上」', () => {
@@ -337,10 +364,42 @@ describe('occurred_at_ms（`82` §3.2：钟点 > 时段 > 当场推断 > 无）'
     expect(r.draft.entries[0].occurredAtMs).toBe(localMs(2026, 12, 6, 15, 0));
   });
 
-  it('🔴 硬约束：occurredAtMs 恒不晚于 clientTs（12:27 说「今天下午三点半」被 clamp）', () => {
+  it('🔴 C1 甲（12:27 说「今天下午三点半」）：15:30 晚于 clientTs → 00:00 + none + future=true（不 clamp）', () => {
     const r = run(recordPayload({ date_raw: '今天下午三点半' }));
-    expect(r.draft.entries[0].occurredAtMs).toBeLessThanOrEqual(CLIENT_TS);
-    expect(r.draft.entries[0].occurredAtMs).toBe(CLIENT_TS);
+    const e = r.draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+    expect(e.occurredAtMs).not.toBe(CLIENT_TS); // 旧实现会 clamp 成 clientTs → 这条会转红
+  });
+
+  it('🔴 C1 甲 · ③ 当场推断同样受「不造未来时间」约束（06:05 属上午档 09:00 > clientTs）', () => {
+    const early = localMs(2026, 12, 7, 6, 5);
+    const e = run(recordPayload({ date_raw: '' }), early).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+
+  it('🔴 C1 甲 · 自洽矩阵：各情形 timePeriod 都必须等于最终时刻所属档', () => {
+    const cases: Array<{ raw: string; clientTs: number }> = [
+      { raw: '', clientTs: CLIENT_TS }, // → 12:00 noon
+      { raw: '晚上', clientTs: CLIENT_EVENING }, // → 19:00 evening
+      { raw: '下午三点半', clientTs: CLIENT_EVENING }, // → 15:30 afternoon
+      { raw: '今天上午十点', clientTs: CLIENT_EVENING }, // → 10:00 morning
+      { raw: '凌晨', clientTs: CLIENT_TS }, // → 00:00 none
+      { raw: '晚上', clientTs: CLIENT_TS }, // → 00:00 none（越界降级）
+      { raw: '前天', clientTs: CLIENT_TS }, // → 补记 00:00 none
+    ];
+    for (const c of cases) {
+      const e = run(recordPayload({ date_raw: c.raw }), c.clientTs).draft.entries[0];
+      expect({ raw: c.raw, period: e.timePeriod }).toEqual({
+        raw: c.raw,
+        period: periodOfHourForTest(localHourOf(e.occurredAtMs!)),
+      });
+      // 且恒不晚于 clientTs（C1 保留的硬约束方向）
+      expect(e.occurredAtMs).toBeLessThanOrEqual(c.clientTs);
+    }
   });
 
   it('③ 补记落 00:00（不猜时段）：`前天午饭`', () => {

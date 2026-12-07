@@ -87,7 +87,8 @@ else                              -> 合法（含 0）
              补记（≠ 当天）或落凌晨 → 当日 00:00 + none
 ```
 优先级：**钟点 > 时段 > 当场推断 > 无**。
-🔴 **硬约束：`occurredAtMs` 恒不晚于该笔 `clientTs`**（不许造未来时间）。
+🔴 **不造未来时间**（C1 甲，2026-12-07 用户拍板，见 `C1-C2-决策记录.md`）：`occurredAtMs` **不晚于** `clientTs` 即可、**不必等于**。若钟点/时段整点 **> `clientTs`** → 落该日 `00:00` + `timePeriod='none'` + `future=true`（符合 `82` §2.1「宁可不显示时段，也不硬塞」）。
+🔴 **自洽由构造保证**：`timePeriod` 一律由**最终 `occurredAtMs` 的时分反推**，不与时刻并行赋值 —— 否则会出现旧实现的「落 12:27 却标 evening」。
 月级（`month`）→ `occurredAtMs = null`（M31）。
 
 ## 6. 其它字段
