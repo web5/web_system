@@ -187,7 +187,29 @@ jobs:
             //      为什么用结构性判据而不是「三个文件名的白名单」：白名单对将来新增的根级 md
             //      （如 CONTRIBUTING.md / CODE_OF_CONDUCT.md）默认放行，会重演本次要修的「裸奔」；
             //      而「不含 '/'」在结构上只可能是仓库根目录的文件，深层 md 一个都碰不到。
-            const PROTECTED_PATH_PREFIXES = ['docs/', 'specs/', 'scripts/', '.github/', 'agents/', 'migrations/'];
+            //
+            // 🔴 2026-12-07 再扩两组（堵「发布闸门自身被自动合入」，实证 PR #761）：
+            //   ③ 'servers/deploy-console/' —— 发布控制台本体。PR #761（发布前校验
+            //      「commitId 是 origin/master 祖先」）改的就是 servers/deploy-console/src/
+            //      下的 pull.executor.ts / ancestor-guard.ts，当时**不在**本清单里 → 被自动合入
+            //      且零 review。这就是「闸门本身被闸门自己放过去」的形状，最该人审的一块反而裸奔。
+            //   ④ 'packages/mp-e2e/src/' —— 小程序真机 E2E 基建与守卫（KEYS/pages/version
+            //      守卫 + runner + assert）。理由同 ③：守卫的实现/判据被改了，以后所有 E2E 的
+            //      通过与不通过都会被悄悄改变，必须人审。
+            //   为什么是这两个**目录级**前缀、而不是整个 'servers/' 或 'packages/'：servers/ 下
+            //      还有 ai-agent / gateway / todo-service 等一批业务服务，packages/ 下还有
+            //      types / ui / shared，全冻会把日常迭代卡死（那是过度拦截）。受保护范围只取
+            //      「改了就会改变发布闸门/E2E 守卫行为」的那两块。反证见 behave:C25。
+            const PROTECTED_PATH_PREFIXES = [
+              'docs/',
+              'specs/',
+              'scripts/',
+              '.github/',
+              'agents/',
+              'migrations/',
+              'servers/deploy-console/',
+              'packages/mp-e2e/src/',
+            ];
 
             // 前缀匹配，不是 substring：'docs/x.md' 命中 'docs/'；根目录 'docs.md' **不**命中前缀
             //（但它会命中下面第二条「根级 *.md」判据 —— 那是 2026-12-01 有意扩的覆盖面）。
