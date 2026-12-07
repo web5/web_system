@@ -587,6 +587,37 @@ describe('时间通道（`82` §3.1/§3.2：time_raw 与 date_raw 共存；钟�
     expect(e.timePeriod).toBe('none');
   });
 
+  // 🔴 `60` 修复：`:830` 曾把 `period === 'none'` 抹成 `null`，致支4（`:516`）在 time_raw 钟点路径不可达。
+  //    下列 4 条把「同一句语义 · 两条通道」钉成对照矩阵：修前第 1 条必红（落 12:00/noon），其余为回归锚。
+  it('§3.2 步骤1 · 双通道对照 A：time_raw="凌晨十二点" → 00:00 / none（`60` 修复本体，旧实现落 12:00/noon）', () => {
+    const e = run(recordPayload({ date_raw: '', time_raw: '凌晨十二点' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(localHourOf(e.occurredAtMs as number)).toBe(0);
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(false);
+  });
+
+  it('§3.2 步骤1 · 双通道对照 B：date_raw="凌晨十二点" → 00:00 / none（改前即此值，作回归锚）', () => {
+    const e = run(recordPayload({ date_raw: '凌晨十二点', time_raw: '' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(false);
+  });
+
+  it('§3.2 步骤1 · 双通道对照 C：time_raw="凌晨一点" → 01:00（改前改后必须同值，证明只动了 hour=12 那一格）', () => {
+    const e = run(recordPayload({ date_raw: '', time_raw: '凌晨一点' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 1, 0));
+    expect(localHourOf(e.occurredAtMs as number)).toBe(1);
+    expect(e.timePeriod).toBe('none');
+  });
+
+  it('§3.2 步骤1 · 双通道对照 D：time_raw="凌晨两点" → 02:00（既有 `:581` 回归锚，确认未被连累）', () => {
+    const e = run(recordPayload({ date_raw: '', time_raw: '凌晨两点' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 2, 0));
+    expect(localHourOf(e.occurredAtMs as number)).toBe(2);
+    expect(e.timePeriod).toBe('none');
+  });
+
   it('§3.2 步骤1 + C1 · time_raw="晚上八点" 晚于 clientTs(12:27) → 该日 00:00 + none + future（D-02b）', () => {
     const r = run(recordPayload({ date_raw: '', time_raw: '晚上八点' }), CLIENT_TS);
     const e = r.draft.entries[0];

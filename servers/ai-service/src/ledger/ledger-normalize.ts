@@ -499,8 +499,25 @@ function parseClock(
     const mm = parseSmallNumber(tail.replace(/分$/, ''));
     if (mm !== null && mm < 60) minute = mm;
   }
-  // 时段前缀折算 24h：下午/晚上 且 hour<12 → +12
-  if ((period === 'afternoon' || period === 'evening') && hour < 12) hour += 12;
+  // 时段前缀折算 24h —— **按 period 分四支，互斥且穷尽**（`82` §2.1 档位整点：
+  // morning 9 / noon 12 / afternoon 15 / evening 19 / none 0）。
+  // 三族对应：支2=P12、支3=P11、支4=B4；支1 无缺陷但必须留作回归锚
+  // （`下午十二点` 与 `晚上十二点` 同为 hour=12、答案相反，合并写必连累）。
+  if (period === 'afternoon') {
+    // 支1 · 回归锚：下午一点 → 13:00；下午十二点 → 12:00（不折）
+    if (hour < 12) hour += 12;
+  } else if (period === 'evening') {
+    // 支2 · P12：晚上十二点 → 00:00（12 点归 0，**不是** +12）；晚上零点 → 00:00
+    if (hour >= 1 && hour < 12) hour += 12;
+    else if (hour === 12) hour = 0;
+  } else if (period === 'noon') {
+    // 支3 · P11：中午一点 → 13:00（只折「+12 后仍落在下午」的 1–6 点）
+    if (hour >= 1 && hour <= 6) hour += 12;
+  } else if (period === 'none') {
+    // 支4 · B4：凌晨十二点 → 00:00
+    if (hour === 12) hour = 0;
+  }
+  // morning 与 null（无时段词）：不折算
   if (hour > 23) return null;
   return { hour, minute };
 }
@@ -810,7 +827,7 @@ export function resolveTimeChannel(timeRaw: string, dateRes: DateResolution): Ti
   if (t) {
     const { period, periodWord } = stripTimePeriods(t);
     // 步骤 1：time_raw 能解析出钟点（含 下午/晚上 前缀折算 24h）
-    const clock = parseClock(t, period === 'none' ? null : period);
+    const clock = parseClock(t, period);
     if (clock) {
       return {
         clockHour: clock.hour,
