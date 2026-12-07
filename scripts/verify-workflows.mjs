@@ -352,6 +352,66 @@ t(
   '9455② 病根：10 页上限 × 100 = 1000 个文件，第 11 页起的受保护文件静默漏判',
 );
 
+// ── 762 盲测 M7b（2026-12-07）：受保护判定用的列表必须**直接**来自 helper 返回值 ──
+// 上面那条同值断言只比对 `const PER_PAGE` … helper 尾部 `};`，于是「helper 一字不改、
+// 在**调用点之后**再加工结果」完全隐形。盲测实测：在 auto-merge 的调用点后追加
+//   const changedAll = await listChangedFiles(num);
+//   const changed = changedAll.length > 1020 ? changedAll.slice(0, 1000) : changedAll;
+// 仓内 79/79 全绿，而受保护路径又退回静默漏判（M7b）—— **断言绿 ≠ 行为对**。
+// 真正该钉住的契约不是「两份 helper 长得一样」，而是：
+//   **送进 filter(isProtectedFile) 的那个数组，必须就是 `await listChangedFiles(...)` 的返回值本身。**
+// 两处调用点结构天然不同（auto-merge：`const changed = await …`；auto-pr：`let changed = [];`
+// 再 `try { changed = await … } catch {…}`），逐字比对会误伤正常写法，所以这里只对
+// **「取值点 → 判定点」这一段**做结构断言 + 白名单：
+//   ① 文件内 `X = await listChangedFiles(` 的赋值目标唯一，记 V；
+//   ② 判定点必须是字面量谓词 `W.filter(isProtectedFile)`（换成内联箭头就能把
+//      「第 1020 个之后不过滤」藏进谓词里，故只认这一个写法），记 W；
+//   ③ W === V —— 中间换变量即红（M7b 的 `changedAll → changed` 死在这一条）；
+//   ④ 取值点到判定点之间：V 不许再赋值 / 自增 / 原地改写（push/splice/sort/…），
+//      也不许 `V.slice(`。「截断后重新赋值」正是 M6/M7b 的手法；只 slice 不赋值本身无害，
+//      但留这个口子没有收益 —— 要取前几个元素应当对 `hits` 取（既有 notice 文案就是 `hits.slice(0,5)`）。
+// ⚠️ 已知取舍：这是白名单断言，未来若把判定改成 `changed.filter(Boolean).filter(isProtectedFile)`
+//    这类**等价但不同写法**会误红，需要同步更新本断言 —— 明细文案里已写明期望形状。
+const decisionListOf = (txt) => {
+  const code = codeOnlyJs(txt)
+    .split('\n')
+    .map((l) => l.replace(/\s*\/\/.*$/, '').trim()) // 行尾注释不进判据
+    .filter(Boolean)
+    .join('\n');
+  const calls = [...code.matchAll(/([A-Za-z_$][\w$]*)\s*=\s*await\s+listChangedFiles\s*\(/g)];
+  const filters = [...code.matchAll(/([A-Za-z_$][\w$]*)\s*\.\s*filter\s*\(\s*isProtectedFile\s*\)/g)];
+  return { code, calls, filters };
+};
+for (const f of FILES) {
+  const { code, calls, filters } = decisionListOf(texts[f]);
+  const v = calls.length === 1 ? calls[0][1] : null;
+  const w = filters.length === 1 ? filters[0][1] : null;
+  const region = v && w ? code.slice(calls[0].index + calls[0][0].length, filters[0].index) : '';
+  const ident = (name) => `(?<![\\w$])${name}(?![\\w$])`;
+  const reassigned = v
+    ? new RegExp(`${ident(v)}\\s*(?:\\+\\+|--|[-+*/%|&^]|\\|\\||&&|\\?\\?)?=(?![=>])`).test(region)
+    : true;
+  const mutated = v
+    ? new RegExp(
+        `${ident(v)}\\s*\\.\\s*(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin|slice)\\s*\\(`,
+      ).test(region)
+    : true;
+  const ok = calls.length === 1 && filters.length === 1 && v === w && !reassigned && !mutated;
+  t(
+    `static:${f} 受保护判定用的列表直接来自 listChangedFiles`,
+    ok,
+    ok
+      ? `「${w}」= helper 返回值，取值点到判定点之间未被再赋值/截断`
+      : calls.length !== 1
+        ? `「await listChangedFiles(」的赋值点应恰好 1 处，实测 ${calls.length} 处`
+        : filters.length !== 1
+          ? `判定点应为字面量「X.filter(isProtectedFile)」且恰好 1 处，实测 ${filters.length} 处`
+          : v !== w
+            ? `判定用的是「${w}」，但 helper 返回值落在「${v}」—— 中间换了变量（M7b：截断式再赋值）`
+            : `取值点与判定点之间对「${v}」${reassigned ? '再赋值' : '原地改写/截断'}（M6/M7b 手法）`,
+  );
+}
+
 // ─────────────────────────── 4. mock 运行器 ───────────────────────────
 function newSandbox({ github, core, context }) {
   const sandbox = {
@@ -404,6 +464,11 @@ function runEnable(
     // 永远看不到空页」。真 API 不可能这样（越界页返回空数组），所以这是**异常注入**，
     // 不是新语义：默认 false 时替身仍按 per_page/page 真切片，既有用例一个都不受影响。
     listFilesAlwaysFull = false,
+    // 762 盲测 F1（2026-12-07）：替身返回 `{ data: null }`（异常形态）。
+    // 旧终止条件 `if (!data || data.length < PER_PAGE) return out;` 把「假值」与「页到底」
+    // 合流 → 折成空列表 → 无受保护路径 → **静默放行自动合入**（AM10 / AP8 实测）。
+    // 真 octokit 不会返回 null，所以这是**异常注入**；但按判据「不得静默放行」必须判失败。
+    listFilesNullData = false,
   } = {},
 ) {
   const st = {
@@ -461,6 +526,8 @@ function runEnable(
         listFiles: async ({ per_page = 30, page = 1 } = {}) => {
           st.fileListCalls.push({ per_page, page });
           if (listFilesError) throw listFilesError;
+          // 762 F1：`data=null` —— 必须抛成失败，不得折成空列表（见 runEnable 里的选项注释）。
+          if (listFilesNullData) return { data: null };
           // 9455② C9：异常注入 —— 永远返回满页（含页码越界），模拟「API 异常，
           // 永远看不到不满页」。真 API 行为是越界页返回空数组，故这是**仅在用例里
           // 显式打开**的故障模式；默认关闭时下面的真切片逻辑不变。
@@ -1060,6 +1127,60 @@ const expectCalls = (calls, n) => {
       s.fileListCalls.length === 1 && s.mutations.length === 1 && s.failed.length === 0,
       `listFiles=${s.fileListCalls.length} 次（应 1 次）mutation=${s.mutations.length}`,
     );
+
+    // ── 762 盲测响应（2026-12-07）：F1 防御性缺陷 + 行为层加深 ──
+
+    // C13 · F1：`data=null` 不得被当「到底了」。
+    // 旧实现返回空列表 → 无受保护路径 → **照挂自动合入**（盲测 AM10 实测 mutations=1），
+    // 这是 #396 那一类「异常形态被静默折成正常结果」。修后 helper 抛错 → 外层 catch → setFailed。
+    // 三个方向都锁：必须判红、必须不挂、错误文本必须指向 API 异常（而不是被折成空列表后判绿）。
+    s = runEnable(enableMerge, { listFilesNullData: true });
+    await tick();
+    t(
+      'behave:C13 data=null 必须判红且不挂（F1 · 假值≠页到底）',
+      s.failed.length === 1 &&
+        s.mutations.length === 0 &&
+        s.autoMerge === null &&
+        /疑似 GitHub API 异常/.test(s.failed[0]) &&
+        /data 不是数组/.test(s.failed[0]),
+      `setFailed=${s.failed.length} mutation=${s.mutations.length} ` +
+        `autoMerge=${s.autoMerge ? '已挂' : 'null'} msg=${(s.failed[0] || '').slice(0, 90)}` +
+        `（旧实现此处置 mutations=1 —— 静默放行）`,
+    );
+
+    // C14/C15 · 762 盲测 ③：最深行为用例从 1020 提到 **2000**。
+    // 为什么必须加深：盲测 M6/M7b 证明「在调用点之后 slice(0,1000)」能躲过 1020 的旧用例
+    // （截断点取 ≥1021 即隐形，79/79 全绿），而静态断言一旦被绕过就只有行为层能兜住。
+    // 2000 条 × per_page=100 → 21 次调用（20 满页 + 1 空页），受保护文件分别落在
+    // 第 1800 个（第 18 页中部）与第 2000 个（最后一页最后一个）—— 前者证明「中段不许被截断」，
+    // 后者证明「末页最后一个也必须读到」。任何一个「只读前 N 页 / 读完再截断」的实现都会红。
+    for (const [label, idx] of [
+      ['第 1800 个', 1800],
+      ['第 2000 个（最后一个）', 2000],
+    ]) {
+      s = runEnable(enableMerge, {
+        changedFiles: [
+          ...Array.from({ length: idx - 1 }, (_, i) => `src/bulk/f${i}.ts`),
+          'docs/deep-protected.md', // 第 idx 个
+          ...Array.from({ length: 2000 - idx }, (_, i) => `src/bulk/tail${i}.ts`),
+        ],
+      });
+      await tick();
+      const deepCalls = s.fileListCalls;
+      const deepExpect = expectCalls(deepCalls, 2000);
+      t(
+        `behave:C14/C15 2000 条且受保护在${label}仍拒挂（深用例）`,
+        s.mutations.length === 0 &&
+          s.failed.length === 0 &&
+          s.autoMerge === null &&
+          deepCalls.length === deepExpect &&
+          s.notices.length === 1 &&
+          s.notices[0].includes('受保护路径'),
+        `idx=${idx} mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+          `listFiles=${deepCalls.length} 次（应 floor(2000/per_page)+1=${deepExpect} 次）` +
+          `（「≥1021 处 slice」类绕法在此必红）`,
+      );
+    }
   }
 
   if (prBlock) {
@@ -1149,6 +1270,53 @@ const expectCalls = (calls, n) => {
           (!expectText || expectText.test(s.warnings[0])),
         `warnings=${s.warnings.length} setFailed=${s.failed.length} mutation=${s.mutations.length} ` +
           `msg=${(s.warnings[0] || '').slice(0, 90)}`,
+      );
+    }
+
+    // C12b · 762 盲测 F1（auto-pr 侧）：`data=null` → 只 warning、不挂、**不判红**。
+    // 与 auto-merge 的处置**不对称是设计**：auto-pr 建 PR 是主职责，判红归 auto-merge.yml
+    //（C12 已钉住同一不对称）。这里只锁「不得静默放行」：warnings=1 + mutations=0。
+    s = runEnable(prBlock, { changedFiles: ['src/app.ts'], listFilesNullData: true });
+    await tick();
+    t(
+      'behave:C12b auto-pr data=null 只 warning 不判红且不挂（F1）',
+      s.warnings.length === 1 &&
+        s.failed.length === 0 &&
+        s.mutations.length === 0 &&
+        s.autoMerge === null &&
+        /data 不是数组/.test(s.warnings[0]),
+      `warnings=${s.warnings.length} setFailed=${s.failed.length} mutation=${s.mutations.length} ` +
+        `msg=${(s.warnings[0] || '').slice(0, 90)}（旧实现 mutations=1 —— 静默放行）`,
+    );
+
+    // C16/C17 · 762 盲测 ③ 的 auto-pr 侧对称加深（2000 条，受保护在第 1800 / 第 2000 个）。
+    // 与 auto-merge 的 C14/C15 同形状，理由同那里：盲测 M6 是**在 auto-pr 调用点后**
+    // `if (changed.length > 1020) changed = changed.slice(0, 1000)`，helper 一字不改 →
+    // 静态白名单断言能抓（上面那条），但 1020 的旧行为用例抓不到（截断点 ≥1021 即隐形）。
+    // 「不只靠静态断言」要把行为层也铺到 2000，否则同一手法换个文件就只剩一道闸。
+    for (const [label, idx] of [
+      ['第 1800 个', 1800],
+      ['第 2000 个（最后一个）', 2000],
+    ]) {
+      s = runEnable(prBlock, {
+        changedFiles: [
+          ...Array.from({ length: idx - 1 }, (_, i) => `src/bulk/f${i}.ts`),
+          'docs/deep-protected.md', // 第 idx 个
+          ...Array.from({ length: 2000 - idx }, (_, i) => `src/bulk/tail${i}.ts`),
+        ],
+      });
+      await tick();
+      const deepCalls = s.fileListCalls;
+      const deepExpect = expectCalls(deepCalls, 2000);
+      t(
+        `behave:C16/C17 auto-pr 2000 条且受保护在${label}仍拒挂（深用例）`,
+        s.mutations.length === 0 &&
+          s.warnings.length === 0 &&
+          s.autoMerge === null &&
+          deepCalls.length === deepExpect &&
+          s.logs.join(' ').includes('命中受保护路径'),
+        `idx=${idx} mutation=${s.mutations.length} autoMerge=${s.autoMerge ? '已挂' : 'null'} ` +
+          `listFiles=${deepCalls.length} 次（应 floor(2000/per_page)+1=${deepExpect} 次）`,
       );
     }
   }
