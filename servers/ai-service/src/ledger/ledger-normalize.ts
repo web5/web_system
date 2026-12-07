@@ -79,8 +79,19 @@ export type WarningCode =
   | 'magnitude_mismatch'
   | 'amount_out_of_range';
 
-/** 拒收（S4 映射 4xx）。码表仅两个，语义即名字，不在此层决定 HTTP 状态。 */
-export type LedgerNormalizeErrorCode = 'amount_missing' | 'agent_json_invalid';
+/**
+ * 拒收（S4 映射 4xx）。码表语义即名字，不在此层决定 HTTP 状态。
+ *
+ * - `amount_missing`：`11` M56 —— `intent=record` 且 `amount_cents=null`
+ * - `agent_json_invalid`：`11` §4 步骤 1 —— final 原文取不出 JSON / 解析失败
+ * - `direction_missing`：`11` M72 追加（S4 补口）—— `intent=record` 且 `direction=null`
+ *   与 `amount_missing` **同规则**（M72 原文：「`record` ❌（与 `amount_cents: null` 同规则）」）。
+ *   ⚠️ 原码表只有前两个，本码在 S4 定义，需回写 `78` §2.4 码表。
+ */
+export type LedgerNormalizeErrorCode =
+  | 'amount_missing'
+  | 'agent_json_invalid'
+  | 'direction_missing';
 
 export class LedgerNormalizeError extends Error {
   readonly code: LedgerNormalizeErrorCode;
