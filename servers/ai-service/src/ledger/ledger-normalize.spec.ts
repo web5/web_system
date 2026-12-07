@@ -29,16 +29,12 @@ const localMs = (y: number, m: number, d: number, hh = 0, mm = 0): number =>
 const localHourOf = (utcMs: number): number => new Date(utcMs + TZ * 60_000).getUTCHours();
 
 /**
- * `82` §2.1 四档边界的**独立复刻**，只用于断言「timePeriod 与最终时刻自洽」。
- * 刻意不复用被测模块的 periodOfHour —— 复用会让断言变成同义反复。
+ * 🔴 2026-12-07 修复轮：**已删除**旧的 `periodOfHourForTest(hh)` oracle。
+ *
+ * 它把 `82` §2.1 的分界抄成 `hh < 13.5`，与被测函数**同病**（`hh` 是整数 ⇒ 13:30–13:59 恒落 noon），
+ * 于是「实现错 + oracle 错」互相印证 → 假绿（07 §4.3 点名）。
+ * 现在档位期望值一律**表驱动、逐字写死**（见 `82 §6 V6 边界表` 用例），不从被测实现推期望。
  */
-const periodOfHourForTest = (hh: number): string => {
-  if (hh >= 6 && hh < 11) return 'morning';
-  if (hh >= 11 && hh < 13.5) return 'noon';
-  if (hh >= 13.5 && hh < 18) return 'afternoon';
-  if (hh >= 18 && hh < 24) return 'evening';
-  return 'none'; // 00:00–05:59 归凌晨
-};
 
 /** 主基准：2026-12-07（周一）12:27 —— 与 `82` §3.2 的「午饭三十五 + 12:27 → 今天 12:00」同源 */
 const CLIENT_TS = localMs(2026, 12, 7, 12, 27);
@@ -281,8 +277,10 @@ describe('日期阶梯（`11` M75：剥时段→排除集→日号族→月级�
 
   it('🔴 C1 甲：口述时刻晚于 clientTs 时，timePeriod 必须与最终时刻自洽（防「12:27 标 evening」）', () => {
     // 12:27 说「晚上」→ 落 00:00 → 00:00 属凌晨（none），绝不能是 evening
+    // 期望值写死（旧版用与被测同病的 periodOfHourForTest 反推，见文件头说明）
     const e = run(recordPayload({ date_raw: '晚上' })).draft.entries[0];
-    expect(e.timePeriod).toBe(periodOfHourForTest(localHourOf(e.occurredAtMs!)));
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(localHourOf(e.occurredAtMs!)).toBe(0);
     expect(e.timePeriod).toBe('none');
   });
 
@@ -373,6 +371,11 @@ describe('occurred_at_ms（`82` §3.2：钟点 > 时段 > 当场推断 > 无）'
     expect(e.occurredAtMs).not.toBe(CLIENT_TS); // 旧实现会 clamp 成 clientTs → 这条会转红
   });
 
+  /**
+   * ⚠️ 本用例锁的是**当前**口径：path③ 的推断整点越界时走 C1 降级（00:00 + none + future=true）。
+   *    `future=true` 已被认定为假值、落点也应改为 `min(代表整点, clientTs)`（`07` §5.1-bis 甲），
+   *    但那属 B2，改动在**下一个提交**，届时本用例的期望值会随之翻转。
+   */
   it('🔴 C1 甲 · ③ 当场推断同样受「不造未来时间」约束（06:05 属上午档 09:00 > clientTs）', () => {
     const early = localMs(2026, 12, 7, 6, 5);
     const e = run(recordPayload({ date_raw: '' }), early).draft.entries[0];
@@ -381,21 +384,60 @@ describe('occurred_at_ms（`82` §3.2：钟点 > 时段 > 当场推断 > 无）'
     expect(e.future).toBe(true);
   });
 
-  it('🔴 C1 甲 · 自洽矩阵：各情形 timePeriod 都必须等于最终时刻所属档', () => {
-    const cases: Array<{ raw: string; clientTs: number }> = [
-      { raw: '', clientTs: CLIENT_TS }, // → 12:00 noon
-      { raw: '晚上', clientTs: CLIENT_EVENING }, // → 19:00 evening
-      { raw: '下午三点半', clientTs: CLIENT_EVENING }, // → 15:30 afternoon
-      { raw: '今天上午十点', clientTs: CLIENT_EVENING }, // → 10:00 morning
-      { raw: '凌晨', clientTs: CLIENT_TS }, // → 00:00 none
-      { raw: '晚上', clientTs: CLIENT_TS }, // → 00:00 none（越界降级）
-      { raw: '前天', clientTs: CLIENT_TS }, // → 补记 00:00 none
+  it('🔴 C1 甲 · 自洽矩阵：各情形 timePeriod 与 occurredAtMs 都必须等于**写死的期望值**', () => {
+    // 每行期望值独立写死：raw / clientTs → occurredAtMs / timePeriod
+    const cases: Array<{
+      raw: string;
+      clientTs: number;
+      occurredAtMs: number;
+      period: string;
+    }> = [
+      { raw: '', clientTs: CLIENT_TS, occurredAtMs: localMs(2026, 12, 7, 12, 0), period: 'noon' },
+      {
+        raw: '晚上',
+        clientTs: CLIENT_EVENING,
+        occurredAtMs: localMs(2026, 12, 7, 19, 0),
+        period: 'evening',
+      },
+      {
+        raw: '下午三点半',
+        clientTs: CLIENT_EVENING,
+        occurredAtMs: localMs(2026, 12, 7, 15, 30),
+        period: 'afternoon',
+      },
+      {
+        raw: '今天上午十点',
+        clientTs: CLIENT_EVENING,
+        occurredAtMs: localMs(2026, 12, 7, 10, 0),
+        period: 'morning',
+      },
+      {
+        raw: '凌晨',
+        clientTs: CLIENT_TS,
+        occurredAtMs: localMs(2026, 12, 7, 0, 0),
+        period: 'none',
+      },
+      // 越界降级（口述 19:00 > clientTs 12:27）→ 00:00 + none
+      {
+        raw: '晚上',
+        clientTs: CLIENT_TS,
+        occurredAtMs: localMs(2026, 12, 7, 0, 0),
+        period: 'none',
+      },
+      // 补记：不猜时段 → 00:00 + none
+      {
+        raw: '前天',
+        clientTs: CLIENT_TS,
+        occurredAtMs: localMs(2026, 12, 5, 0, 0),
+        period: 'none',
+      },
     ];
     for (const c of cases) {
       const e = run(recordPayload({ date_raw: c.raw }), c.clientTs).draft.entries[0];
-      expect({ raw: c.raw, period: e.timePeriod }).toEqual({
+      expect({ raw: c.raw, at: e.occurredAtMs, period: e.timePeriod }).toEqual({
         raw: c.raw,
-        period: periodOfHourForTest(localHourOf(e.occurredAtMs!)),
+        at: c.occurredAtMs,
+        period: c.period,
       });
       // 且恒不晚于 clientTs（C1 保留的硬约束方向）
       expect(e.occurredAtMs).toBeLessThanOrEqual(c.clientTs);
@@ -592,5 +634,79 @@ describe('时间通道（`82` §3.1/§3.2：time_raw 与 date_raw 共存；钟�
     const e = r.draft.entries[0];
     expect(e.occurredAtMs).toBe(localMs(2026, 12, 6, 15, 30));
     expect(e.timePeriod).toBe('afternoon');
+  });
+
+  it('§3.2 步骤2 + C1 · time_raw="晚上" 且 clientTs=12:27 → 00:00 + none + future=true（用户口述时刻晚于基准）', () => {
+    const e = run(recordPayload({ date_raw: '', time_raw: '晚上' }), CLIENT_TS).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+    expect(e.timeRaw).toBe('晚上');
+  });
+
+  it('§3.2 步骤1 · time_raw="晚上八点半" 且 clientTs=21:00 → 20:30 / evening', () => {
+    const e = run(
+      recordPayload({ date_raw: '', time_raw: '晚上八点半' }),
+      localMs(2026, 12, 7, 21, 0),
+    ).draft.entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 20, 30));
+    expect(e.timePeriod).toBe('evening');
+    expect(e.future).toBe(false);
+    expect(e.timeRaw).toBe('晚上八点半');
+  });
+
+  it('§3.2 步骤1 + C1 · time_raw="晚上八点半" 且 clientTs=12:27 → 20:30 晚于基准 → 00:00 + none + future=true', () => {
+    const e = run(recordPayload({ date_raw: '', time_raw: '晚上八点半' }), CLIENT_TS).draft
+      .entries[0];
+    expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, 0, 0));
+    expect(e.timePeriod).toBe('none');
+    expect(e.future).toBe(true);
+  });
+});
+
+// ═══════════ `82` §2.1 / §6 V6 · 档位边界表（B1：13:30–13:59 曾恒落 noon） ═══════════
+
+/**
+ * B1 根因：`periodOfHour(hh)` 的分界写成 `13.5`，而入参 `hh` 是 `getUTCHours()` 的整数结果
+ * ⇒ `[13:30,14:00)` 结构性并入 noon（**分支不可达**，07 §2.1）。
+ *
+ * 本用例走**口述钟点**（path①）精确制造每个边界时刻，期望值逐行写死。
+ * `clientTs` 统一取当日 23:59，保证所有口述时刻都不触发 C1 越界降级
+ * ⇒ 断言的 `occurredAtMs` 就是「日期 + 钟点」，`timePeriod` 就是该时刻所属档。
+ */
+describe('档位边界（`82` §2.1 左闭右开 / §6 V6 逐点：11:00、13:30、18:00、06:00）', () => {
+  const LATE = localMs(2026, 12, 7, 23, 59);
+
+  const table: Array<{ raw: string; hh: number; mm: number; period: string }> = [
+    { raw: '5点59分', hh: 5, mm: 59, period: 'none' }, // [00:00,06:00) 凌晨
+    { raw: '6点', hh: 6, mm: 0, period: 'morning' }, // 边界归后一档
+    { raw: '10点59分', hh: 10, mm: 59, period: 'morning' },
+    { raw: '11点', hh: 11, mm: 0, period: 'noon' }, // 11:00 算中午
+    { raw: '11点29分', hh: 11, mm: 29, period: 'noon' },
+    { raw: '11点30分', hh: 11, mm: 30, period: 'noon' },
+    { raw: '13点29分', hh: 13, mm: 29, period: 'noon' }, // 🔴 B1 起点前一刻
+    { raw: '13点30分', hh: 13, mm: 30, period: 'afternoon' }, // 🔴 B1 起点：旧实现落 noon
+    { raw: '13点44分', hh: 13, mm: 44, period: 'afternoon' }, // 07 §1 现象值
+    { raw: '13点59分', hh: 13, mm: 59, period: 'afternoon' }, // 🔴 B1 窗口最后 1 分钟
+    { raw: '14点', hh: 14, mm: 0, period: 'afternoon' }, // 旧实现唯一正确点
+    { raw: '17点59分', hh: 17, mm: 59, period: 'afternoon' },
+    { raw: '18点', hh: 18, mm: 0, period: 'evening' }, // 18:00 算晚上
+    { raw: '23点59分', hh: 23, mm: 59, period: 'evening' },
+  ];
+
+  it.each(table)(
+    '$raw → $hh:$mm / $period（期望值写死，不由被测实现推导）',
+    ({ raw, hh, mm, period }) => {
+      const e = run(recordPayload({ date_raw: raw }), LATE).draft.entries[0];
+      expect(e.occurredAtMs).toBe(localMs(2026, 12, 7, hh, mm));
+      expect(e.timePeriod).toBe(period);
+      expect(e.future).toBe(false);
+    },
+  );
+
+  it('🔴 反向断言：13:30 绝不能再落 12:00 / noon（旧实现的确切错值）', () => {
+    const e = run(recordPayload({ date_raw: '13点30分' }), LATE).draft.entries[0];
+    expect(e.occurredAtMs).not.toBe(localMs(2026, 12, 7, 12, 0));
+    expect(e.timePeriod).not.toBe('noon');
   });
 });
