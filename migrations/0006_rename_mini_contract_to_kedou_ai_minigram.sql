@@ -36,26 +36,44 @@ UPDATE deploy_deployments            SET module_key = 'kedou-ai-minigram' WHERE 
 UPDATE deploy_module_stage_commands  SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 UPDATE deploy_pipelines              SET module_key = 'kedou-ai-minigram' WHERE module_key = 'mini-contract';
 
--- 注意（2026-12-07）：deploy_pipeline_templates 已由 archive/migrations/p9-rename-pipeline-tables.mjs
---   RENAME 成 deploy_pipelines。p9 是「两张表互换链」，不是单向改名：
---     deploy_pipelines          → deploy_pipeline_runs    （执行记录；实体 deploy-pipeline.entity.ts:36）
---     deploy_pipeline_templates → deploy_pipelines        （流水线定义；实体 deploy-pipeline-template.entity.ts:19）
---   即 `deploy_pipelines` 这个名字在 p9 前后指「两张不同的表」。若硬写旧表名会 ERROR 1146，
---   mysql 批量模式遇错即中止 → 记账写不进去 → 每次执行都红且永不自愈。
+-- 注意（2026-12-07）：本第 5 条 UPDATE 的目标表名会「漂移 / 消失」，故改成动态选表。
+--   ⚠️ 引用本语句请用「第 5 条 UPDATE（目标 deploy_pipeline_templates）」，**不要用行号**：
+--      行号已漂过一次（c5737e44 的 :35 → 5438dea7 的 :38），本 PR 加注释后还要再漂一次，
+--      将来每次改文件头注释都会漂。正文共 15 条 UPDATE，按序数定位不会歧义。
+--
+--   表名事实：p9（archive/migrations/p9-rename-pipeline-tables.mjs，2026-09-17）做的是**双向 RENAME**：
+--     :117  deploy_pipelines          → deploy_pipeline_runs   （执行记录；实体 deploy-pipeline.entity.ts:36）
+--     :119  deploy_pipeline_templates → deploy_pipelines       （流水线定义；实体 deploy-pipeline-template.entity.ts:19）
+--   即 `deploy_pipelines` 一名两表：p9 前是执行记录，p9 后是流水线定义。
+--   若硬写旧表名，在「旧名已不存在」的库上会 ERROR 1146 → mysql 批量模式遇错即中止
+--   → runner 的记账 INSERT 也写不进去（scripts/apply-migrations.sh:184 把正文与记账拼成同一个管道，无事务）
+--   → 每次执行都红且永不自愈。
 --   防御范式照抄 0009_pipeline_vars_and_template_env.sql（该文件共 4 处 information_schema：
 --   :16 说明，:56 TABLES 选表，:62 COLUMNS，:70 STATISTICS）；本语句只需要「选表」这一类。
---   命中 deploy_pipelines 时，语义上打的就是**原 templates 表**（互换链的结果），与 0009 的口径一致，
---   不是「换一个表名照样打」。
+--
+--   【当前库内形态（库侧实测，本文件无法自证）】
+--   dev/prod 的 web_system_deploy 里 `deploy_pipeline_templates` **存在**（各 1 行 module_key='*'），
+--   而仓内**没有任何 DDL 会创建它**（设计文档 specs/deploy-console/tech-design-pipeline-naming.md §7
+--   明确写着「用户模板 现在不做」）。所以：
+--     · 表在  → 命中不了 'mini-contract'，**空转 0 行**（当前 dev/prod 即此，本改动对它们是 no-op）；
+--     · 表不在（全新环境只按仓内迁移跑）→ 回落到 `deploy_pipelines`，它就是 p9 后的流水线定义表，
+--       与第 4 条 UPDATE 覆盖的行相同 ⇒ 幂等重复、不产生额外变化，且**不会 1146**。
 --
 --   【候选顺序为什么是「旧名优先」，与 0009 相反 —— 不要对调】
---   0009 写在 p9 改名之后：那处选表时旧名已消失、只剩一个候选，所以 `ORDER BY FIELD` 的顺序对它无所谓
---   （它写「新名优先」只是在只有一个候选时的无差别写法）。
---   本语句则按 p9 之前的命名体系书写：第 34 行 `deploy_pipelines` = 执行记录，本行 = 流水线定义表。
---   在 p9 之前的库上两个候选并存，若「新名优先」会选中执行记录表 —— 与第 34 行撞成同一张、
---   同时漏掉流水线定义表。故此处必须「旧名优先」；p9 之后旧名不存在、只剩一个候选，两种顺序完全等价。
---   ⚠️ 不要为了「与 0009 写法一致」把下面 IN / FIELD 里的两个名字对调：
---      p9 之前的库会因此漏改流水线定义表，并与第 34 行重复打执行记录表。
---   两张表都不在时打印一行提示，而不是静默通过 —— 避免把「会不会漏改」变成不可见。
+--   0009 写在 p9 改名之后：那处选表时只剩一个候选，`ORDER BY FIELD` 的顺序对它无所谓。
+--   本语句按 p9 之前的命名体系书写（当时 `deploy_pipelines` = 执行记录）。旧库上两候选并存时，
+--   「新名优先」会选中执行记录表、与第 4 条撞成同一张而**漏掉定义表**。
+--   保留「旧名优先」是为了**维持原文件的语义**（旧名还在就还打旧名），顺序不是风格而是行为：
+--   临时库双表实测——本写法改定义表；把两个候选对调后定义表漏改、打的是执行记录表。
+--   ⚠️ 不要为了「与 0009 写法一致」把下面 IN / FIELD 里的两个名字对调。
+--   若将来 templates 这个名字被「用户模板」复用，旧名优先会选中那张新表（module_key 只有 '*'）→ 仍是空转。
+--
+--   【已知局限（不在本改动范围）】
+--   · 下面「两张表都不在」的提示分支在整份文件里**不可达**——第 4 条 UPDATE 硬写 `deploy_pipelines`
+--     会先报 1146；且 runner 成功时不打印输出（apply-migrations.sh:184-189 只在失败时 tail 末 5 行）。
+--     保留该分支只为「单跑本块」时仍有可读输出；**它不是告警机制**，不要据此认为缺表会被看见。
+--   · `SET @db := DATABASE()` 依赖连接已选库；未选库时 @db 为 NULL → 会误走「均不存在」分支。
+--     本文件有 `-- @database web_system_deploy` 注解，runner 按注解选库，实际不受影响。
 SET @db := DATABASE();
 SET @tpl_table := (
   SELECT TABLE_NAME FROM information_schema.TABLES
