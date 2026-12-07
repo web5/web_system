@@ -1,4 +1,7 @@
+-- @database web_system_deploy
 -- 0006 小程序模块改名：mini-contract → kedou-ai-minigram（科豆 AI 小程序）
+-- 微调豁免（2026-12-07）：补库归属注解，零行为变化 —— 注释不被执行，
+--   dev/prod 均已记账不会重放；复查与实测见 docs/development/migration-db-annotation-audit-2026-12-07.md
 --
 -- 背景：apps/mini-contract 更名为 apps/kedou-ai-minigram（产品定位从「合同翻译官」扩展为「科豆 AI」多能力小程序：
 --       翻译 / 合同评估 / 对话 三 Tab）。发布平台按「key 与目录同名」约定同步改名。
