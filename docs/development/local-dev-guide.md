@@ -28,7 +28,7 @@
    - 发布 / 流水线 / 踩坑 → `local-release-runbook.md`、`deploy-pipeline-dev.md`
    - Agent 能力 → `agent-capability-playbook.md`
 3. **要"现在到底跑成什么样"**：跑 `bash scripts/health-check.sh local`（12 服务端口 + gateway 接口 + MCP + AI 链路，20 秒出结果），
-   比读文档可靠；`curl -s http://127.0.0.1:6000/__manifest__` 看微前端实际加载版本。
+   比读文档可靠；`curl -s http://127.0.0.1:8180/__manifest__` 看微前端实际加载版本（端口是 **8180**，`6000` 无监听、照抄会 `Connection refused` → 误判「gateway 挂了」，归属见 §1.1）。直连 IP 且不带 `Host` 时站点匹配不到 → 返回 `defaultEnv`（`dev`）；要看 local 口径加 `-H 'Host: local.kedouai.com'`（或直接走 443）。
 
 ---
 
@@ -51,7 +51,7 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 | 发布控制台 | `https://local.kedouai.com/console/` | deploy-console 6200（strip `/console` 前缀） |
 | API | `https://local.kedouai.com/api/*` | gateway 8180 |
 | **健康检查** | `https://local.kedouai.com/api/health` | gateway 8180（`@Public()` 免鉴权） |
-| MCP | 直连 `http://127.0.0.1:6006/mcp`（需 client key） | mcp-gateway 6006，**不经 gateway、也不经 443**（443 实例无 `/mcp` location ⇒ 落到 gateway 返回 404） |
+| MCP | 直连 `http://127.0.0.1:6006/mcp`（需 client key） | mcp-gateway 6006，**不经 gateway、也不经 443**（443 实例无 `/mcp` location：POST 落到 gateway 返回 404；GET 的 200 是 SPA shell，不是 MCP 端点） |
 | 微前端 manifest | `https://local.kedouai.com/__manifest__` | gateway 8180 |
 | 微前端产物 | `https://local.kedouai.com/cdn/local/<app>/<version>/index.js` | nginx 静态直出（根 `~/.local-cdn`，见 §1.1） |
 | 网关文档 | `http://127.0.0.1:8180/docs`、聚合页 `:8180/swagger` | gateway |
@@ -124,7 +124,8 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 | `/api/uploads/bianbian/*` | 先 upload-service（新文件，统一根）→ 404 才回落 ai-service（**历史文件兜底，长期保留**，见 `specs/backend-consolidation/design.md` §1.6） |
 | `/api/*` 兜底 | DB 动态路由（`deploy_service_routes`），未命中 → 404 `Unknown API route` |
 
-> `/mcp`、`/console/` **不经 gateway**，由 nginx 直连 6006 / 6200。
+> `/console/` 在 443 上**不经 gateway**，由 nginx 直连 `6200`（strip `/console` 前缀）。
+> `/mcp` 在 443 上**不提供**：443 实例没有 `/mcp` location，POST 落到 gateway 返回 404（`Cannot POST /mcp`；GET 虽返回 200，但那是 SPA shell `text/html`，不是 MCP 端点）。要打 MCP 走**直连** `http://127.0.0.1:6006/mcp`（需 client key；无 token 返回 401，说明端点存在）。
 
 ### 2.2 单测与脚本现状
 
@@ -161,7 +162,11 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 - **站点解析**：`?site=` 优先，否则按请求 `Host` 匹配 `deploy_sites`；匹配不到 → `source: 'new:nosite'`（只返回旧结构）。
 - **版本读取**：`deploy_deployments` / `deploy_app_env_versions` → `currentVersion`，**TTL 10s 内存缓存**（改完版本表要等 10s+ 或 `pm2 restart web-gateway`）。
 - **回退**：`DEPLOY_LEGACY_READ=1` 强制只读旧表（`source: 'legacy'`）。
-- **新结构**：`byEnv[envId][appKey].entry = /static/modules/<appKey>/<envId>/index.js`（入口不含版本，切版本只改磁盘指针）；`css` 按磁盘 `index.css` 是否存在给 `null`。兼容字段 `env`/`modules`/`canary` 始终保留。
+- **入口形态由 `ASSET_URL_MODE` 决定（两个分支，别只记一种）**：
+  - `cdn`（本机当前生效）：`byEnv[envId][appKey].entry = <ASSET_ORIGIN><envId>/<appKey>/<commit>/index.js` —— **一跳、env 段在 app 段之前、无指针层**；实测 `byEnv.local.admin.entry = https://local.kedouai.com/cdn/local/admin/81a07c87/index.js`（200）。`css` / `assetsBase` 同目录声明式给出。
+  - `legacy`（`ASSET_URL_MODE` 非 `cdn` 时）：`entry = <站点>/static/modules/<appKey>/<envId>/index.js` —— **两跳、入口不含版本**（切版本只改磁盘指针）；`css` 按磁盘 `index.css` 是否存在给 `null`。该分支代码里仍有效（`moduleAssetRel('legacy', …)`），但本机 443 实例没有 `/static/modules/` location（只有 `/`、`/console/`、`^~ /cdn/`），故本机该形态实测 404。
+  两条路径都在 gateway `src/static/asset-url.ts` 的 `moduleAssetRel()` 拼接；`ASSET_ORIGIN` / `ASSET_URL_MODE` 走**进程 env**（`pm2 jlist` 的 `pm2_env` 可见），环境矩阵见 `docs/architecture/system-overview.md` §3「CDN（新）」。
+- **兼容字段**：`env`/`modules`/`canary` 始终保留（同样由 NEW 域合成；`modules[]` 为整包版本目录，目录段顺序同样跟 `ASSET_URL_MODE`），供尚未刷新的旧 shell bundle 使用。
 
 ---
 
