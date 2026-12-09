@@ -36,7 +36,7 @@ git checkout -B feat/my-work master       # ❌ 不要用 feat/：不匹配 auto
 
 - 分支名只用**小写字母、数字、连字符**（例：`feature/deploy-console-domain-split`）
 - 集成分支 `feature/test` 的用法与自动发布见 `integration-branch.md`、`gh-actions-release.md`
-- 手动建 PR：`gh pr create --base master --head <分支>`（token 在根 `.env` 的 `GITHUB_PR_TOKEN`）
+- 手动建 PR：`gh pr create --base master --head <分支>`（凭据：`gh` 需注入 `GH_TOKEN`，取 `~/env_config/github.env` 的 `web_system`（实测可用）；**仓库根 `.env` 的 `GITHUB_PR_TOKEN` 实测 401 已失效，勿用**。`origin` 走 SSH ⇒ `git fetch/push` 不依赖 PAT。注入命令见 `docs/协作指令速查.md` §5）
 
 ## 3. 日常步骤
 
