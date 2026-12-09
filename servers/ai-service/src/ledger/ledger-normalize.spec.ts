@@ -508,9 +508,15 @@ describe('其它字段（intent / 类目 / 备注 / 置信度 / JSON 解析）',
     expect(r.draft.entries[0].note).toBe('餐饮');
   });
 
-  it('`11` §4 步骤8 · note 超 60 字符 → 截断到 60', () => {
+  it('`339` · note 超 30 字符 → 截断到 30（与 DTO @MaxLength(note) 同值，避免自伤）', () => {
     const r = run(recordPayload({ note: '啊'.repeat(80) }));
-    expect(Array.from(r.draft.entries[0].note)).toHaveLength(60);
+    expect(Array.from(r.draft.entries[0].note)).toHaveLength(30);
+  });
+
+  it('`339` · note=30 边界：恰好 30 字不截断（能被 DTO 接收）', () => {
+    const exact = '啊'.repeat(30);
+    const r = run(recordPayload({ note: exact }));
+    expect(r.draft.entries[0].note).toBe(exact);
   });
 
   it('`78` §2.4 · entries 为空时 entries=[] 不报错', () => {

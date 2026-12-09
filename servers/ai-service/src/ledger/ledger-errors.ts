@@ -35,3 +35,88 @@ export const LEDGER_ERROR_MESSAGES: Record<LedgerNormalizeErrorCode, string> = {
   agent_json_invalid: '识别结果格式异常，请再说一次',
   entries_empty: '这笔账没听清，请再说一次',
 };
+
+/**
+ * 批量落库「某项非法 → 整批不记」的业务错误（303 §6.4 / V16）
+ *
+ * carry `failedIndexes`（0-based 下标），由 controller 映射为 HTTP 400 + code4000 +
+ * `data.failedIndexes`。故 DTO 层刻意不 `@ValidateNested`，逐笔校验下沉到 service，
+ * 才能给出「第 N 笔」的精确下标。单笔接口 / 既有 normalize 码表零改动。
+ */
+export class LedgerBatchInvalidError extends Error {
+  /**
+   * @param failedIndexes 0-based 非法下标
+   * @param kind `field` = 逐笔字段不合法（X6/V16）；`duplicate_client_id` = **同一批内 clientId 重复**
+   *        （`333 §6.3` c2：请求自相矛盾，不是「重放」，落在 A 保护范围外）。
+   *        🔴 两种文案必须可区分：与 V3.7「部分 clientId 已属于别的批次」处置完全不同，
+   *        端侧不得把它复用成「内容冲突」分支。
+   */
+  constructor(
+    public readonly failedIndexes: number[],
+    kind: 'field' | 'duplicate_client_id' = 'field',
+  ) {
+    const display = failedIndexes.map((i) => i + 1).join('、');
+    super(
+      kind === 'duplicate_client_id'
+        ? `同一批内 clientId 重复（第 ${display} 笔），本批未记`
+        : `第 ${display} 笔字段不合法，本批未记`,
+    );
+    this.name = 'LedgerBatchInvalidError';
+    // 保留原型链，`instanceof` 在 ES2021 target 下可靠
+    Object.setPrototypeOf(this, LedgerBatchInvalidError.prototype);
+  }
+}
+
+/**
+ * 金额/数值越界 → 400 + 固定文案（`324` D-4）
+ *
+ * 为什么需要：`amount_cents` 是 `INT UNSIGNED`（上限 4294967295），DTO 只校 `@Min(0)` 时
+ * 2^32 一类的值会穿透到 DB，MySQL 抛 `Out of range value for column 'amount_cents' at row 1`
+ * —— 该原文**含列名**，且被全局过滤器透出成 500。故两头都堵：DTO `@Max(AMOUNT_MAX_CENTS)` +
+ * 本错误兜底（DB 层仍有漏网时用）。
+ */
+export const LEDGER_AMOUNT_OVERFLOW_MESSAGE = '金额超出可记账范围（单笔上限 100 万元），请核对后重试';
+
+export class LedgerAmountOverflowError extends Error {
+  constructor() {
+    super(LEDGER_AMOUNT_OVERFLOW_MESSAGE);
+    this.name = 'LedgerAmountOverflowError';
+    Object.setPrototypeOf(this, LedgerAmountOverflowError.prototype);
+  }
+}
+
+/**
+ * 字符串字段超长 → 400 + 固定文案（`339`，与 `LedgerAmountOverflowError` 同形）
+ *
+ * 为什么需要：`note/rawText/modelId/agentDefId` 都有 DB 列宽，DTO 现在是主防线
+ * （`@MaxLength` + `LEDGER_FIELD_MAX`），但未来新增直连写路径 / DTO 漏改时仍可能穿到 DB，
+ * MySQL 抛 1406 `Data too long for column 'xxx' at row 1` —— 该原文**含列名**，
+ * 被全局过滤器透出成 5xx。故服务侧双保险：1406 → 本错误 → controller 400 / code4000。
+ *
+ * 🔴 文案**固定**且不含列名 / 表名 / 字段值 —— DB 原文只允许进服务端日志。
+ */
+export const LEDGER_FIELD_TOO_LONG_MESSAGE = '输入内容超出长度上限，请精简后重试';
+
+export class LedgerFieldTooLongError extends Error {
+  constructor() {
+    super(LEDGER_FIELD_TOO_LONG_MESSAGE);
+    this.name = 'LedgerFieldTooLongError';
+    Object.setPrototypeOf(this, LedgerFieldTooLongError.prototype);
+  }
+}
+
+/**
+ * 并发同批「无法判定归属」→ 409 + 固定文案（`321` D-9）
+ *
+ * 只在「事务撞 1062/1213，且回读既不能按 batchId 也不能按 clientId 判全」时抛出。
+ * 🔴 文案**不含**表名 / 索引名 / clientId / `Deadlock found…` —— 这些只进服务端日志。
+ */
+export const LEDGER_BATCH_CONFLICT_MESSAGE = '这批账目正在处理中，请稍后重试';
+
+export class LedgerBatchConflictError extends Error {
+  constructor() {
+    super(LEDGER_BATCH_CONFLICT_MESSAGE);
+    this.name = 'LedgerBatchConflictError';
+    Object.setPrototypeOf(this, LedgerBatchConflictError.prototype);
+  }
+}

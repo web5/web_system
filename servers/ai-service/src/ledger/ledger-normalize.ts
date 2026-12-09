@@ -16,6 +16,8 @@
 
 // ───────────────────────────── 类型与常量 ─────────────────────────────
 
+import { LEDGER_FIELD_MAX } from './ledger-field-limits';
+
 /** `77` §3.2：支出 9 个 code（含 other 兜底）+ 收入 1 个 salary = 共 10 个 */
 export const CATEGORY_CODES = [
   'food',
@@ -54,7 +56,15 @@ export type TimePeriod = 'morning' | 'noon' | 'afternoon' | 'evening' | 'none';
 /** `11` M30：0 <= x <= 1e8（分），**闭区间**，`0` 合法 */
 export const AMOUNT_MAX_CENTS = 100_000_000;
 export const DEFAULT_TZ_OFFSET_MIN = 480;
-export const NOTE_MAX_CHARS = 60;
+/**
+ * 备注生成上限（`11` §4 步骤 8 的「截断」，`339` 起重定为 30）。
+ *
+ * 🔴 必须与 DTO `@MaxLength(note)`（`LEDGER_FIELD_MAX.note = 30`）**同值**：
+ *    本函数生成的 note 会原样提交给 `POST /ai/ledger/entries`，若这里生成 60 而 DTO 只收 30，
+ *    就成了「服务端自己生成超长值 → 被自己的校验拒掉」的自伤。
+ *    产品口径依据见 `337`（PRD `00-设计方案.md:133` / 原型 `02-原型稿:858/1422`）。
+ */
+export const NOTE_MAX_CHARS = LEDGER_FIELD_MAX.note;
 /** `11` M74 / `14` §1：日期 fallback 时 confidence 必须 **< 0.6** */
 export const DATE_FALLBACK_MAX_CONFIDENCE = 0.5;
 
@@ -949,7 +959,7 @@ export function normalizeLedger(input: NormalizeInput): NormalizeResult {
       confidence = Math.min(confidence, DATE_FALLBACK_MAX_CONFIDENCE);
     }
 
-    // ── 备注：截断 60 字符；空则用类目中文名（`11` §4 步骤 8）
+    // ── 备注：截断 30 字符（`339`；与 DTO `LEDGER_FIELD_MAX.note` 同值）；空则用类目中文名（`11` §4 步骤 8）
     const rawNote = typeof raw?.note === 'string' ? raw.note.trim() : '';
     const note = truncateChars(rawNote || CATEGORY_LABELS[categoryCode], NOTE_MAX_CHARS);
 
