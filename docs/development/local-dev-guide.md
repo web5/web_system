@@ -28,15 +28,17 @@
    - 发布 / 流水线 / 踩坑 → `local-release-runbook.md`、`deploy-pipeline-dev.md`
    - Agent 能力 → `agent-capability-playbook.md`
 3. **要"现在到底跑成什么样"**：跑 `bash scripts/health-check.sh local`（12 服务端口 + gateway 接口 + MCP + AI 链路，20 秒出结果），
-   比读文档可靠；`curl -s http://127.0.0.1:6000/__manifest__` 看微前端实际加载版本。
+   比读文档可靠；`curl -s http://127.0.0.1:8180/__manifest__` 看微前端实际加载版本（端口是 **8180**，`6000` 无监听、照抄会 `Connection refused` → 误判「gateway 挂了」，归属见 §1.1）。直连 IP 且不带 `Host` 时站点匹配不到 → 返回 `defaultEnv`（`dev`）；要看 local 口径加 `-H 'Host: local.kedouai.com'`（或直接走 443）。
 
 ---
 
 ## 1 本地访问入口（一张表）
 
-前置：`/etc/hosts` 需有 `127.0.0.1 local.kedouai.com`；本地 nginx 由 `local.nginx.conf` 生成（模板占位符 `{{NGINX_HOME}}` / `{{WORKSPACE_DIR}}` / `{{RELEASE_DIR}}` 需替换）。
+前置：`/etc/hosts` 需有 `127.0.0.1 local.kedouai.com`；**本机 443 由独立实例 `~/.local-cdn/nginx-dev-cdn.conf` 提供**（LaunchDaemon 以 root 拉起，归属与改动方式见 §1.1）。
 
 ```bash
+# ⚠️ 以下三条是仓库 local.nginx.conf（历史参考件、未运行）的用法，勿当生效配置操作；
+#    现行 443 的校验/重载走 §1.1 那条带 -c 的命令。
 sudo $HOME/local/nginx/sbin/nginx            # 启动（80/443 需 root）
 $HOME/local/nginx/sbin/nginx -t              # 改配置前校验
 sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
@@ -44,20 +46,38 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 
 | 入口 | 地址 | 去向 |
 |---|---|---|
-| 管理后台 | `https://local.kedouai.com/admin/` | gateway 6000（SPA 回退 → shell 基座） |
-| 门户 | `https://local.kedouai.com/portal/` | gateway 6000 |
+| 管理后台 | `https://local.kedouai.com/admin/` | gateway 8180（SPA 回退 → shell 基座） |
+| 门户 | `https://local.kedouai.com/portal/` | gateway 8180 |
 | 发布控制台 | `https://local.kedouai.com/console/` | deploy-console 6200（strip `/console` 前缀） |
-| API | `https://local.kedouai.com/api/*` | gateway 6000 |
-| **健康检查** | `https://local.kedouai.com/api/health` | gateway 6000（`@Public()` 免鉴权） |
-| MCP | `https://local.kedouai.com/mcp` | mcp-gateway 6006（不经过 gateway） |
-| 微前端 manifest | `https://local.kedouai.com/__manifest__` | gateway 6000 |
-| 微前端产物 | `https://local.kedouai.com/static/modules/<module>/<version>/index.js` | nginx alias 直出（发布目录） |
-| 网关文档 | `http://127.0.0.1:6000/docs`、聚合页 `:6000/swagger` | gateway |
+| API | `https://local.kedouai.com/api/*` | gateway 8180 |
+| **健康检查** | `https://local.kedouai.com/api/health` | gateway 8180（`@Public()` 免鉴权） |
+| MCP | 直连 `http://127.0.0.1:6006/mcp`（需 client key） | mcp-gateway 6006，**不经 gateway、也不经 443**（443 实例无 `/mcp` location：POST 落到 gateway 返回 404；GET 的 200 是 SPA shell，不是 MCP 端点） |
+| 微前端 manifest | `https://local.kedouai.com/__manifest__` | gateway 8180 |
+| 微前端产物 | `https://local.kedouai.com/cdn/local/<app>/<version>/index.js` | nginx 静态直出（根 `~/.local-cdn`，见 §1.1） |
+| 网关文档 | `http://127.0.0.1:8180/docs`、聚合页 `:8180/swagger` | gateway |
 
-备用/调试端口：`8080`（301→8443）、`8443`（HTTPS 反代 6000）、`8081`（portal 静态）、`8082`（admin 静态 + mcp-admin）。
+> 去向列的 `8180` 是 gateway 在本机的**实际监听口**；§2 表里的 `6000` 是 `ecosystem.config.cjs` / `.env` 的**声明值**，两者不一致时以 `lsof -nP -iTCP:<端口> -sTCP:LISTEN` 实测为准（归属与排查见 §1.1）。
 
-> **证书**：HTTPS 走自签 `dev.kedouai.com.crt`。未信任会 `ERR_CERT_AUTHORITY_INVALID` → shell 资源加载失败 → 白屏。
-> 一次性信任：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $HOME/local/nginx/conf/ssl/dev.kedouai.com.crt`
+备用/调试端口：`8080`（301→8443）、`8443`（HTTPS 反代）、`8081`（portal 静态）、`8082`（admin 静态 + mcp-admin）——**这些只存在于仓库 `local.nginx.conf`，该实例未运行，当前均无监听**（本机只有 443 在听）。
+
+> **证书**：HTTPS 走本机 CA 签发的 `local.kedouai.com.crt`（`~/.local-cdn/certs/`）。未信任会 `ERR_CERT_AUTHORITY_INVALID` → shell 资源加载失败 → 白屏。
+> 一次性信任（装 **CA**，不是叶子证书）：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $HOME/.local-cdn/certs/local-ca/kedouai-local-ca.crt`
+> 装完若浏览器仍不认，到「钥匙串访问 → 系统 → `KedouAI Local Dev CA` → 显示简介 → 信任 → 使用此证书时」选「**始终信任**」。证书细节（issuer / SAN）见 §1.1。
+
+### 1.1 🔴 443 谁在提供（改 443 / 换证书前必读）
+
+本机 443 由**独立 nginx 实例**提供，与仓库 `local.nginx.conf` 无关（§1 只给入口结论，归属、改动与验证的细则都在本节）：
+
+| 项 | 现行事实 |
+|---|---|
+| 主配置 | `~/.local-cdn/nginx-dev-cdn.conf`（`listen 443 ssl`、`server_name local.kedouai.com`） |
+| 拉起 | LaunchDaemon `/Library/LaunchDaemons/com.kedouai.local-cdn-nginx-root.plist`（443 为特权端口须 root 起；`-c` 指定该文件，`KeepAlive`） |
+| 去向 | `location /` → gateway `127.0.0.1:8180`（本机 gateway **实际绑定**端口，见 `local-release-runbook.md` §4.9）；`location /console/` → `6200`；`location ^~ /cdn/` → 静态根 `~/.local-cdn` |
+| 证书 | `~/.local-cdn/certs/local.kedouai.com.crt`，本机 CA `KedouAI Local Dev CA` 签发，SAN 覆盖 `local.kedouai.com` / `*.kedouai.com` / `localhost` / `127.0.0.1` |
+
+- ❌ **仓库 `local.nginx.conf` 是历史参考件、未运行**：其 `listen 443` 上游是 `6000`（本机当前无监听 ⇒ 502），证书是自签 `dev.kedouai.com.crt`（issuer = 自身、非本机 CA 签发；未把该证书装进信任库的机器/工具报 `ERR_CERT_AUTHORITY_INVALID`）；HSTS 一旦被缓存，证书类硬失败连「继续访问」都不给。
+- ✅ 要改 443 就改 `~/.local-cdn/nginx-dev-cdn.conf`，先 `sudo ~/local/nginx/sbin/nginx -c ~/.local-cdn/nginx-dev-cdn.conf -t` 通过再 `-s reload`（reload 需 sudo，非 root 会因 pid 文件权限 `(13: Permission denied)` 失败）；**不要**把仓库那份「恢复」成生效配置。
+- 验证归属：`lsof -nP -iTCP:443 -sTCP:LISTEN`（应为 `nginx` 的 master/worker）+ `grep -A2 ProgramArguments /Library/LaunchDaemons/com.kedouai.local-cdn-nginx-root.plist`（应指向 `~/.local-cdn/nginx-dev-cdn.conf`）。
 
 ---
 
@@ -104,7 +124,8 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 | `/api/uploads/bianbian/*` | 先 upload-service（新文件，统一根）→ 404 才回落 ai-service（**历史文件兜底，长期保留**，见 `specs/backend-consolidation/design.md` §1.6） |
 | `/api/*` 兜底 | DB 动态路由（`deploy_service_routes`），未命中 → 404 `Unknown API route` |
 
-> `/mcp`、`/console/` **不经 gateway**，由 nginx 直连 6006 / 6200。
+> `/console/` 在 443 上**不经 gateway**，由 nginx 直连 `6200`（strip `/console` 前缀）。
+> `/mcp` 在 443 上**不提供**：443 实例没有 `/mcp` location，POST 落到 gateway 返回 404（`Cannot POST /mcp`；GET 虽返回 200，但那是 SPA shell `text/html`，不是 MCP 端点）。要打 MCP 走**直连** `http://127.0.0.1:6006/mcp`（需 client key；无 token 返回 401，说明端点存在）。
 
 ### 2.2 单测与脚本现状
 
@@ -141,7 +162,11 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 - **站点解析**：`?site=` 优先，否则按请求 `Host` 匹配 `deploy_sites`；匹配不到 → `source: 'new:nosite'`（只返回旧结构）。
 - **版本读取**：`deploy_deployments` / `deploy_app_env_versions` → `currentVersion`，**TTL 10s 内存缓存**（改完版本表要等 10s+ 或 `pm2 restart web-gateway`）。
 - **回退**：`DEPLOY_LEGACY_READ=1` 强制只读旧表（`source: 'legacy'`）。
-- **新结构**：`byEnv[envId][appKey].entry = /static/modules/<appKey>/<envId>/index.js`（入口不含版本，切版本只改磁盘指针）；`css` 按磁盘 `index.css` 是否存在给 `null`。兼容字段 `env`/`modules`/`canary` 始终保留。
+- **入口形态由 `ASSET_URL_MODE` 决定（两个分支，别只记一种）**：
+  - `cdn`（本机当前生效）：`byEnv[envId][appKey].entry = <ASSET_ORIGIN><envId>/<appKey>/<commit>/index.js` —— **一跳、env 段在 app 段之前、无指针层**；实测 `byEnv.local.admin.entry = https://local.kedouai.com/cdn/local/admin/81a07c87/index.js`（200）。`css` / `assetsBase` 同目录声明式给出。
+  - `legacy`（`ASSET_URL_MODE` 非 `cdn` 时）：`entry = <站点>/static/modules/<appKey>/<envId>/index.js` —— **两跳、入口不含版本**（切版本只改磁盘指针）；`css` 按磁盘 `index.css` 是否存在给 `null`。该分支代码里仍有效（`moduleAssetRel('legacy', …)`），但本机 443 实例没有 `/static/modules/` location（只有 `/`、`/console/`、`^~ /cdn/`），故本机该形态实测 404。
+  两条路径都在 gateway `src/static/asset-url.ts` 的 `moduleAssetRel()` 拼接；`ASSET_ORIGIN` / `ASSET_URL_MODE` 走**进程 env**（`pm2 jlist` 的 `pm2_env` 可见），环境矩阵见 `docs/architecture/system-overview.md` §3「CDN（新）」。
+- **兼容字段**：`env`/`modules`/`canary` 始终保留（同样由 NEW 域合成；`modules[]` 为整包版本目录，目录段顺序同样跟 `ASSET_URL_MODE`），供尚未刷新的旧 shell bundle 使用。
 
 ---
 
