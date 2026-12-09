@@ -216,6 +216,9 @@ git log --oneline --all -- apps/kedou-ai-minigram/private.key  # 必须为空
 实测本机 `curl ifconfig.me` 看到的与微信识别的**不是同一个**（本机走了代理出口）。
 报错里给的那个 IP 才是要加进白名单的。
 
+> **本机已评估：决定不加白名单** —— 理由：出码机走代理，出口 IP 不固定（同日实测换过一次，见上），加了也会失效；长期口径是换**固定出口 IP 的执行机**（§五 排错表同条）。
+> 为什么 `curl ifconfig.me` 永远对不上：`miniprogram-ci` **继承 `HTTPS_PROXY`**（日志首行 `[info] miniprogram-ci is using proxy: …`）⇒ 微信侧看到的是**代理出口 IP**，不是本机真实公网出口。
+
 ### 1.4 其他平台侧配置
 
 | 项 | 位置 | 说明 |
@@ -400,9 +403,10 @@ MINIPROGRAM_CI_PATH=<ci-dir>/node_modules npm run upload
 
 | 报错 | 原因 | 处置 |
 |---|---|---|
-| `invalid ip x.x.x.x, not in whitelist` | 出码机出口 IP 未加白名单 | 把报错里的 IP 加进公众平台白名单；长期方案是换固定出口 IP 的执行机 |
+| `invalid ip: <微信报错中的 IP>`（`errCode -10008`，**现写法，报文里没有 `not in whitelist` 字样**）／`invalid ip x.x.x.x, not in whitelist`（旧写法） | 出码机出口 IP 未加白名单 | 把报错里的 IP 加进公众平台白名单；长期方案是换固定出口 IP 的执行机 |
 | `TypeError: _lruCache is not a constructor` | pnpm 提升的 babel 与 ci 编译链冲突 | 用 `MINIPROGRAM_CI_PATH` 指向隔离安装的 `miniprogram-ci`（§2） |
 | 私钥相关失败 | `private.key` 缺失或权限不对 | 按 §1.1 重新放置并 `chmod 600` |
+| `41001 access_token missing` | **私钥与 appid 不配套 / 签名被拒**，不是「token 没配」（照字面查 token 会白跑） | 换用与该 appid 配套的 `private.key`（§1.1）；实测对照：仓库旧钥 → `errcode -1 / 41001`，配套新钥 → `errCode 0` |
 | 版本号不合规 / 已存在 | `package.json` 版本未递增 | 升版本号后重跑 |
 | 编译成功但扫码白屏 | 域名未配合法 / 代码本身问题 | 检查 §1.4 域名配置；真机调试看 vConsole |
 | 能进首页、点「登录」失败并弹「登录失败，请重试」 | 后端 `MINI_PROGRAM_SECRET` 在微信侧失效 | 见 §5.1 |
