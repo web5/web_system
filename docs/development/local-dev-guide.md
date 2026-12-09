@@ -34,9 +34,11 @@
 
 ## 1 本地访问入口（一张表）
 
-前置：`/etc/hosts` 需有 `127.0.0.1 local.kedouai.com`；本地 nginx 由 `local.nginx.conf` 生成（模板占位符 `{{NGINX_HOME}}` / `{{WORKSPACE_DIR}}` / `{{RELEASE_DIR}}` 需替换）。
+前置：`/etc/hosts` 需有 `127.0.0.1 local.kedouai.com`；**本机 443 由独立实例 `~/.local-cdn/nginx-dev-cdn.conf` 提供**（LaunchDaemon 以 root 拉起，归属与改动方式见 §1.1）。
 
 ```bash
+# ⚠️ 以下三条是仓库 local.nginx.conf（历史参考件、未运行）的用法，勿当生效配置操作；
+#    现行 443 的校验/重载走 §1.1 那条带 -c 的命令。
 sudo $HOME/local/nginx/sbin/nginx            # 启动（80/443 需 root）
 $HOME/local/nginx/sbin/nginx -t              # 改配置前校验
 sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
@@ -44,20 +46,38 @@ sudo $HOME/local/nginx/sbin/nginx -s reload  # 重载
 
 | 入口 | 地址 | 去向 |
 |---|---|---|
-| 管理后台 | `https://local.kedouai.com/admin/` | gateway 6000（SPA 回退 → shell 基座） |
-| 门户 | `https://local.kedouai.com/portal/` | gateway 6000 |
+| 管理后台 | `https://local.kedouai.com/admin/` | gateway 8180（SPA 回退 → shell 基座） |
+| 门户 | `https://local.kedouai.com/portal/` | gateway 8180 |
 | 发布控制台 | `https://local.kedouai.com/console/` | deploy-console 6200（strip `/console` 前缀） |
-| API | `https://local.kedouai.com/api/*` | gateway 6000 |
-| **健康检查** | `https://local.kedouai.com/api/health` | gateway 6000（`@Public()` 免鉴权） |
-| MCP | `https://local.kedouai.com/mcp` | mcp-gateway 6006（不经过 gateway） |
-| 微前端 manifest | `https://local.kedouai.com/__manifest__` | gateway 6000 |
-| 微前端产物 | `https://local.kedouai.com/static/modules/<module>/<version>/index.js` | nginx alias 直出（发布目录） |
-| 网关文档 | `http://127.0.0.1:6000/docs`、聚合页 `:6000/swagger` | gateway |
+| API | `https://local.kedouai.com/api/*` | gateway 8180 |
+| **健康检查** | `https://local.kedouai.com/api/health` | gateway 8180（`@Public()` 免鉴权） |
+| MCP | 直连 `http://127.0.0.1:6006/mcp`（需 client key） | mcp-gateway 6006，**不经 gateway、也不经 443**（443 实例无 `/mcp` location ⇒ 落到 gateway 返回 404） |
+| 微前端 manifest | `https://local.kedouai.com/__manifest__` | gateway 8180 |
+| 微前端产物 | `https://local.kedouai.com/cdn/local/<app>/<version>/index.js` | nginx 静态直出（根 `~/.local-cdn`，见 §1.1） |
+| 网关文档 | `http://127.0.0.1:8180/docs`、聚合页 `:8180/swagger` | gateway |
 
-备用/调试端口：`8080`（301→8443）、`8443`（HTTPS 反代 6000）、`8081`（portal 静态）、`8082`（admin 静态 + mcp-admin）。
+> 去向列的 `8180` 是 gateway 在本机的**实际监听口**；§2 表里的 `6000` 是 `ecosystem.config.cjs` / `.env` 的**声明值**，两者不一致时以 `lsof -nP -iTCP:<端口> -sTCP:LISTEN` 实测为准（归属与排查见 §1.1）。
 
-> **证书**：HTTPS 走自签 `dev.kedouai.com.crt`。未信任会 `ERR_CERT_AUTHORITY_INVALID` → shell 资源加载失败 → 白屏。
-> 一次性信任：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $HOME/local/nginx/conf/ssl/dev.kedouai.com.crt`
+备用/调试端口：`8080`（301→8443）、`8443`（HTTPS 反代）、`8081`（portal 静态）、`8082`（admin 静态 + mcp-admin）——**这些只存在于仓库 `local.nginx.conf`，该实例未运行，当前均无监听**（本机只有 443 在听）。
+
+> **证书**：HTTPS 走本机 CA 签发的 `local.kedouai.com.crt`（`~/.local-cdn/certs/`）。未信任会 `ERR_CERT_AUTHORITY_INVALID` → shell 资源加载失败 → 白屏。
+> 一次性信任（装 **CA**，不是叶子证书）：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain $HOME/.local-cdn/certs/local-ca/kedouai-local-ca.crt`
+> 装完若浏览器仍不认，到「钥匙串访问 → 系统 → `KedouAI Local Dev CA` → 显示简介 → 信任 → 使用此证书时」选「**始终信任**」。证书细节（issuer / SAN）见 §1.1。
+
+### 1.1 🔴 443 谁在提供（改 443 / 换证书前必读）
+
+本机 443 由**独立 nginx 实例**提供，与仓库 `local.nginx.conf` 无关（§1 只给入口结论，归属、改动与验证的细则都在本节）：
+
+| 项 | 现行事实 |
+|---|---|
+| 主配置 | `~/.local-cdn/nginx-dev-cdn.conf`（`listen 443 ssl`、`server_name local.kedouai.com`） |
+| 拉起 | LaunchDaemon `/Library/LaunchDaemons/com.kedouai.local-cdn-nginx-root.plist`（443 为特权端口须 root 起；`-c` 指定该文件，`KeepAlive`） |
+| 去向 | `location /` → gateway `127.0.0.1:8180`（本机 gateway **实际绑定**端口，见 `local-release-runbook.md` §4.9）；`location /console/` → `6200`；`location ^~ /cdn/` → 静态根 `~/.local-cdn` |
+| 证书 | `~/.local-cdn/certs/local.kedouai.com.crt`，本机 CA `KedouAI Local Dev CA` 签发，SAN 覆盖 `local.kedouai.com` / `*.kedouai.com` / `localhost` / `127.0.0.1` |
+
+- ❌ **仓库 `local.nginx.conf` 是历史参考件、未运行**：其 `listen 443` 上游是 `6000`（本机当前无监听 ⇒ 502），证书是自签 `dev.kedouai.com.crt`（issuer = 自身、非本机 CA 签发；未把该证书装进信任库的机器/工具报 `ERR_CERT_AUTHORITY_INVALID`）；HSTS 一旦被缓存，证书类硬失败连「继续访问」都不给。
+- ✅ 要改 443 就改 `~/.local-cdn/nginx-dev-cdn.conf`，先 `sudo ~/local/nginx/sbin/nginx -c ~/.local-cdn/nginx-dev-cdn.conf -t` 通过再 `-s reload`（reload 需 sudo，非 root 会因 pid 文件权限 `(13: Permission denied)` 失败）；**不要**把仓库那份「恢复」成生效配置。
+- 验证归属：`lsof -nP -iTCP:443 -sTCP:LISTEN`（应为 `nginx` 的 master/worker）+ `grep -A2 ProgramArguments /Library/LaunchDaemons/com.kedouai.local-cdn-nginx-root.plist`（应指向 `~/.local-cdn/nginx-dev-cdn.conf`）。
 
 ---
 
