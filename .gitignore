@@ -84,7 +84,7 @@ artifacts/
 # Playwright CLI snapshots
 .playwright-cli/
 
-apps/kedou-ai-minigram/private.key
+apps/kedou-ai-minigram/private.key*
 
 
 
