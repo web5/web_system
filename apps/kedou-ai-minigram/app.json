@@ -55,12 +55,20 @@
         "pages/bianbian/result/result",
         "pages/bianbian/history/history"
       ]
+    },
+    {
+      "root": "packageLedger",
+      "pages": [
+        "pages/ledger/index/index",
+        "pages/ledger/list/list",
+        "pages/ledger/statistics/statistics"
+      ]
     }
   ],
   "preloadRule": {
     "pages/discover/index/index": {
       "network": "all",
-      "packages": ["packageTranslate", "packageAssess", "packageContract"]
+      "packages": ["packageTranslate", "packageAssess", "packageContract", "packageLedger"]
     },
     "pages/mine/index/index": {
       "network": "all",

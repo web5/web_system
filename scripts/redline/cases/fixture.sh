@@ -656,6 +656,26 @@ TestScope: docs/test-scope/blocked.md" $t; t=$((t + 60))
   printf '# demo\n' > .codebuddy/agent-kit/skills/demo/SKILL.md
   printf '# demo\n' > .codebuddy/skills/demo/SKILL.md
 
+  # ---- R1 exclude_paths：小程序记账页的 [ledger][timing] 分段耗时埋点（2026-12-09）----
+  # 背景：该行是 06 §4.1 第 5 项要求、V22 靠它取证的分段耗时埋点，属**产品行为**而非调试残留；
+  #   行级门（R1~R8）没有内联/Micro-exempt 豁免机制，改 console.info 会打挂冻结用例
+  #   （blind BL-G5 / PUB-3 / PUB-4 靠替换 console.log 属性取证），故经 owner 拍板走方案④：
+  #   在 R1 的 trigger.exclude_paths 追加该文件路径（**整文件**粒度）。
+  # 两条互为正反，缺一不可：
+  #   ① 白名单路径 → 期望 0 error。防的是「白名单 glob 写错（拼错目录/多一层少一层）→
+  #      真误报原样回来，而人以为已经放行」。
+  #   ② 同内容、路径不在白名单 → 期望 1 error。防的是「白名单写成 apps/* 或 *.ts
+  #      把整个文件面放开 → 以后谁往小程序里塞 console.log 都不报了」。
+  # 与 r2fx 同理：写而不提交（files 模式只看工作区文件），避免改动既有 commit sha 干扰 diff 场景基线。
+  _fx_write apps/kedou-ai-minigram/packageLedger/pages/ledger/index/index.ts \
+    'export function logTiming(line: string) {' \
+    '  console.log(`[ledger][timing] ${line}`);' \
+    '}'
+  _fx_write apps/kedou-ai-minigram/packageLedger/pages/ledger/other/index.ts \
+    'export function logTiming(line: string) {' \
+    '  console.log(`[ledger][timing] ${line}`);' \
+    '}'
+
   return 0
 }
 

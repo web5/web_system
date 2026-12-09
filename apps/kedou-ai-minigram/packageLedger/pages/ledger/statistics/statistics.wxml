@@ -1,0 +1,40 @@
+<!-- 统计（L-3）：双 groupBy（按类目 / 按时段日桶）+ 降级空态 -->
+<view class="page {{radiusClass}}">
+  <view class="hd">
+    <view class="title">统计</view>
+    <view class="range">{{fromText}} ~ {{toText}}</view>
+  </view>
+
+  <view class="tabs">
+    <text class="t {{groupBy === 'category' ? 'on' : ''}}" data-g="category" bindtap="switchGroup">按类目</text>
+    <text class="t {{groupBy === 'period' ? 'on' : ''}}" data-g="period" bindtap="switchGroup">按时段</text>
+  </view>
+  <view class="days">
+    <text class="d {{days === 30 ? 'on' : ''}}" data-days="30" bindtap="setDays">近 30 天</text>
+    <text class="d {{days === 7 ? 'on' : ''}}" data-days="7" bindtap="setDays">近 7 天</text>
+  </view>
+
+  <view class="sum">
+    <view class="label">合计 · {{count}} 笔</view>
+    <view class="amount">¥{{totalYuan}}</view>
+  </view>
+
+  <view class="err" wx:if="{{error}}">
+    <view class="et">统计暂不可用</view>
+    <view class="eb" bindtap="onRetry">重试</view>
+  </view>
+
+  <block wx:elif="{{buckets.length}}">
+    <view class="bucket" wx:for="{{buckets}}" wx:key="key">
+      <view class="k">{{item.label}}</view>
+      <view class="bar"><view class="fill" style="width:{{item.amountCents > 0 ? 100 : 0}}%"></view></view>
+      <view class="v">¥{{item.amountYuan}} · {{item.count}} 笔</view>
+    </view>
+  </block>
+
+  <view class="empty" wx:elif="{{!loading}}">
+    <view class="et">暂无数据</view>
+  </view>
+
+  <view class="foot" bindtap="goList">返回账目 ›</view>
+</view>

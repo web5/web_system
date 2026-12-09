@@ -90,3 +90,5 @@ line-r5-wildcard-comment	files	servers/api/src/corscomment.ts	R5.wildcard skip �
 # ---------------- 2026-11-12 #8256：R9 app.json IA 分支 ----------------
 commit-r9-ia	diff	${C_R9_IA}^..${C_R9_IA}	R9 阳性：app.json pages 段加页无原型须报（IA 分支首用例）
 commit-r9-ia-passport	diff	${C_R9_IA_PASSPORT}^..${C_R9_IA_PASSPORT}	R9 阴性：IA 变化 + 同 commit 带原型 → 不报
+line-r1-mp-ledger-timing-whitelist	files	apps/kedou-ai-minigram/packageLedger/pages/ledger/index/index.ts	R1 阴性：小程序记账页 [ledger][timing] 分段耗时埋点属产品行为（06 §4.1 第 5 项 / V22 取证），R1 exclude_paths 整文件放行 → 0 error
+line-r1-mp-ledger-timing-outside-whitelist	files	apps/kedou-ai-minigram/packageLedger/pages/ledger/other/index.ts	R1 阳性：同内容但路径不在白名单 → 仍报 1 error（防「白名单写宽成 apps/* 或 *.ts」把整个文件面放开）

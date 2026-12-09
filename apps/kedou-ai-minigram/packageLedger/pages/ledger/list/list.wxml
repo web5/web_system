@@ -1,0 +1,41 @@
+<!-- 账目列表（L-3）：筛选 + 条目卡 + 空态 + 统计入口 -->
+<view class="page {{radiusClass}}">
+  <view class="hd">
+    <view class="title">账目</view>
+    <view class="total" wx:if="{{!error}}">共 {{total}} 笔</view>
+  </view>
+
+  <scroll-view class="filters" scroll-x>
+    <text class="f {{days === 30 ? 'on' : ''}}" data-days="30" bindtap="setDays">近 30 天</text>
+    <text class="f {{days === 7 ? 'on' : ''}}" data-days="7" bindtap="setDays">近 7 天</text>
+    <text class="f {{direction === 'expense' ? 'on' : ''}}" data-d="expense" bindtap="setDirection">支出</text>
+    <text class="f {{direction === 'income' ? 'on' : ''}}" data-d="income" bindtap="setDirection">收入</text>
+  </scroll-view>
+  <scroll-view class="filters cat" scroll-x>
+    <text class="f {{categoryCode === c.code ? 'on' : ''}}" wx:for="{{categories}}" wx:key="code" data-code="{{c.code}}" bindtap="setCategory">{{c.label}}</text>
+  </scroll-view>
+
+  <view class="err" wx:if="{{error}}">
+    <view class="et">加载失败，请重试</view>
+    <view class="eb" bindtap="onRetry">重试</view>
+  </view>
+
+  <block wx:elif="{{items.length}}">
+    <view class="item" wx:for="{{items}}" wx:key="id">
+      <view class="ic">{{item.categoryCode}}</view>
+      <view class="mid">
+        <view class="note">{{item.note || '未备注'}}</view>
+        <view class="time">{{item.dayText}} · {{item.source}}</view>
+      </view>
+      <view class="amt {{item.isExpense ? 'out' : 'in'}}">{{item.isExpense ? '-' : '+'}}¥{{item.amountYuan}}</view>
+    </view>
+    <view class="more" wx:if="{{hasMore}}">上拉加载更多</view>
+  </block>
+
+  <view class="empty" wx:elif="{{!loading}}">
+    <view class="et">暂无账目</view>
+    <view class="eb" bindtap="goCard">去记一笔</view>
+  </view>
+
+  <view class="foot" bindtap="goStats">查看统计 ›</view>
+</view>

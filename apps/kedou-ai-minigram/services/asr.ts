@@ -46,14 +46,77 @@ export interface AsrState {
   phase: AsrPhase;
   /** 已录音秒数（仅 recording 时有意义） */
   seconds: number;
+  /**
+   * 本次是否由 **60s 上限自动停**（而非用户松手）。
+   *
+   * 为什么要有它：自动停不经过 releaseAsr，页面看不出「是到点了还是用户松了手」；
+   * 旧实现里页面只能靠 `seconds >= 59` 猜，一改计时口径就失效。
+   * 语义：进入 recording 时为 false；tick 到点触发 stopAsr 时置 true，并保持到
+   * 随后的 idle（页面据此给「60 秒到了，请分段说」的提示），下一轮 startAsr 清零。
+   */
+  autoStopped: boolean;
 }
+
+/**
+ * 上次失败原因（**只读旁路**，不改 releaseAsr 的既有返回值口径：失败仍然 resolve(null)）。
+ *
+ * 为什么要有它：所有失败分支都只 `resolve(null)`，页面层拿不到「空文本 / 网络 / 未配置 /
+ * 录音器」的区别，S7 的 unclear / offline 两子态、S8 的三因分流就无从判断。
+ * 页面读它来选文案，**不许在页面里按 toast 文案猜**。
+ *
+ * - `empty`        云端回了 200 但文本为空（没听清）
+ * - `network`      请求层失败 / 非 200 非 503（网络或服务端错误）
+ * - `unconfigured` 503 服务未配置、或端侧缺 baseUrl/音频
+ * - `recorder`     录音器 onError / 读文件失败 / onStop 看门狗
+ * - `tooshort`     录音 <500ms（点一下而非按住）：这是误触提示，不是「没听清」
+ */
+export type AsrFailure = 'empty' | 'network' | 'unconfigured' | 'recorder' | 'tooshort';
 
 type StateListener = (s: AsrState) => void;
 const listeners = new Set<StateListener>();
-let state: AsrState = { phase: 'idle', seconds: 0 };
 
-function emit(next: AsrState): void {
-  state = next;
+/**
+ * 「无人 await 的结果」订阅者（60s 到点自动停路径专用）。
+ *
+ * 背景：`stopAsr()` 的 Promise 由 startAsr 的 tick 内部发起（`void stopAsr()`），
+ * 没有任何页面 await 它 —— 文本被 resolve 进虚空，页面只看到 recording→recognizing→idle，
+ * 「说了 60 秒，一个字没记上」。chat 页同样受影响。
+ *
+ * 口径：只有**没有页面等你**的结果才会广播（releaseAsr 路径照旧靠返回值，不会双消费）。
+ * 取消 / 失败（text === null）不广播，仍由页面按 idle + 失败原因收尾。
+ */
+type ResultListener = (text: string) => void;
+const resultListeners = new Set<ResultListener>();
+
+let state: AsrState = { phase: 'idle', seconds: 0, autoStopped: false };
+
+let lastFailure: AsrFailure | null = null;
+
+/** 读取上次失败原因（每次 startAsr 会清零）；取消不算失败，读到的仍是 null */
+export function getLastAsrFailure(): AsrFailure | null {
+  return lastFailure;
+}
+
+function setFailure(kind: AsrFailure): void {
+  lastFailure = kind;
+}
+
+let autoStopped = false;
+
+/**
+ * 60s 上限自动停。
+ *
+ * 直接同步进 `state`（不额外 emit）：置位发生在最后一次 recording emit 之后、
+ * recognizing/idle emit 之前，页面只要读 getAsrState() 或等下一个 emit 都能看到。
+ * 若只在模块变量上置位、靠读时合成，finish 之后会把「刚发出的 idle」又覆盖回 false。
+ */
+function markAutoStopped(): void {
+  autoStopped = true;
+  state = { ...state, autoStopped: true };
+}
+
+function emit(next: { phase: AsrPhase; seconds: number }): void {
+  state = { phase: next.phase, seconds: next.seconds, autoStopped };
   listeners.forEach((cb) => cb(state));
 }
 
@@ -70,12 +133,29 @@ export function onAsrState(cb: StateListener): () => void {
   };
 }
 
+/**
+ * 订阅「没有页面 await 的识别文本」（60s 上限自动停）。
+ *
+ * 用法与 onAsrState 一致，返回退订函数。**必须在 onHide 就退订**：
+ * 本服务是模块级单例，页面 A 已隐藏但订阅还在时，页面 B 的自动停结果会串进 A。
+ *
+ * @returns 退订函数
+ */
+export function onAsrAutoResult(cb: ResultListener): () => void {
+  resultListeners.add(cb);
+  return () => {
+    resultListeners.delete(cb);
+  };
+}
+
 let recorder: WechatMiniprogram.RecorderManager | null = null;
 let startedAt = 0;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let cancelled = false;
 /** 松手后在等识别结果的调用方（releaseAsr / stopAsr 的 Promise） */
 let pendingResolve: ((text: string | null) => void) | null = null;
+/** 当前 pendingResolve 是否由 tick 自动停发起（= 页面没在等，结果需要广播） */
+let pendingAuto = false;
 
 /** 手指是否仍按在麦克风上（同步维护，不等 await） */
 let pressed = false;
@@ -176,6 +256,7 @@ function ensureRecorder(): WechatMiniprogram.RecorderManager {
       const dur = Number(res?.duration || 0);
       if (dur < MIN_DURATION_MS) {
         // 低于阈值基本是「点了一下」：明确告知是按住，而不是含糊说太短
+        setFailure('tooshort');
         toast('按住麦克风说话，松手识别');
         finish(null);
         return;
@@ -186,6 +267,7 @@ function ensureRecorder(): WechatMiniprogram.RecorderManager {
     recorder.onError(() => {
       clearTick();
       clearStopWatchdog();
+      setFailure('recorder');
       toast('录音失败，请重试');
       finish(null);
     });
@@ -205,7 +287,21 @@ function finish(text: string | null): void {
   preparing = false;
   pressed = false;
   clearStopWatchdog();
+  // 自动停（pendingAuto）的结果没有页面 await → 必须在 emit(idle) 之前广播：
+  // 页面收到文本要先把自己标成「正在识别」，否则随后的 idle 会把 S3 浮层收掉。
+  const broadcast = pendingAuto && !!text && !cancelled;
+  pendingAuto = false;
+  if (broadcast && text) {
+    resultListeners.forEach((cb) => {
+      try {
+        cb(text);
+      } catch {
+        // 单个订阅者异常不能影响状态归位与其它订阅者
+      }
+    });
+  }
   emit({ phase: 'idle', seconds: 0 });
+  autoStopped = false; // 提示交给刚发出的 idle，下一轮录音重新计
   const r = pendingResolve;
   pendingResolve = null;
   if (r) r(text);
@@ -223,6 +319,7 @@ function armStopWatchdog(): void {
   stopWatchdog = setTimeout(() => {
     stopWatchdog = null;
     if (pendingResolve) {
+      setFailure('recorder');
       toast('没收到录音结果，请再试一次');
       finish(null);
     }
@@ -264,6 +361,10 @@ export async function startAsr(): Promise<boolean> {
   // preparing 也算「忙」：连点两次会开两次麦，第二次必须挡掉
   if (state.phase !== 'idle' || preparing) return false;
 
+  lastFailure = null; // 每次新录音清零：页面读到的必须是「这一次」的原因
+  autoStopped = false;
+  pendingAuto = false;
+
   if (!getToken() || isLoggedOut()) {
     toast('请先登录');
     return false;
@@ -299,7 +400,13 @@ export async function startAsr(): Promise<boolean> {
     }
     const s = Math.floor((Date.now() - startedAt) / 1000);
     emit({ phase: 'recording', seconds: s });
-    if (s >= MAX_SECONDS) void stopAsr(); // 到点自动结束并识别
+    if (s >= MAX_SECONDS) {
+      // 到点自动停：先停 tick（否则后续每 250ms 再调一次 stop()），再标记 + 发起识别。
+      // 标记的作用是让 finish 知道这次结果没有页面在等 → 要广播给订阅者。
+      clearTick();
+      markAutoStopped();
+      void stopAsr();
+    }
   }, 250);
 
   try {
@@ -340,6 +447,7 @@ export function releaseAsr(): Promise<string | null> {
       return;
     }
     pendingResolve = resolve;
+    pendingAuto = false; // 页面在等返回值，结果不再广播（防双消费）
     try {
       ensureRecorder().stop();
       armStopWatchdog();
@@ -359,6 +467,7 @@ export function stopAsr(): Promise<string | null> {
       return;
     }
     pendingResolve = resolve;
+    pendingAuto = true; // 内部发起：结果没人等，finish 里广播给订阅者
     try {
       ensureRecorder().stop();
       armStopWatchdog();
@@ -398,6 +507,7 @@ function recognize(tempFilePath: string): Promise<string | null> {
         void postAsr(String(r.data || '')).then(resolve);
       },
       fail: () => {
+        setFailure('recorder');
         toast('读取录音失败');
         resolve(null);
       },
@@ -409,6 +519,7 @@ function postAsr(audioBase64: string): Promise<string | null> {
   const baseUrl = getApiBase();
   const token = getToken();
   if (!baseUrl || !audioBase64) {
+    setFailure('unconfigured');
     toast('语音识别不可用');
     return Promise.resolve(null);
   }
@@ -428,6 +539,7 @@ function postAsr(audioBase64: string): Promise<string | null> {
         const status = res.statusCode;
         if (status === 200 && body && typeof body === 'object' && typeof body.text === 'string') {
           if (!body.text.trim()) {
+            setFailure('empty');
             toast('没听清，请再说一次');
             resolve(null);
             return;
@@ -437,15 +549,18 @@ function postAsr(audioBase64: string): Promise<string | null> {
         }
         // 503 = 服务端未配置 / 云上服务未开通：这类不是用户能重试解决的
         if (status === 503) {
+          setFailure('unconfigured');
           toast('语音识别服务未开通');
           resolve(null);
           return;
         }
         const msg = (body as { message?: string })?.message || '';
+        setFailure('network');
         toast(msg || '识别失败，请重试');
         resolve(null);
       },
       fail() {
+        setFailure('network');
         toast('网络异常，识别失败');
         resolve(null);
       },

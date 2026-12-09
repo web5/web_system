@@ -76,8 +76,13 @@ Page({
     wx.navigateTo({ url: '/pages/nce/index/index' });
   },
 
+  /** 记账：L-3 packageLedger 分包卡面页入口（不经 TabBar） */
+  openLedger() {
+    wx.navigateTo({ url: '/packageLedger/pages/ledger/index/index' });
+  },
+
   /** 即将上线的能力 */
-  onSoon(e: any) {
+  onSoon(e: WechatMiniprogram.BaseEvent) {
     const name = String(e.currentTarget.dataset.name || '该能力');
     wx.showToast({ title: `${name} · 敬请期待`, icon: 'none' });
   },

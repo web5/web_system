@@ -1,0 +1,27 @@
+/* 账目列表（L-3） */
+page { background: var(--page-bg); }
+.page { min-height: 100vh; padding: 28rpx 32rpx calc(60rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+
+.hd { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 20rpx; }
+.title { font-size: 40rpx; font-weight: 700; color: var(--t1); }
+.total { font-size: 24rpx; color: var(--t3); }
+
+.filters { white-space: nowrap; margin-bottom: 12rpx; }
+.filters.cat { margin-bottom: 20rpx; }
+.f { display: inline-block; font-size: 24rpx; color: var(--t2); background: var(--card); border-radius: var(--r-chip); padding: 12rpx 22rpx; margin-right: 12rpx; }
+.f.on { color: var(--brand-txt); background: var(--brand-soft); font-weight: 600; }
+
+.item { display: flex; align-items: center; background: var(--card); border-radius: var(--r-card); padding: 22rpx; margin-bottom: 14rpx; box-shadow: 0 2rpx 12rpx rgba(20,30,60,.04); }
+.ic { flex: 0 0 64rpx; height: 64rpx; border-radius: var(--r-control); background: var(--brand-soft); color: var(--brand-txt); font-size: 20rpx; display: flex; align-items: center; justify-content: center; margin-right: 18rpx; }
+.mid { flex: 1; min-width: 0; }
+.note { font-size: 28rpx; color: var(--t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.time { font-size: 22rpx; color: var(--t3); margin-top: 6rpx; }
+.amt { font-size: 30rpx; font-weight: 700; margin-left: 16rpx; flex-shrink: 0; }
+.amt.out { color: var(--t1); }
+.amt.in { color: var(--green); }
+
+.more { text-align: center; color: var(--t3); font-size: 22rpx; padding: 24rpx 0; }
+.empty, .err { text-align: center; padding: 100rpx 0; }
+.et { font-size: 28rpx; color: var(--t2); }
+.eb { display: inline-block; margin-top: 24rpx; font-size: 26rpx; color: var(--on-brand); background: var(--brand-txt); border-radius: var(--r-control); padding: 16rpx 40rpx; }
+.foot { text-align: center; color: var(--brand-txt); font-size: 26rpx; margin-top: 36rpx; }
