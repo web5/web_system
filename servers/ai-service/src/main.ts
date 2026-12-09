@@ -15,6 +15,18 @@ import type { ResolvedStorageDirs } from '@web-system/shared';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // 上行 body 上限（`324` D-3）：Nest 内建 json parser 默认 100kb，ASR 音频 base64（~7MB）与
+  // bianbian 原画 base64 data URL 会在**解析层**直接 413（连 controller 都进不去，鉴权也轮不到）。
+  // 🔴 必须早于 `app.listen()` —— 内建 parser 在 `listen()` → `init()` 时才注册，这里先挂就先生效
+  //    （body-parser 有 `req._body` 短路，内建那个不会二次 413）。
+  // 🔴 用 `NestExpressApplication` 官方 API，**不 import body-parser、不动 package.json**。
+  //    上界与网关（`gateway/src/main.ts` 的 `json({limit:'20mb'})`）一致；业务闸门仍是
+  //    `asr.service.ts` 的 5MB（只把"解析层拒绝"与"业务层拒绝"解耦，不放宽业务口径）。
+  // 不加 urlencoded：本服务无 `application/x-www-form-urlencoded` 路由（表单类上行走 multipart，
+  // 由 multer/FileInterceptor 处理，不经 json/urlencoded parser）。
+  app.useBodyParser('json', { limit: '20mb' });
+
   const configService = app.get(ConfigService);
   // 生产环境必需服务地址 fail-fast（specs/backend-consolidation §2.3 B4）：
   // dev/prod 的地址口径与本地不同（AUTH_SERVICE_URL：dev/prod=6001、本机=6101），
