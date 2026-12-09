@@ -35,6 +35,16 @@
     <text class="go">›</text>
   </view>
 
+  <!-- 记账：L-3 packageLedger 分包入口（卡面 / 列表 / 统计） -->
+  <view class="cap" bindtap="openLedger">
+    <view class="ic l">账</view>
+    <view class="tx">
+      <view class="b">记账</view>
+      <view class="e">说一句或手输 · 出卡确认 · 查账目看统计</view>
+    </view>
+    <text class="go">›</text>
+  </view>
+
   <view class="sec-t mt">即将上线</view>
 
   <view class="cap soon" bindtap="onSoon" data-name="论文速读">

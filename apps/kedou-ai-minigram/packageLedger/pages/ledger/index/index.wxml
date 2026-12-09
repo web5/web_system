@@ -1,0 +1,142 @@
+<!-- 记账卡面（L-3）：输入 → normalize 出卡 → 半屏抽屉确认 → 落库 -->
+<view class="page {{radiusClass}}">
+  <view class="hd">
+    <view class="title">记一笔</view>
+    <view class="sub">说一句或手输，认成卡片确认后记上</view>
+  </view>
+
+  <!--
+    语音 FAB（S1 · D8 锚点 · `barTap` 按住说）：
+    用 touch 系列而非 tap —— 按住期间要持续判断「上滑取消」，松手才结束并识别。
+    ⚠️ 页面栈不可用于录音态：S2/S3 是同页浮层，不走 navigateTo。
+  -->
+  <!--
+    ⚠️ 录音中（panel=s2）**不卸载 FAB**：手指还按在上面，中途把元素删掉会让 touch 序列
+       落空（部分真机直接不派发 touchend → 录音悬挂）。它被浮层（z-index 更高）盖住即可。
+  -->
+  <view
+    wx:if="{{!drawerOpen && panel !== 's3'}}"
+    class="fab {{voiceState === 'on' ? '' : 'off'}}"
+    bindtouchstart="onVoiceStart"
+    bindtouchmove="onVoiceMove"
+    bindtouchend="onVoiceEnd"
+    bindtouchcancel="onVoiceCancel"
+    aria-label="按住说话记账"
+  >
+    <text class="fab-mic">🎤</text>
+    <text class="fab-txt">{{voiceState === 'guest' ? '登录' : (voiceState === 'off' ? '语音暂时用不了' : '按住说')}}</text>
+  </view>
+
+  <textarea class="inp" placeholder="例如：今天午饭 35 元" value="{{text}}" bindinput="onInput" maxlength="200" />
+  <view class="samples">
+    <text class="s" data-v="今天午饭 35 元" bindtap="useSample">今天午饭 35 元</text>
+    <text class="s" data-v="昨天打车 18 块" bindtap="useSample">昨天打车 18 块</text>
+  </view>
+
+  <view class="btn {{recognizing ? 'dis' : ''}}" bindtap="recognize">{{recognizing ? '识别中…' : '识别'}}</view>
+  <view class="tip" wx:if="{{tip}}">{{tip}}</view>
+
+  <view class="entries-link" bindtap="goList">查看账目 / 统计 ›</view>
+</view>
+
+<!--
+  ── S2 录音中（同页半屏浮层 · 账本留在下面可见）──
+  ⚠️ 遮罩必须绑 touchmove/touchend/touchcancel：部分真机会把触摸序列派发给 hit-test 到的
+  全屏遮罩而非 FAB，不绑 = 松手收不到 → 浮层悬挂到 60s 上限。
+-->
+<view
+  wx:if="{{panel === 's2'}}"
+  class="asr-mask"
+  catchtouchmove="onVoiceMove"
+  bindtouchend="onVoiceEnd"
+  bindtouchcancel="onVoiceCancel"
+>
+  <view class="asr-sheet">
+    <view class="asr-hd">
+      <text class="asr-back" catchtap="onVoiceCancel">✕ 取消</text>
+      <text class="asr-max">最长 60 秒，到点自动停</text>
+    </view>
+    <view class="asr-body">
+      <view class="asr-wave {{asrPhase === 'recording' && !asrCancelling ? '' : 'busy'}}">
+        <view class="w-bar"></view><view class="w-bar"></view><view class="w-bar"></view>
+        <view class="w-bar"></view><view class="w-bar"></view>
+      </view>
+      <text class="asr-title">{{asrPhase === 'preparing' ? '准备中…' : '正在听…'}}</text>
+      <text class="asr-sub">{{asrCancelling ? '松手就取消，这句不记' : '说「午饭三十五」这样就行'}}</text>
+      <text class="asr-sec" wx:if="{{asrPhase === 'recording'}}">录音中 {{asrClock}}</text>
+    </view>
+    <text class="asr-op">{{asrCancelling ? '松手取消' : '松手识别 · 上滑取消'}}</text>
+    <text class="asr-priv">这段录音会上传识别 · 只用来生成这一笔账</text>
+  </view>
+</view>
+
+<!--
+  ── S3 识别中（同页浮层）──
+  ‹ = abortRec：放弃这次识别回账本（toast「已取消，这句没记」），不落库。
+  超 3 秒不出卡属 R01 未达标，本层不出「预计还需 N 秒」这类无数据源承诺。
+-->
+<view wx:if="{{panel === 's3'}}" class="asr-mask" catchtouchmove="noop">
+  <view class="asr-sheet">
+    <view class="asr-hd">
+      <text class="asr-back" catchtap="abortRecognize">‹ 取消</text>
+      <text class="asr-max">通常 1–2 秒</text>
+    </view>
+    <view class="asr-body">
+      <view class="asr-wave busy">
+        <view class="w-bar"></view><view class="w-bar"></view><view class="w-bar"></view>
+        <view class="w-bar"></view><view class="w-bar"></view>
+      </view>
+      <text class="asr-title">正在识别</text>
+      <text class="asr-sub">正在把你说的话转成账</text>
+    </view>
+    <text class="asr-priv">这一步不会把账直接记进去，识别完先给你看一眼。</text>
+  </view>
+</view>
+
+<!-- ── 半屏抽屉确认卡（T1）：遮罩 + 抽屉，不新增页面栈 ── -->
+<view class="drawer-mask" wx:if="{{drawerOpen}}" bindtap="onMaskTap"></view>
+<view class="drawer {{drawerOpen ? 'show' : ''}}" wx:if="{{drawerOpen}}">
+  <view class="d-head">
+    <text class="d-title">确认记账</text>
+    <text class="d-close" bindtap="onMaskTap">✕</text>
+  </view>
+
+  <scroll-view class="d-body" scroll-y>
+    <view class="card" wx:for="{{entries}}" wx:key="index">
+      <view class="row">
+        <text class="lbl">金额</text>
+        <input class="amt" type="digit" value="{{item.amountYuan}}" data-i="{{index}}" bindinput="editAmount" />
+        <text class="unit">元</text>
+      </view>
+      <view class="row">
+        <text class="lbl">方向</text>
+        <view class="seg">
+          <text class="seg-i {{item.direction === 'expense' ? 'on' : ''}}" data-i="{{index}}" data-d="expense" bindtap="editDirection">支出</text>
+          <text class="seg-i {{item.direction === 'income' ? 'on' : ''}}" data-i="{{index}}" data-d="income" bindtap="editDirection">收入</text>
+        </view>
+      </view>
+      <view class="row cat">
+        <text class="lbl">分类</text>
+        <scroll-view class="chips" scroll-x>
+          <text class="chip {{item.categoryCode === c.code ? 'on' : ''}}" wx:for="{{chips}}" wx:for-item="c" wx:key="code" data-i="{{index}}" data-code="{{c.code}}" bindtap="pickCategory">{{c.label}}</text>
+        </scroll-view>
+      </view>
+      <view class="row">
+        <text class="lbl">时间</text>
+        <text class="val">{{item.dayText}}</text>
+      </view>
+      <view class="row" wx:if="{{entries.length > 1}}">
+        <text class="rm" data-i="{{index}}" bindtap="removeEntry">移除这笔</text>
+      </view>
+    </view>
+
+    <view class="d-tip" wx:if="{{tip}}">{{tip}}</view>
+  </scroll-view>
+
+  <view class="d-actions">
+    <view class="sec" bindtap="onResay">重说</view>
+    <view class="sec" bindtap="onManual">手输</view>
+    <view class="prim" wx:if="{{entries.length === 1}}" bindtap="confirmSingle">记上了</view>
+    <view class="prim" wx:else bindtap="confirmBatch">全部记上（{{entries.length}}）</view>
+  </view>
+</view>

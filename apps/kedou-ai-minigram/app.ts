@@ -3,7 +3,7 @@ import { currentClass, applyFromServer } from './utils/appearance';
 
 /**
  * 后端地址按运行环境切换（wx.getAccountInfoSync().miniProgram.envVersion）：
- * - 开发者工具：local.kedouai.com（本机 hosts → nginx → gateway）
+ * - 开发者工具：dev.kedouai.com（与 develop/trial 同环境，走公网网关）
  * - develop 开发版 / trial 体验版：dev 环境公网网关 https://dev.kedouai.com
  * - release 正式版：生产域名 https://kedouai.com
  * 老基础库不支持 getAccountInfoSync 时兜底 dev（宁可连错环境也不白屏）。
@@ -19,7 +19,7 @@ const IS_DEVTOOLS = (() => {
 })();
 
 function resolveApiBase(): string {
-  if (IS_DEVTOOLS) return 'http://local.kedouai.com';
+  if (IS_DEVTOOLS) return 'https://dev.kedouai.com';
   try {
     const env = wx.getAccountInfoSync()?.miniProgram?.envVersion;
     if (env === 'release') return 'https://kedouai.com';
@@ -36,7 +36,7 @@ function resolveApiBase(): string {
  * 在 eventBus 内部访问 this._handlers 会被判「实例上无此属性」（TS2339）。订阅表本就是
  * 单例（整个小程序一份），移到模块级语义不变且类型干净。
  */
-const EVENT_HANDLERS: Record<string, Array<(payload?: any) => void>> = {};
+const EVENT_HANDLERS: Record<string, Array<(payload?: unknown) => void>> = {};
 
 App<IAppOption>({
   onLaunch() {
@@ -70,16 +70,16 @@ App<IAppOption>({
    * （会清空整个页面栈，导致用户「被弹回首页」且右滑返回永远回首页）。
    */
   eventBus: {
-    on(event: string, handler: (payload?: any) => void) {
+    on(event: string, handler: (payload?: unknown) => void) {
       const list = EVENT_HANDLERS[event] || (EVENT_HANDLERS[event] = []);
       list.push(handler);
     },
-    off(event: string, handler: (payload?: any) => void) {
+    off(event: string, handler: (payload?: unknown) => void) {
       const list = EVENT_HANDLERS[event];
       if (!list) return;
       EVENT_HANDLERS[event] = list.filter((h) => h !== handler);
     },
-    emit(event: string, payload?: any) {
+    emit(event: string, payload?: unknown) {
       const list = EVENT_HANDLERS[event];
       if (!list) return;
       // 快照遍历：回调里可能再 off 自己（页面 onUnload 注销），避免改动正在遍历的数组

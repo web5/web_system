@@ -27,6 +27,7 @@ import {
   cancelAsr,
   onAsrState,
   getAsrState,
+  onAsrAutoResult,
   type AsrPhase,
 } from '../../../services/asr';
 import { collectGlossary } from '../../../services/glossary';
@@ -225,6 +226,9 @@ Page({
   /** 录音状态订阅的退订函数（onUnload 时调用） */
   _offAsrState: null as null | (() => void),
 
+  /** 60s 自动停结果订阅的退订函数（onHide 即退订，onShow 重挂） */
+  _offAutoResult: null as null | (() => void),
+
   /** 按住说话：起始触点 Y（用于判定上滑取消） */
   _voiceStartY: 0,
   /**
@@ -260,6 +264,30 @@ Page({
     // 首帧同步一次，避免页面重建后浮层状态与实际不符
     const cur = getAsrState();
     this.setData({ asrPhase: cur.phase, asrSeconds: cur.seconds });
+    this.subscribeAutoResult();
+  },
+
+  /**
+   * 挂「60s 上限自动停」的结果订阅。
+   *
+   * 为什么需要：自动停由 asr 内部 tick 发起，本页不 await releaseAsr，
+   * 那 60 秒的文本没人收 —— 修好前表现是「说了 60 秒，输入框还是空的」。
+   * 幂等；onHide 退订（asr 是单例，账本页录音时本页不该收别人的文本）。
+   */
+  subscribeAutoResult() {
+    if (this._offAutoResult) return;
+    this._offAutoResult = onAsrAutoResult((text) => {
+      // 与松手路径一致：回填输入框而不是直接发送，给用户改的机会
+      this.setData({ input: text });
+      wx.showToast({ title: '到 60 秒上限了，已转成文字，请分段再补', icon: 'none', duration: 2000 });
+    });
+  },
+
+  unsubscribeAutoResult() {
+    if (this._offAutoResult) {
+      this._offAutoResult();
+      this._offAutoResult = null;
+    }
   },
 
   /**
@@ -273,6 +301,9 @@ Page({
   onShow() {
     // tabBar 高亮登记：组件每页独立实例，须由页面显式登记（详见 utils/tabbar.ts）
     setTabBarSelected(this, TAB_INDEX.chat);
+
+    // 回前台重挂自动停结果订阅（onHide 已退订；须在未登录 return 之前挂）
+    this.subscribeAutoResult();
 
     const __app = getApp<IAppOption>();
     const __cls = __app.radiusClassOf ? __app.radiusClassOf() : "";
@@ -547,6 +578,11 @@ Page({
     wx.showToast({ title: key + ' · 待接入', icon: 'none' });
   },
 
+  /** 回到后台/切页：退订自动停结果（asr 是单例，订阅留着会收别的页的文本） */
+  onHide() {
+    this.unsubscribeAutoResult();
+  },
+
   onUnload() {
     // 页面销毁：退订登录态广播，避免回调打到已销毁实例
     const __bus = (getApp() as any)?.eventBus;
@@ -568,6 +604,7 @@ Page({
       this._offAsrState();
       this._offAsrState = null;
     }
+    this.unsubscribeAutoResult();
   },
 
   /** 浮层用：阻止触摸穿透（滚动/误触下方元素） */
@@ -603,6 +640,10 @@ Page({
       cancelAsr();
       return;
     }
+    // 60s 到点已自动停、正在识别：这一轮文本由 subscribeAutoResult 回填。
+    // 这里再走 releaseAsr 只会拿到 null（无害但白跑一次 Promise）
+    const st = getAsrState();
+    if (st.phase === 'recognizing' && st.autoStopped) return;
     const text = await releaseAsr();
     // 回填输入框而不是直接发送：识别可能有误，给用户改的机会
     if (text) this.setData({ input: text });
