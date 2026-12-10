@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>场景舱 ScenarioDesk</title>
     <!--
-      CSP：开发期 dev server 注入与 HMR 需要宽松策略，此处先不加严格 CSP；
-      正式分发前收敛 default-src 'self'（02-技术方案 §4.2 / §4.6 维5）。
+      CSP 由 electron.vite.config.ts 的 cspPlugin 在构建期注入 meta（dev / prod 两套策略）：
+      不放这里是因为开发期需要 HMR 的 ws: 白名单，写死在 HTML 里会让产物也带上开发期放行。
+      验收判据见 07 §4 F2：无 unsafe-eval、connect-src 白名单、DevTools 无 CSP 报错。
     -->
   </head>
   <body>

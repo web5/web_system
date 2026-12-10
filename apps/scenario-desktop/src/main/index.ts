@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session } from 'electron';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
@@ -13,7 +13,7 @@ import type {
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
 import { configPath, loadConfig } from './config';
-import { runSmoke } from './smoke';
+import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
 
 /**
@@ -66,6 +66,8 @@ function createWindow(): void {
 
   // 无头冒烟：`SCENARIO_SMOKE=1 pnpm dev` 时在页面加载完成后跑验收脚本并退出
   if (process.env['SCENARIO_SMOKE'] === '1') {
+    // CSP 违规探针必须在加载前挂：加载期被拦的脚本不会再触发事件
+    attachCspProbe(win);
     win.webContents.once('did-finish-load', () => {
       setTimeout(() => {
         void runSmoke(win);
@@ -242,6 +244,11 @@ void app.whenReady().then(() => {
       void appendAudit({ actor: 'system', action: 'icon.set_failed', detail: iconPath });
     }
   }
+  // 权限默认全拒（07 §3.1）：摄像头/麦克风/通知/剪贴板读等一律不放行，
+  // 要开必须由场景包显式声明（M1 接场景包权限表），不做"默认允许再收紧"。
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

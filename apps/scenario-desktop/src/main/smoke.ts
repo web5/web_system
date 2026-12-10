@@ -21,6 +21,21 @@ const out = (line: string): void => {
   process.stdout.write(`${line}\n`);
 };
 
+/**
+ * CSP 违规采集：必须在页面加载**前**挂上（createWindow 里调），否则加载期的违规抓不到。
+ * 只收「策略拦截」类消息，普通业务 console.warn 不进这个桶。
+ */
+export const cspProbe: { violations: string[] } = { violations: [] };
+
+export function attachCspProbe(win: BrowserWindow): void {
+  win.webContents.on('console-message', (details) => {
+    const text = String(details?.message ?? '');
+    if (/Content Security Policy|Refused to (load|execute|apply|connect)/i.test(text)) {
+      cspProbe.violations.push(text.slice(0, 240));
+    }
+  });
+}
+
 export async function runSmoke(win: BrowserWindow): Promise<void> {
   const checks: Array<{ name: string; ok: boolean; note: string }> = [];
   const record = (name: string, ok: boolean, note: string): void => {
@@ -286,6 +301,42 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
     await rm(dir, { recursive: true, force: true }); // 样例文件用完再清（含 ③c 的空格文件名）
     (dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = originalOpenDialog; // 还原真对话框
+
+    // ⑧ CSP（F2）：先看加载期有没有违规，再做「策略真的在拦」的探针
+    record(
+      'CSP：加载期无违规',
+      cspProbe.violations.length === 0,
+      cspProbe.violations.length === 0 ? 'dev 模式 HMR/样式未被拦' : cspProbe.violations.join(' | ').slice(0, 140),
+    );
+    const csp = (await win.webContents.executeJavaScript(`(() => {
+      const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? '';
+      let evalBlocked = false;
+      try {
+        (0, eval)('1 + 1');
+      } catch {
+        evalBlocked = true;
+      }
+      let inlineBlocked = false;
+      try {
+        const s = document.createElement('script');
+        s.textContent = 'window.__cspInlineProbe = true';
+        document.head.appendChild(s);
+        s.remove();
+        inlineBlocked = window.__cspInlineProbe === undefined;
+      } catch {
+        inlineBlocked = true;
+      }
+      return { meta, evalBlocked, inlineBlocked };
+    })()`)) as { meta: string; evalBlocked: boolean; inlineBlocked: boolean };
+    record(
+      'CSP 策略生效（无 unsafe-eval / 内联脚本被拦）',
+      csp.meta.includes("default-src 'self'") &&
+        csp.meta.includes("script-src 'self'") &&
+        !csp.meta.includes("script-src 'self' 'unsafe-inline'") &&
+        csp.evalBlocked &&
+        csp.inlineBlocked,
+      `策略=${csp.meta.slice(0, 80)}… · eval 被拦=${csp.evalBlocked} · 内联被拦=${csp.inlineBlocked}`,
+    );
 
     // 沙箱模式：读真实窗口状态（app:status 走的就是 webPreferences 里那个 SANDBOXED），不看环境变量
     const live = (await win.webContents.executeJavaScript(
