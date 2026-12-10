@@ -28,6 +28,31 @@ const desktopAPI = {
   },
   doc: {
     open: () => ipcRenderer.invoke('doc:open') as Promise<{ ok: boolean; path?: string; content?: string }>,
+    /** 新建文章 bundle（产物区真文档）：返回 bundle 目录、草稿路径与内容 */
+    bundleNew: (payload: { task?: string; model?: string }) =>
+      ipcRenderer.invoke('doc:bundleNew', payload) as Promise<{
+        ok: boolean;
+        dir?: string;
+        path?: string;
+        content?: string;
+        manifest?: unknown;
+        code?: string;
+        error?: string;
+      }>,
+    /** 列已有产物 bundle（按修改时间倒序） */
+    bundleList: () =>
+      ipcRenderer.invoke('doc:bundleList') as Promise<
+        Array<{ name: string; dir: string; path: string; mtime: string; size: number }>
+      >,
+    /** 打开某个 bundle 的草稿（只允许 artifacts 目录内） */
+    bundleOpen: (payload: { path: string }) =>
+      ipcRenderer.invoke('doc:bundleOpen', payload) as Promise<{
+        ok: boolean;
+        path?: string;
+        content?: string;
+        code?: string;
+        error?: string;
+      }>,
     /** 只选文件不读内容（/read 用）：返回完整路径 */
     pickFile: () =>
       ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string; canceled?: boolean }>,

@@ -51,6 +51,19 @@ export const auditAppendSchema = z
   })
   .strict();
 
+export const bundleNewSchema = z
+  .object({
+    task: z.string().min(1).max(120).optional(),
+    model: z.string().max(120).optional(),
+  })
+  .strict();
+
+export const bundleOpenSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+  })
+  .strict();
+
 /** 把 zod 错误压成一行人话（审计与回执都要短） */
 export function describeIssues(error: z.ZodError, max = 3): string {
   return error.issues

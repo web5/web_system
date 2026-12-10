@@ -19,6 +19,23 @@ interface DesktopAPI {
   doc: {
     open: () => Promise<{ ok: boolean; path?: string; content?: string }>;
     pickFile: () => Promise<{ ok: boolean; path?: string; canceled?: boolean }>;
+    bundleNew: (payload: { task?: string; model?: string }) => Promise<{
+      ok: boolean;
+      dir?: string;
+      path?: string;
+      content?: string;
+      manifest?: unknown;
+      code?: string;
+      error?: string;
+    }>;
+    bundleList: () => Promise<Array<{ name: string; dir: string; path: string; mtime: string; size: number }>>;
+    bundleOpen: (payload: { path: string }) => Promise<{
+      ok: boolean;
+      path?: string;
+      content?: string;
+      code?: string;
+      error?: string;
+    }>;
     save: (payload: { path?: string; content: string }) => Promise<{
       ok: boolean;
       path?: string;

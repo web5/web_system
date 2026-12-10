@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
 import * as Y from 'yjs';
 import { AgentState, reducer, type AgentEvent } from '@collab/core';
+import { evidenceFromToolResult, evidenceToHtml, type EvidenceInput } from '@scenario/core';
 import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
 
 interface ChatMessage {
@@ -15,6 +16,8 @@ interface ChatMessage {
   callId?: string;
   /** 工具结果里的完整路径（单独渲染 + 复制按钮） */
   path?: string;
+  /** 可作为文章证据的数据块（行情/资金流/公告/检索） */
+  evidence?: EvidenceInput;
 }
 
 interface SlashCommand {
@@ -165,6 +168,9 @@ const busy = ref(false);
 const chatEl = ref<HTMLElement | null>(null);
 /** 当前产物对应文件（完整路径，不截断，可复制） */
 const currentFilePath = ref<string | null>(null);
+/** 产物 bundle 列表（写作链） */
+const bundles = ref<Array<{ name: string; dir: string; path: string; mtime: string; size: number }>>([]);
+const currentBundle = ref<string | null>(null);
 const copiedKey = ref<string | null>(null);
 
 let seq = 0;
@@ -244,12 +250,18 @@ function handleEvent(ev: AiEvent): void {
         : `← ${ev.name} 失败：${ev.error ?? '未知'} · as_of ${ev.as_of}`;
       const dataPath =
         typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>)['path'] : undefined;
+      const evidence = ev.ok ? evidenceFromToolResult(ev.name, ev.data, ev.as_of) : null;
       if (target) {
         target.text = head;
         target.meta = ev.ok ? previewOf(ev.data) : ev.error;
         if (typeof dataPath === 'string') target.path = dataPath;
+        if (evidence) target.evidence = evidence;
       } else {
-        push('tool', head, { callId: ev.callId, ...(typeof dataPath === 'string' ? { path: dataPath } : {}) });
+        push('tool', head, {
+          callId: ev.callId,
+          ...(typeof dataPath === 'string' ? { path: dataPath } : {}),
+          ...(evidence ? { evidence } : {}),
+        });
       }
       break;
     }
@@ -301,6 +313,7 @@ onMounted(async () => {
   unsub = window.desktopAPI.ai.onEvent(handleEvent);
 
   toolList.value = await window.desktopAPI.tool.list();
+  await refreshBundles();
   packs.value = await window.desktopAPI.pack.list();
   appStatus.value = await window.desktopAPI.app.status();
   const tokenText = appStatus.value.tokenPresent ? '已配置' : '未配置（可用 /read 走本地回合）';
@@ -431,7 +444,8 @@ async function runToolCommand(text: string): Promise<void> {
         push('error', '公告返回空结果');
         return;
       }
-      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}` });
+      const noticeEv = evidenceFromToolResult('data.announcement', res.data, res.as_of ?? '');
+      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}`, ...(noticeEv ? { evidence: noticeEv } : {}) });
       if (d.mode === 'list' && d.items?.length) {
         for (const it of d.items.slice(0, 8)) push('tool', `${it.publishedAt} · ${it.title}`, { meta: `id ${it.id}` });
       }
@@ -456,7 +470,8 @@ async function runToolCommand(text: string): Promise<void> {
         push('error', '资金流返回空结果');
         return;
       }
-      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}` });
+      const flowEv = evidenceFromToolResult('data.fundflow', res.data, res.as_of ?? '');
+      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}`, ...(flowEv ? { evidence: flowEv } : {}) });
       if (d.gate && d.gate.passed === false && d.gate.veto?.length) {
         for (const v of d.gate.veto) push('system', `⛔ ${v}`);
       }
@@ -484,7 +499,11 @@ async function runToolCommand(text: string): Promise<void> {
         return;
       }
       // 数据时效是硬要求：摘要里已经带来源/数据日/as_of，stale 再单独提醒一次
-      push('assistant', d.summary ?? `${d.quotes.length} 条行情`, { meta: `as_of ${d.asOf ?? '-'}` });
+      const quoteEv = evidenceFromToolResult('data.quote', res.data, res.as_of ?? '');
+      push('assistant', d.summary ?? `${d.quotes.length} 条行情`, {
+        meta: `as_of ${d.asOf ?? '-'}`,
+        ...(quoteEv ? { evidence: quoteEv } : {}),
+      });
       if (d.stale) push('system', `⚠️ 数据日 ${d.tradeDate ?? '未知'} 不是今天，按「数据时效」口径使用`);
       if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
       return;
@@ -506,7 +525,11 @@ async function runToolCommand(text: string): Promise<void> {
       push('assistant', `没有命中「${query}」${d?.note ? `：${d.note}` : ''}`);
       return;
     }
-    push('assistant', `命中 ${hits.length} 条（${d?.tookMs ?? 0}ms）`, { meta: `索引 as_of ${d?.asOf ?? '-'}` });
+    const searchEv = evidenceFromToolResult('kb.search', res.data, res.as_of ?? '');
+    push('assistant', `命中 ${hits.length} 条（${d?.tookMs ?? 0}ms）`, {
+      meta: `索引 as_of ${d?.asOf ?? '-'}`,
+      ...(searchEv ? { evidence: searchEv } : {}),
+    });
     for (const h of hits.slice(0, 8)) {
       push('tool', `${h.snippet}\n为什么：${h.why}`, { path: h.path, meta: h.citation.locator });
     }
@@ -552,9 +575,75 @@ async function openDoc(): Promise<void> {
   status.value = `已载入：${res.path ?? '(未知路径)'}`;
 }
 
+/** 刷新产物列表（只列有 04-article/draft-v1.md 的 bundle） */
+async function refreshBundles(): Promise<void> {
+  try {
+    bundles.value = await window.desktopAPI.doc.bundleList();
+  } catch {
+    bundles.value = [];
+  }
+}
+
+/** 新建文章：在产物目录落一个 bundle（manifest + 草稿），并把草稿载入编辑器 */
+async function newArticle(): Promise<void> {
+  const task = (instruction.value.trim() || '未命名研究').slice(0, 60);
+  const res = await window.desktopAPI.doc.bundleNew({ task });
+  if (!res.ok || !res.path || res.content === undefined) {
+    push('error', `新建文章失败：${res.error ?? '未知原因'}`);
+    return;
+  }
+  instruction.value = '';
+  editor.value?.commands.setContent(mdToHtml(res.content));
+  currentFilePath.value = res.path;
+  currentBundle.value = res.dir ?? null;
+  status.value = `新建产物：${res.dir ?? res.path}`;
+  push('system', `已新建产物 bundle：${res.dir ?? ''}（草稿 ${res.path}）`);
+  await refreshBundles();
+}
+
+/** 打开已有 bundle 的草稿 */
+async function openBundle(path: string): Promise<void> {
+  const res = await window.desktopAPI.doc.bundleOpen({ path });
+  if (!res.ok || res.content === undefined) {
+    push('error', `打开产物失败：${res.error ?? '未知原因'}`);
+    return;
+  }
+  editor.value?.commands.setContent(mdToHtml(res.content));
+  currentFilePath.value = res.path ?? null;
+  currentBundle.value = res.path ? res.path.split('/04-article/')[0] : null;
+  status.value = `已载入产物：${res.path ?? ''}`;
+}
+
+/** 数据证据 → 插到产物区末尾（带来源与 as_of，不改写原文） */
+function insertEvidence(msg: ChatMessage): void {
+  if (!msg.evidence || !editor.value) return;
+  const html = evidenceToHtml(msg.evidence);
+  const end = editor.value.state.doc.content.size;
+  editor.value.chain().focus().insertContentAt(end, html).run();
+  push('system', `已插入证据（${msg.evidence.kind}，as_of ${msg.evidence.asOf}）`);
+}
+
+/** 极简 markdown → HTML（标题/列表/引用/段落），产物区够用即可 */
+function mdToHtml(md: string): string {
+  const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return md
+    .split('\n')
+    .map((line) => {
+      const h = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (h) return `<h${h[1].length}>${esc(h[2])}</h${h[1].length}>`;
+      if (/^\s*[-*]\s+/.test(line)) return `<ul><li>${esc(line.replace(/^\s*[-*]\s+/, ''))}</li></ul>`;
+      if (/^>\s?/.test(line)) return `<blockquote><p>${esc(line.replace(/^>\s?/, ''))}</p></blockquote>`;
+      return line.trim().length === 0 ? '<p></p>' : `<p>${esc(line)}</p>`;
+    })
+    .join('');
+}
+
 async function saveDoc(): Promise<void> {
   if (!editor.value) return;
-  const res = await window.desktopAPI.doc.save({ content: editor.value.getText() });
+  const res = await window.desktopAPI.doc.save({
+    ...(currentFilePath.value ? { path: currentFilePath.value } : {}),
+    content: editor.value.getText(),
+  });
   if (res.ok) {
     status.value = `已保存：${res.path ?? '(未指定路径)'}`;
     if (res.path) currentFilePath.value = res.path;
@@ -585,6 +674,15 @@ async function saveDoc(): Promise<void> {
         <span class="tools">工具 {{ toolList.length }}：{{ toolList.map((t) => t.name).join(' / ') || '—' }}</span>
       </div>
       <div class="actions">
+        <button data-action="new-article" @click="newArticle">新建文章</button>
+        <select
+          class="bundle-picker"
+          :value="currentFilePath ?? ''"
+          @change="openBundle(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">产物（{{ bundles.length }}）</option>
+          <option v-for="b in bundles" :key="b.path" :value="b.path">{{ b.name }}</option>
+        </select>
         <button @click="openDoc">打开文本</button>
         <button @click="saveDoc">保存产物</button>
         <button class="ghost" @click="abortTurn">取消回合</button>
@@ -602,6 +700,10 @@ async function saveDoc(): Promise<void> {
               <button class="mini" @click="copyPath(m.path, `msg-${m.id}`)">
                 {{ copiedKey === `msg-${m.id}` ? '已复制' : '复制' }}
               </button>
+            </div>
+            <div v-if="m.evidence" class="evidence-row">
+              <span class="ev-tag">证据 · {{ m.evidence.kind }} · as_of {{ m.evidence.asOf }}</span>
+              <button class="mini" data-action="insert-evidence" @click="insertEvidence(m)">插入到文章</button>
             </div>
             <pre v-if="m.meta" class="meta">{{ m.meta }}</pre>
           </div>
@@ -814,6 +916,31 @@ button.ghost {
   padding: 10px 16px;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
 }
+.bundle-picker {
+  max-width: 200px;
+  padding: 4px 6px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.evidence-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 3px solid #0ea5a4;
+  background: #f6fbfb;
+  border-radius: 4px;
+}
+
+.ev-tag {
+  font-size: 11px;
+  color: #0b6b6a;
+}
+
 .palette {
   position: absolute;
   left: 16px;

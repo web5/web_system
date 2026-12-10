@@ -141,6 +141,47 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       /* 清理失败不影响验收结论 */
     }
 
+    // ①e 写作链（离线可验）：新建 bundle → 列表 → 保存 → 越界读被拒
+    const bundleNew = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.doc.bundleNew({ task: '冒烟文章' })",
+    )) as { ok?: boolean; dir?: string; path?: string; content?: string; error?: string };
+    record(
+      '产物 bundle：新建（模板 + manifest）',
+      bundleNew.ok === true &&
+        String(bundleNew.content ?? '').includes('## 一、结论') &&
+        String(bundleNew.content ?? '').includes('## 五、引用与数据来源') &&
+        String(bundleNew.content ?? '').includes('不构成投资建议') &&
+        String(bundleNew.path ?? '').includes('/04-article/draft-v1.md'),
+      bundleNew.ok ? `dir=${String(bundleNew.dir).slice(-46)}` : String(bundleNew.error ?? '-').slice(0, 60),
+    );
+
+    const bundleList = (await win.webContents.executeJavaScript('window.desktopAPI.doc.bundleList()')) as Array<{
+      name?: string;
+      path?: string;
+    }>;
+    record(
+      '产物 bundle：列表包含新建项',
+      Array.isArray(bundleList) && bundleList.some((b) => b.path === bundleNew.path),
+      `列表 ${Array.isArray(bundleList) ? bundleList.length : '?'} 项`,
+    );
+
+    const bundleSave = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.save({ path: ${JSON.stringify(bundleNew.path ?? '')}, content: ${JSON.stringify('# 冒烟文章\n\n已保存。')} })`,
+    )) as { ok?: boolean; code?: string };
+    record('产物 bundle：保存走 F5 白名单', bundleSave.ok === true, `code=${String(bundleSave.code ?? 'ok')}`);
+
+    const bundleEscape = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.doc.bundleOpen({ path: '/etc/hosts' })",
+    )) as { ok?: boolean; code?: string };
+    record(
+      '产物 bundle：越界读被拒（path_denied）',
+      bundleEscape.ok === false && bundleEscape.code === 'path_denied',
+      `code=${String(bundleEscape.code)}`,
+    );
+
+    // 清理冒烟产物（保留用户自己的产物）
+    if (bundleNew.dir) await rm(String(bundleNew.dir), { recursive: true, force: true });
+
     // ② 渲染进程挂载
     const logo = (await win.webContents.executeJavaScript(
       'document.querySelector(".brand .logo")?.textContent ?? "(none)"',
@@ -432,6 +473,21 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         '/quote 命令端到端（消息流展示来源 + 数据日）',
         quoteUi.includes('数据日') && quoteUi.includes('腾讯'),
         quoteUi.replace(/\s+/g, ' ').slice(-90),
+      );
+
+      // 引用回填：/quote 的结果消息应出现「插入到文章」，点一下产物区就多一段带来源的证据
+      const insertProbe = (await win.webContents.executeJavaScript(`(async () => {
+        const btn = document.querySelector('.evidence-row button[data-action="insert-evidence"]');
+        if (!btn) return { found: false };
+        btn.click();
+        await new Promise((r) => setTimeout(r, 200));
+        const text = document.querySelector('.ProseMirror')?.textContent || '';
+        return { found: true, hasSource: text.includes('来源：'), hasAsOf: text.includes('as_of') };
+      })()`)) as { found?: boolean; hasSource?: boolean; hasAsOf?: boolean };
+      record(
+        '引用回填：证据插入产物区（带来源 + as_of）',
+        insertProbe.found === true && insertProbe.hasSource === true && insertProbe.hasAsOf === true,
+        `按钮=${String(insertProbe.found)} · 来源=${String(insertProbe.hasSource)} · as_of=${String(insertProbe.hasAsOf)}`,
       );
 
       // 主力资金 13 关卡：真实取数 + 多周期累计 + 分级

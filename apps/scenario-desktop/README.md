@@ -35,9 +35,9 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（24 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告真实取数（32 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（34 项，TokenHub）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（28 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告真实取数（37 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（39 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 ```
@@ -222,6 +222,32 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | 全文 | 按公告 ID 拉全文，默认截断 **8000 字**并标 `truncated`（原文不出本机的下限保护） |
 | 局限 | 上游 `url` 常为空；公告类型码是数字（0=全部），语义映射未做（等场景需要再补） |
 
+### 写作链：产物 bundle + 文章模板 + 引用回填（S2）
+
+产物区不再是占位文档。点「新建文章」会在**可写白名单目录**里落一个 bundle：
+
+```
+~/.scenariodesk/artifacts/<YYYY-MM-DD>-<任务slug>-<HHmm>/
+├── manifest.json                 # bundle_id / task / created_at / model / files / sources / compliance
+└── 04-article/draft-v1.md        # 文章骨架（可编辑，保存回到这里）
+```
+
+模板照着 `12` 七步循环的「判断 → 交付」段生成，五节固定：
+
+| 节 | 作用 |
+|---|---|
+| 一、结论 | 先写结论再写论据 |
+| 二、证据 | 由「插入到文章」回填的数据块，**每条带来源 / 数据时间 / as_of / 引用坐标** |
+| 三、逻辑 | 假设（标置信度）→ 支持证据 → 反证 → **失效条件** |
+| 四、风险提示 | 数据时效、口径（腾讯主力=超大单+大单，跨源不可比） |
+| 五、引用与数据来源 | 可回读的 `path#L5-L7` 清单 + 「不构成投资建议」 |
+
+**引用回填**：`/quote`、`/flow`、`/notice`、`/search`、以及模型回合里的 `data.*` / `kb.search` 工具结果，
+卡片上都有「插入到文章」按钮 —— 一键把 `[行情] … 来源：腾讯自选股(westock)，数据时间 …；as_of …` 插到草稿末尾。
+证据是**原样搬运**，模板不替用户改写。
+
+安全：bundle 建在 F5 写白名单内（`writeRoots`）；`doc:bundleOpen` 只允许读该目录内的 `.md`（越界回 `path_denied`）。
+
 ## S1 已通 / 未通（诚实清单）
 
 | 项 | 状态 |
@@ -242,6 +268,7 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | **行情快照 `data.quote`**（腾讯双通道 + 数据时效 + 出网白名单） | ✅ 已跑：冒烟真实取数（`westock-cli` 通道，上证指数/万华） |
 | **主力资金 `data.fundflow`**（13 关卡 + 多周期 + 分级） | ✅ 已跑：冒烟真实取数（600309，20 日，2 条否决），`/flow` 端到端；固定免责声明 |
 | **公告 `data.announcement`**（发布时间口径 + 全文回读） | ✅ 已跑：冒烟 3 条（列表倒序、按 ID 拉全文、`/notice` UI） |
+| **写作链：产物 bundle + 文章模板 + 引用回填** | ✅ 已跑：冒烟 5 条（新建模板/manifest、列表、保存走 F5、越界读拒绝、证据插入带来源与 as_of） |
 | **gateway 通道实测** | ✅ 已跑：201 + SSE 三帧，桌面端在 gateway 模式下冒烟 **28/28**（答案「收到」、usage 912/28）；协议差异已用 `gatewayProtocol.ts` 适配 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |

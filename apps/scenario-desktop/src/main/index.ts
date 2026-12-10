@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
 import path from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { buildArticleBundle, BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
 import type {
   AppStatus,
   AuditEntry,
@@ -17,6 +17,8 @@ import {
   aiRunSchema,
   approvalDecideSchema,
   auditAppendSchema,
+  bundleNewSchema,
+  bundleOpenSchema,
   clipboardWriteSchema,
   docSaveSchema,
   toolRunSchema,
@@ -164,6 +166,63 @@ handle('doc:save', docSaveSchema, async (payload, event) => {
   await writeFile(target, payload.content, 'utf-8');
   await appendAudit({ actor: 'human', action: 'doc.save', detail: target });
   return { ok: true, path: target, authorizedBy, as_of: asOf };
+});
+
+// ── IPC：产物 bundle（写作链）──
+// 产物区不再是占位文档：新建 = 在 F5 白名单目录里落一个 bundle（manifest + 草稿）
+handle('doc:bundleNew', bundleNewSchema, async (payload) => {
+  const createdAt = new Date().toISOString();
+  const bundle = buildArticleBundle({
+    task: payload.task ?? '未命名研究',
+    createdAt,
+    ...(payload.model ? { model: payload.model } : {}),
+  });
+  const dir = path.join(artifactsDir(), bundle.dirName);
+  const articleDir = path.join(dir, '04-article');
+  const draftPath = path.join(articleDir, 'draft-v1.md');
+  await mkdir(articleDir, { recursive: true });
+  await writeFile(draftPath, bundle.draft, 'utf-8');
+  await writeFile(path.join(dir, 'manifest.json'), JSON.stringify(bundle.manifest, null, 2), 'utf-8');
+  await appendAudit({ actor: 'human', action: 'bundle.new', detail: dir });
+  return { ok: true, dir, path: draftPath, content: bundle.draft, manifest: bundle.manifest, as_of: createdAt };
+});
+
+handleVoid('doc:bundleList', async () => {
+  const root = artifactsDir();
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: Array<{ name: string; dir: string; path: string; mtime: string; size: number }> = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(root, entry.name);
+    const draft = path.join(dir, '04-article', 'draft-v1.md');
+    try {
+      const st = await stat(draft);
+      out.push({ name: entry.name, dir, path: draft, mtime: st.mtime.toISOString(), size: st.size });
+    } catch {
+      // 没有草稿的目录不是产物 bundle，跳过
+    }
+  }
+  out.sort((a, b) => (a.mtime < b.mtime ? 1 : a.mtime > b.mtime ? -1 : 0));
+  return out.slice(0, 50);
+});
+
+handle('doc:bundleOpen', bundleOpenSchema, async (payload) => {
+  // 只允许读产物目录内的草稿：渲染层传什么路径都不能越界
+  const decision = await assertWritablePath(payload.path, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+  if (!decision.path.endsWith('.md')) return { ok: false, code: 'path_denied', error: '只允许打开 .md 草稿' };
+  try {
+    const content = await readFile(decision.path, 'utf-8');
+    await appendAudit({ actor: 'human', action: 'bundle.open', detail: decision.path });
+    return { ok: true, path: decision.path, content };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
 });
 
 // `/read` 不带路径时弹系统文件选择（渲染层只拿到路径，不碰文件内容）

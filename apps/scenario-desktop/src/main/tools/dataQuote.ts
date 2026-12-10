@@ -129,8 +129,14 @@ export async function fetchQuotes(
     }
   }
 
-  const quotes = await fetchFromGtimg(codes);
-  return { source: 'qt-gtimg', quotes, warnings };
+  try {
+    const quotes = await fetchFromGtimg(codes);
+    return { source: 'qt-gtimg', quotes, warnings };
+  } catch (err) {
+    // 两条通道都挂了：把两条原因一起给出来，别只让上层看到 "fetch failed"
+    const detail = warnings.length > 0 ? `；前置通道：${warnings.join('；')}` : '';
+    throw new Error(`行情取数失败（腾讯两通道均不可用）：${(err as Error).message}${detail}`);
+  }
 }
 
 /** 组结果：补齐 missing / invalid / 数据时效，绝不静默 */

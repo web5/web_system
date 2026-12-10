@@ -21,6 +21,15 @@ interface LocalIntent {
 const PREVIEW_CHARS = 600;
 /** 带给模型的正文上限：产品口径是「原文不出本机，只发必要片段」，这里给一个硬上限并明示 */
 const CHAIN_CHAR_LIMIT = 12000;
+/**
+ * 模型请求的硬上限：连接挂死时不能把整回合拖住（实测 2026-12-10：网络抖动导致冒烟挂 10 分钟）。
+ * 120s 对长回答也够用；超时按「错误」上报，而不是静默停住。
+ */
+const MODEL_TIMEOUT_MS = 120_000;
+
+function modelSignal(caller: AbortSignal): AbortSignal {
+  return AbortSignal.any([caller, AbortSignal.timeout(MODEL_TIMEOUT_MS)]);
+}
 
 /**
  * S1 的本地工具意图识别：确定性规则，覆盖「一句话 → 一次工具 → 一条回复」。
@@ -274,7 +283,7 @@ async function runOpenAiPrompt(
       stream: true,
       messages: [{ role: 'user', content: prompt }],
     }),
-    signal: abort.signal,
+    signal: modelSignal(abort.signal),
   });
 
   if (!res.ok || !res.body) {
@@ -313,7 +322,7 @@ async function runGatewayPrompt(
     res = await postSse(agentRunUrl(cfg), {
       headers: { Authorization: `Bearer ${cfg.token}` },
       body: JSON.stringify({ userInput: prompt, model: cfg.model }),
-      signal: abort.signal,
+      signal: modelSignal(abort.signal),
     });
   } catch (err) {
     if (abort.signal.aborted) return; // 主动取消不报错
