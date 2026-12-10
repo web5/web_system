@@ -27,6 +27,8 @@ import { handle, handleVoid, on } from './ipc/guard';
 import {
   aiRunSchema,
   approvalDecideSchema,
+  artifactApplySchema,
+  artifactUndoSchema,
   auditAppendSchema,
   bundleNewSchema,
   bundleOpenSchema,
@@ -46,6 +48,7 @@ import {
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
+import { applyArtifactToFile, undoArtifactApply } from './artifactEdit';
 import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
 import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
@@ -459,6 +462,30 @@ handleVoid('pack:current', () => {
   const cfg = loadConfig();
   const pack = getBuiltinPack(cfg.packId);
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
+});
+
+// ── IPC：产物补丁（模型提议，用户应用/撤销）──
+handle('artifact:apply', artifactApplySchema, async (payload) => {
+  const cfg = loadConfig();
+  const res = await applyArtifactToFile({
+    path: payload.path,
+    find: payload.find,
+    replace: payload.replace,
+    roots: cfg.allowedRoots,
+  });
+  if (res.ok) {
+    await appendAudit({ actor: 'human', action: 'artifact.apply', detail: `${payload.path} · find=${payload.find.length}字` });
+  }
+  return res;
+});
+
+handle('artifact:undo', artifactUndoSchema, async (payload) => {
+  const cfg = loadConfig();
+  const res = await undoArtifactApply({ path: payload.path, roots: cfg.allowedRoots });
+  if (res.ok) {
+    await appendAudit({ actor: 'human', action: 'artifact.undo', detail: payload.path });
+  }
+  return res;
 });
 
 // ── IPC：会话（P0：持久化 + 恢复最近一条）──

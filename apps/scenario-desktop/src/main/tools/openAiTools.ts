@@ -55,6 +55,28 @@ export function buildModelTools(registry: RegistryLike = defaultRegistry as unkn
       function: { name: api, description: spec.description, parameters: spec.inputSchema },
     });
   }
+
+  // 合成工具：只「提议」，不写盘（真正的写在 artifact:apply，由用户点击触发）
+  byApiName.set('artifact_propose', { name: 'artifact.propose', title: '提议改稿', risk: 'low' });
+  out.push({
+    type: 'function',
+    function: {
+      name: 'artifact_propose',
+      description:
+        '向用户提议修改当前文稿的一段。不会直接写入，用户点「应用」后才生效。find 必须是原文里精确且唯一的片段（≥8 字），replace 是替换后的文字。',
+      parameters: {
+        type: 'object',
+        properties: {
+          find: { type: 'string', description: '原文中要替换的精确片段（≥8 字，全文唯一）' },
+          replace: { type: 'string', description: '替换后的文字' },
+          reason: { type: 'string', description: '为什么这样改（给用户看）' },
+        },
+        required: ['find', 'replace'],
+        additionalProperties: false,
+      },
+    },
+  });
+
   return { tools: out, byApiName };
 }
 
@@ -77,5 +99,7 @@ export function modelToolPromptNote(): string {
     'data_quote 行情 / data_fundflow 主力资金 / data_announcement 公告 / data_dragon 龙虎榜 /',
     'data_research 研报 / kb_search 本地检索 / file_read 读文件。',
     '需要数据时直接调用，不要凭记忆报数；工具失败就说明失败。',
+    '改稿用 artifact_propose：find 给原文精确片段（≥8 字且全文唯一），replace 给新文，',
+    '不要整篇重写；用户确认后才生效。',
   ].join(' ');
 }

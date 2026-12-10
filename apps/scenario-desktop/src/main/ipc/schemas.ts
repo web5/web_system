@@ -19,6 +19,8 @@ export const aiRunSchema = z
     packId: z.string().max(100).optional(),
     /** 会话作用域：bundle:<目录> 或 file:<路径>；用于「对话跟着文档走」 */
     bundleId: z.string().max(4096).optional(),
+    /** 当前打开的文稿（提议改稿的目标） */
+    docPath: z.string().max(4096).optional(),
   })
   .strict();
 
@@ -119,6 +121,20 @@ export const conversationNewSchema = z
 export const conversationGetSchema = z
   .object({
     id: z.string().min(1).max(100),
+  })
+  .strict();
+
+export const artifactApplySchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    find: z.string().min(1).max(4000),
+    replace: z.string().max(20000),
+  })
+  .strict();
+
+export const artifactUndoSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
   })
   .strict();
 

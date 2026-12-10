@@ -10,6 +10,8 @@ export interface AiRunRequest {
   packId?: string
   /** 会话作用域：bundle:<目录> 或 file:<路径> */
   bundleId?: string
+  /** 当前打开的文稿路径（提议改稿应用的目标） */
+  docPath?: string
 }
 
 export type RiskLevel = 'low' | 'medium' | 'high'
@@ -34,6 +36,12 @@ export type AiEvent =
   | { type: 'approval_required'; callId: string; name: string; input: unknown; risk: RiskLevel; approvalId: string }
   | { type: 'citation'; citation: Citation }
   | { type: 'artifact_candidate'; kind: string; title?: string; path?: string }
+  /** 模型提议改稿（不落盘；用户点应用才生效） */
+  | {
+      type: 'artifact_proposal';
+      callId: string;
+      proposal: { find: string; replace: string; reason?: string; docPath?: string };
+    }
   | { type: 'usage'; promptTokens?: number; completionTokens?: number; estimated?: boolean }
   | { type: 'tool'; name?: string; input?: unknown }
   | { type: 'done' }

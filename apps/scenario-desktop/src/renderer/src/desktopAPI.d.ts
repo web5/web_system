@@ -103,6 +103,15 @@ interface DesktopAPI {
   app: {
     status: () => Promise<AppStatus>;
   };
+  artifact: {
+    apply: (payload: { path: string; find: string; replace: string }) => Promise<{
+      ok: boolean;
+      content?: string;
+      error?: string;
+      code?: string;
+    }>;
+    undo: (payload: { path: string }) => Promise<{ ok: boolean; content?: string; error?: string; code?: string }>;
+  };
   conversation: {
     latest: () => Promise<{ ok: boolean; conversation?: unknown }>;
     new: (payload?: { bundleId?: string }) => Promise<{ ok: boolean; conversation?: unknown }>;

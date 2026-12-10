@@ -50,6 +50,8 @@ interface ModelPayload {
   messages: ChatMessage[];
   /** gateway 通道只收 userInput，用压平后的文本 */
   gatewayInput: string;
+  /** 当前打开的文稿（提议改稿的目标） */
+  docPath?: string;
 }
 
 function modelSignal(caller: AbortSignal): AbortSignal {
@@ -124,6 +126,7 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
     const payload: ModelPayload = {
       messages: buildChatMessages({ system, history, user: composed.prompt }),
       gatewayInput: composeGatewayInput({ system, history, user: composed.prompt }),
+      ...(req.docPath ? { docPath: req.docPath } : {}),
     };
     const answer = await runModelPrompt(send, payload, abort);
     if (answer.trim().length > 0) {
@@ -353,7 +356,7 @@ async function runModelPrompt(send: (e: AiEvent) => void, payload: ModelPayload,
     }
   }
 
-  if (cfg.provider === 'openai') return runOpenAiPrompt(send, payload.messages, abort, cfg);
+  if (cfg.provider === 'openai') return runOpenAiPrompt(send, payload.messages, abort, cfg, payload.docPath);
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
@@ -433,6 +436,7 @@ async function runOpenAiPrompt(
   baseMessages: ChatMessage[],
   abort: AbortController,
   cfg: AppConfig,
+  docPath?: string,
 ): Promise<string> {
   if (!cfg.model) {
     send({ type: 'error', message: 'openai 通道未配置模型名（环境变量 AI_MODEL 或 config.json 的 model）' });
@@ -476,6 +480,29 @@ async function runOpenAiPrompt(
         input = tc.arguments.trim().length > 0 ? JSON.parse(tc.arguments) : {};
       } catch {
         parseError = `工具参数不是合法 JSON：${tc.arguments.slice(0, 120)}`;
+      }
+
+      // 提议改稿：只展示给用户，不写盘（apply 由用户点击触发）
+      if (tc.name === 'artifact_propose') {
+        const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+        const find = typeof args['find'] === 'string' ? args['find'] : '';
+        const replace = typeof args['replace'] === 'string' ? args['replace'] : '';
+        const reason = typeof args['reason'] === 'string' ? args['reason'] : undefined;
+        if (find.trim().length < 8) {
+          const message = 'find 太短：请给原文中至少 8 字、全文唯一的片段';
+          send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: false, error: message, as_of: new Date().toISOString() });
+          messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: message }) });
+          continue;
+        }
+        send({
+          type: 'artifact_proposal',
+          callId: tc.id,
+          proposal: { find, replace, ...(reason ? { reason } : {}), ...(docPath ? { docPath } : {}) },
+        });
+        const note = '已向用户展示修改提议，等待确认；未写入文件';
+        send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: true, data: { shown: true }, as_of: new Date().toISOString() });
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: true, note }) });
+        continue;
       }
 
       send({ type: 'tool_call', callId: tc.id, name: meta?.name ?? tc.name, input });

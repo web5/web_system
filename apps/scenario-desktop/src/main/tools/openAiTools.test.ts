@@ -28,14 +28,16 @@ describe('工具暴露与名字映射', () => {
         { name: 'not.allowed' },
       ]),
     );
-    expect(built.tools.map((t) => t.function.name)).toEqual(['data_quote']);
+    expect(built.tools.map((t) => t.function.name)).toEqual(['data_quote', 'artifact_propose']);
     expect(built.byApiName.get('data_quote')?.name).toBe('data.quote');
+    expect(built.byApiName.get('artifact_propose')?.name).toBe('artifact.propose');
   });
 
   it('function name 合法（只含字母数字下划线短横）', () => {
     const built = buildModelTools(registry(MODEL_TOOL_ALLOWLIST.map((name) => ({ name }))));
     for (const t of built.tools) expect(t.function.name).toMatch(/^[a-zA-Z0-9_-]+$/);
     expect(built.byApiName.get('data_quote')?.name).toBe('data.quote');
+    expect(built.byApiName.get('artifact_propose')?.name).toBe('artifact.propose');
   });
 
   it('同名转义冲突时追加下划线（不丢工具）', () => {

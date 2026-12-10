@@ -241,6 +241,13 @@ interface WorkspaceView {
   locale: 'zh-CN' | 'en-US';
   paths: Record<string, string>;
 }
+interface ProposalView {
+  find: string;
+  replace: string;
+  reason?: string;
+  docPath?: string;
+}
+
 interface StoredConversation {
   id: string;
   title: string;
@@ -259,6 +266,11 @@ interface ScaffoldView {
 const workspace = ref<WorkspaceView | null>(null);
 /** 当前会话 id（主进程持久化；刷新/重启后恢复最近一条） */
 const conversationId = ref<string | null>(null);
+/** 模型提议的改稿（未应用）；一次只展示一条 */
+const proposal = ref<ProposalView | null>(null);
+const proposalBusy = ref(false);
+/** 最近一次应用的路径（用于撤销） */
+const lastAppliedPath = ref<string | null>(null);
 const workspaceScaffold = ref<ScaffoldView[]>([]);
 const onboarding = ref<'none' | 'language' | 'directory' | 'ready'>('none');
 const onboardingLocale = ref<'zh-CN' | 'en-US'>(
@@ -346,6 +358,63 @@ async function finishOnboarding(): Promise<void> {
   if (workspace.value) {
     push('system', `空间已就绪：${workspace.value.spaceRoot}`);
     status.value = `空间：${workspace.value.name}`;
+  }
+}
+
+function dismissProposal(): void {
+  proposal.value = null;
+}
+
+async function applyProposal(): Promise<void> {
+  const p = proposal.value;
+  if (!p || proposalBusy.value) return;
+  if (!p.docPath) {
+    push('error', '没有打开的文稿，无法应用修改');
+    return;
+  }
+  proposalBusy.value = true;
+  try {
+    const res = await window.desktopAPI.artifact.apply({ path: p.docPath, find: p.find, replace: p.replace });
+    if (!res.ok || res.content === undefined) {
+      push('error', `应用失败：${res.error ?? '未知原因'}`);
+      return;
+    }
+    loadingDoc = true;
+    editor.value?.commands.setContent(mdToHtml(res.content));
+    setTimeout(() => {
+      loadingDoc = false;
+    }, 0);
+    dirty.value = false;
+    currentFilePath.value = p.docPath;
+    lastAppliedPath.value = p.docPath;
+    proposal.value = null;
+    status.value = '已应用修改（可撤销）';
+  } catch (err) {
+    push('error', `应用失败：${(err as Error).message}`);
+  } finally {
+    proposalBusy.value = false;
+  }
+}
+
+async function undoApply(): Promise<void> {
+  const target = lastAppliedPath.value;
+  if (!target) return;
+  try {
+    const res = await window.desktopAPI.artifact.undo({ path: target });
+    if (!res.ok || res.content === undefined) {
+      push('error', `撤销失败：${res.error ?? '未知原因'}`);
+      return;
+    }
+    loadingDoc = true;
+    editor.value?.commands.setContent(mdToHtml(res.content));
+    setTimeout(() => {
+      loadingDoc = false;
+    }, 0);
+    dirty.value = false;
+    lastAppliedPath.value = null;
+    status.value = '已撤销修改';
+  } catch (err) {
+    push('error', `撤销失败：${(err as Error).message}`);
   }
 }
 
@@ -724,6 +793,18 @@ function handleEvent(ev: AiEvent): void {
       failed.retryable = Boolean(lastInstruction.value);
       busy.value = false;
       agentState.value = AgentState.Idle;
+      break;
+    }
+    case 'artifact_proposal': {
+      const p = ev.proposal;
+      if (p && typeof p.find === 'string' && typeof p.replace === 'string') {
+        proposal.value = {
+          find: p.find,
+          replace: p.replace,
+          ...(typeof p.reason === 'string' ? { reason: p.reason } : {}),
+          ...(typeof p.docPath === 'string' ? { docPath: p.docPath } : {}),
+        };
+      }
       break;
     }
     case 'info': {
@@ -1126,6 +1207,7 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
     docSnapshot: editor.value?.getText() ?? '',
     ...(conversationId.value ? { conversationId: conversationId.value } : {}),
     ...(currentScope.value ? { bundleId: currentScope.value } : {}),
+    ...(currentFilePath.value ? { docPath: currentFilePath.value } : {}),
     ...(currentPack.value ? { packId: currentPack.value.id } : {}),
   });
 }
@@ -1305,6 +1387,8 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
   currentDraftVersion.value = versionOfPath(res.path ?? null);
   await refreshDrafts();
   dirty.value = false;
+  proposal.value = null;
+  lastAppliedPath.value = null;
   void loadConversationFor(currentScope.value);
   const latest = currentDrafts.value[currentDrafts.value.length - 1];
   if (preferLatest && latest && latest.path !== res.path) {
@@ -1613,6 +1697,27 @@ async function saveDoc(): Promise<void> {
 
             <button v-if="m.retryable" class="mini retry" data-action="retry" @click="retryLast()">重试</button>
           </div>
+        </div>
+
+        <div v-if="proposal" class="proposal-card" data-testid="artifact-proposal">
+          <div class="proposal-head">
+            <strong>建议修改</strong>
+            <span v-if="proposal.reason" class="proposal-reason">{{ proposal.reason }}</span>
+          </div>
+          <div class="proposal-diff">
+            <div class="proposal-side old"><span>原文</span><pre>{{ proposal.find }}</pre></div>
+            <div class="proposal-side new"><span>改为</span><pre>{{ proposal.replace }}</pre></div>
+          </div>
+          <div class="proposal-actions">
+            <button class="ghost" @click="dismissProposal">放弃</button>
+            <button class="primary" :disabled="proposalBusy || !proposal.docPath" @click="applyProposal">
+              {{ proposalBusy ? '应用中…' : '应用到文章' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="lastAppliedPath" class="undo-bar">
+          已应用修改
+          <button class="mini" @click="undoApply">撤销</button>
         </div>
 
         <div class="composer" :data-busy="busy ? '1' : '0'">
@@ -2928,6 +3033,68 @@ button.ghost:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px;
   color: #374151;
+}
+
+/* 改稿提议 / 撤销条 */
+.proposal-card {
+  margin: 8px 14px 0;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  border-radius: 10px;
+  background: #fffaf5;
+  padding: 10px 12px;
+}
+.proposal-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12.5px;
+}
+.proposal-reason {
+  color: #6b7280;
+  font-size: 11.5px;
+}
+.proposal-diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+.proposal-side {
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 8px;
+  background: #fff;
+  padding: 6px 8px;
+  min-width: 0;
+}
+.proposal-side > span {
+  font-size: 10.5px;
+  color: #9ca3af;
+}
+.proposal-side pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11.5px;
+  line-height: 1.6;
+  max-height: 120px;
+  overflow: auto;
+  font-family: inherit;
+}
+.proposal-side.new pre {
+  color: #0f766e;
+}
+.proposal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.undo-bar {
+  margin: 6px 14px 0;
+  font-size: 11.5px;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 设置抽屉 */
