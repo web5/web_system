@@ -65,6 +65,9 @@ const desktopAPI = {
         code?: string;
         error?: string;
       }>,
+    /** 改文章标题（写 manifest.task；H1 由渲染层同步） */
+    bundleTitle: (payload: { dir: string; title: string }) =>
+      ipcRenderer.invoke('doc:bundleTitle', payload) as Promise<{ ok: boolean; title?: string; code?: string; error?: string }>,
     /** 列一个 bundle 的稿（升序） */
     draftList: (payload: { dir: string }) =>
       ipcRenderer.invoke('doc:draftList', payload) as Promise<{

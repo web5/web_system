@@ -28,6 +28,7 @@ import {
   auditAppendSchema,
   bundleNewSchema,
   bundleOpenSchema,
+  bundleTitleSchema,
   clipboardWriteSchema,
   docSaveSchema,
   draftListSchema,
@@ -228,7 +229,21 @@ handleVoid('doc:bundleList', async () => {
       if (latest === undefined) continue;
       const draft = path.join(articleDir, draftFileName(latest));
       const st = await stat(draft);
-      out.push({ name: entry.name, dir, path: draft, mtime: st.mtime.toISOString(), size: st.size });
+      let title = '';
+      try {
+        const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf-8')) as { task?: unknown };
+        if (typeof manifest.task === 'string') title = manifest.task;
+      } catch {
+        // 没有 manifest 的旧 bundle：前端回落到目录名
+      }
+      out.push({
+        name: entry.name,
+        dir,
+        path: draft,
+        mtime: st.mtime.toISOString(),
+        size: st.size,
+        ...(title ? { title } : {}),
+      });
     } catch {
       // 没有草稿的目录不是产物 bundle，跳过
     }
@@ -249,6 +264,26 @@ handle('doc:bundleOpen', bundleOpenSchema, async (payload) => {
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
+});
+
+// 改文章标题：写 manifest.task（目录名不动，避免路径漂移）；H1 由渲染层同步
+handle('doc:bundleTitle', bundleTitleSchema, async (payload) => {
+  const decision = await assertWritablePath(payload.dir, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+  const dir = decision.path;
+  const manifestPath = path.join(dir, 'manifest.json');
+  let manifest: Record<string, unknown> = {};
+  try {
+    manifest = JSON.parse(await readFile(manifestPath, 'utf-8')) as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: '没有 manifest.json，无法改标题' };
+  }
+  const title = payload.title.trim();
+  manifest.task = title;
+  manifest.title = title;
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+  await appendAudit({ actor: 'human', action: 'bundle.rename', detail: `${dir} -> ${title}` });
+  return { ok: true, dir, title };
 });
 
 // ── IPC：多稿（写作链增强）──

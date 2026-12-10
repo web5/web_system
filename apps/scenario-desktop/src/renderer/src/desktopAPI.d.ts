@@ -36,6 +36,12 @@ interface DesktopAPI {
       code?: string;
       error?: string;
     }>;
+    bundleTitle: (payload: { dir: string; title: string }) => Promise<{
+      ok: boolean;
+      title?: string;
+      code?: string;
+      error?: string;
+    }>;
     draftNew: (payload: { dir: string; content?: string; seededFrom?: string }) => Promise<{
       ok: boolean;
       dir?: string;

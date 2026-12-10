@@ -229,6 +229,46 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     )) as { exists?: boolean };
     record('草稿：忽略后恢复点被清除', recAfter.exists === false, `exists=${String(recAfter.exists)}`);
 
+    // ①e4b 标题可改（manifest.task + 顶栏就地编辑）
+    const titleUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      let btn = document.querySelector('[data-action="edit-title"]');
+      if (!btn) return { button: false, input: false, closed: false };
+      if (btn.disabled) {
+        // 还没打开产物：先点左栏第一篇（新建的冒烟文章），再点标题
+        document.querySelector('.rail-item')?.click();
+        await sleep(700);
+        btn = document.querySelector('[data-action="edit-title"]');
+      }
+      if (!btn || btn.disabled) return { button: Boolean(btn), input: false, closed: false };
+      btn.click();
+      await sleep(150);
+      const input = document.querySelector('.title-input');
+      if (!input) return { button: true, input: false, closed: false };
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(120);
+      return { button: true, input: true, closed: !document.querySelector('.title-input') };
+    })()`)) as { button?: boolean; input?: boolean; closed?: boolean };
+    record(
+      '标题：点击就地编辑（输入框出现 / Esc 取消）',
+      titleUi.button === true && titleUi.input === true && titleUi.closed === true,
+      `button=${String(titleUi.button)} · input=${String(titleUi.input)} · closed=${String(titleUi.closed)}`,
+    );
+
+    const titleIpc = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.bundleTitle({ dir: ${JSON.stringify(String(bundleNew.dir ?? ''))}, title: '冒烟文章改名' })`,
+    )) as { ok?: boolean; title?: string };
+    const listAfterRename = (await win.webContents.executeJavaScript('window.desktopAPI.doc.bundleList()')) as Array<{
+      dir: string;
+      title?: string;
+    }>;
+    const renamed = listAfterRename.find((b) => b.dir === String(bundleNew.dir ?? ''));
+    record(
+      '标题：manifest.task 更新并出现在列表',
+      titleIpc.ok === true && titleIpc.title === '冒烟文章改名' && renamed?.title === '冒烟文章改名',
+      `list.title=${String(renamed?.title)}`,
+    );
+
     // ①e2 多稿（写作链增强，离线可验）：另存新稿只加版本、不覆盖旧稿，manifest 记来源
     const bundleDir = String(bundleNew.dir ?? '');
     const draftRes = (await win.webContents.executeJavaScript(

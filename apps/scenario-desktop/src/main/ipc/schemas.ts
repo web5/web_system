@@ -80,6 +80,14 @@ export const draftListSchema = z
   })
   .strict();
 
+/** 改文章标题：只改 manifest.task + 目录内 H1，不重命名目录（路径稳定优先） */
+export const bundleTitleSchema = z
+  .object({
+    dir: z.string().min(1).max(4096),
+    title: z.string().min(1, '标题不能为空').max(120, '标题过长（上限 120 字）'),
+  })
+  .strict();
+
 /** 草稿恢复点：写快照 / 查快照 / 清快照（路径都必须在 artifacts 内，由 handler 再校验） */
 export const recoverWriteSchema = z
   .object({

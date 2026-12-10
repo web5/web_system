@@ -206,7 +206,7 @@ const chatEl = ref<HTMLElement | null>(null);
 /** 当前产物对应文件（完整路径，不截断，可复制） */
 const currentFilePath = ref<string | null>(null);
 /** 产物 bundle 列表（写作链） */
-const bundles = ref<Array<{ name: string; dir: string; path: string; mtime: string; size: number }>>([]);
+const bundles = ref<Array<{ name: string; dir: string; path: string; mtime: string; size: number; title?: string }>>([]);
 const currentBundle = ref<string | null>(null);
 /** 当前 bundle 的所有稿（升序）；多稿是写作链「可回退」的最小实现 */
 const currentDrafts = ref<Array<{ name: string; version: number; path: string; mtime: string; size: number }>>([]);
@@ -377,8 +377,74 @@ function cardStatusLabel(status: 'running' | 'ok' | 'fail'): string {
 
 const currentBundleName = computed(() => {
   const b = bundles.value.find((x) => x.dir === currentBundle.value);
-  return b ? bundleTitle(b) : null;
+  return b ? (b.title ?? bundleTitle(b)) : null;
 });
+
+/** 标题就地编辑（显示名来自 manifest.task；目录名不动，避免路径漂移） */
+const editingTitle = ref(false);
+const titleDraft = ref('');
+const titleSaving = ref(false);
+const titleInput = ref<HTMLInputElement | null>(null);
+
+function startEditTitle(): void {
+  if (!currentBundle.value || titleSaving.value) return;
+  titleDraft.value = currentBundleName.value ?? '';
+  editingTitle.value = true;
+  void nextTick(() => {
+    titleInput.value?.focus();
+    titleInput.value?.select();
+  });
+}
+
+function cancelTitle(): void {
+  editingTitle.value = false;
+}
+
+/** 只改第一个 heading 的文字（保留其它节点）；没有 heading 就在开头插一个 */
+function setHeadingTitle(title: string): void {
+  const ed = editor.value;
+  if (!ed) return;
+  const { state, view } = ed;
+  let pos = -1;
+  state.doc.forEach((child, offset) => {
+    if (pos >= 0) return;
+    if (child.type.name === 'heading') pos = offset;
+  });
+  if (pos >= 0) {
+    const node = state.doc.nodeAt(pos);
+    if (node) {
+      const tr = state.tr.replaceWith(pos + 1, pos + node.nodeSize - 1, state.schema.text(title));
+      view.dispatch(tr);
+      return;
+    }
+  }
+  ed.chain()
+    .insertContentAt(0, { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: title }] })
+    .run();
+}
+
+async function commitTitle(): Promise<void> {
+  if (!editingTitle.value) return;
+  const dir = currentBundle.value;
+  const title = titleDraft.value.trim();
+  const previous = currentBundleName.value ?? '';
+  editingTitle.value = false;
+  if (!dir || title.length === 0 || title === previous) return;
+  titleSaving.value = true;
+  try {
+    const res = await window.desktopAPI.doc.bundleTitle({ dir, title });
+    if (!res.ok) {
+      push('error', `改标题失败：${res.error ?? '未知原因'}`);
+      return;
+    }
+    setHeadingTitle(title);
+    await autosaveNow();
+    await refreshBundles();
+    push('system', `标题已改为「${title}」`);
+  } finally {
+    titleSaving.value = false;
+  }
+}
 
 /** 输入框上方的快捷命令（点一下填进输入框，不直接发 —— 路径/代码还要人补） */
 const QUICK_COMMANDS = ['/read', '/index', '/search', '/quote', '/flow', '/notice', '/dragon', '/report'];
@@ -1249,7 +1315,27 @@ async function saveDoc(): Promise<void> {
         <select class="pack-select" :value="currentPack?.id ?? ''" title="场景包">
           <option v-for="p in packs" :key="p.id" :value="p.id">{{ p.name }} · v{{ p.version }}</option>
         </select>
-        <span class="doc-title" :title="currentFilePath ?? ''">{{ currentBundleName ?? '未打开产物' }}</span>
+        <input
+          v-if="editingTitle"
+          ref="titleInput"
+          v-model="titleDraft"
+          class="title-input"
+          maxlength="120"
+          @keydown.enter.prevent="commitTitle"
+          @keydown.esc.prevent="cancelTitle"
+          @blur="commitTitle"
+        />
+        <button
+          v-else
+          class="doc-title"
+          data-action="edit-title"
+          :disabled="!currentBundle"
+          :title="currentBundle ? `点击改标题：${currentFilePath ?? ''}` : '先新建文章'"
+          @click="startEditTitle"
+        >
+          <span class="title-text">{{ currentBundleName ?? '未打开产物' }}</span>
+          <span v-if="currentBundle" class="title-pencil">✎</span>
+        </button>
         <span v-if="autosaveError" class="autosave bad">自动保存失败</span>
         <span v-else-if="autosaveAt" class="autosave ok">已保存 {{ autosaveAt }}</span>
       </div>
@@ -1290,7 +1376,7 @@ async function saveDoc(): Promise<void> {
             :title="b.path"
             @click="openBundle(b.path)"
           >
-            <span class="rail-name">{{ bundleTitle(b) }}</span>
+            <span class="rail-name">{{ b.title ?? bundleTitle(b) }}</span>
             <span class="rail-time">{{ mtimeLabel(b.mtime) }}</span>
           </button>
           <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
@@ -1629,12 +1715,50 @@ body {
   background: #fff;
 }
 .doc-title {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 360px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
   color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.doc-title:hover:not(:disabled) {
+  border-color: rgba(0, 0, 0, 0.1);
+  background: #f9fafb;
+}
+.doc-title:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.title-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+}
+.title-pencil {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #c4c9d1;
+}
+.doc-title:hover .title-pencil {
+  color: var(--brand);
+}
+.title-input {
+  width: 280px;
+  max-width: 40vw;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  border: 1px solid var(--brand);
+  border-radius: 5px;
+  outline: none;
 }
 .autosave {
   flex-shrink: 0;
