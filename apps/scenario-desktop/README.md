@@ -1,0 +1,65 @@
+# 场景舱 ScenarioDesk · 桌面端（S1 空壳）
+
+> 迁移来源：`~/workspace/artifact-collab-desktop`（12 文件映射见任务目录 `06-M0-能力盘点与迁移映射.md` §5）
+> 分支：`feat/scenario-desk-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
+
+## 目录
+
+```
+apps/scenario-desktop/
+├── electron.vite.config.ts     # 三段构建；工作区 TS 包必须 exclude 出外部化
+├── src/main/                   # 主进程：窗口 / SSE / 工具执行 / 审计
+│   ├── index.ts                # IPC 白名单 + 生命周期
+│   ├── aiBridge.ts             # 模型 SSE 通道 + 本地工具回合
+│   ├── config.ts               # ~/.scenariodesk/config.json + env
+│   ├── audit.ts                # 只 append 的审计流水（无哈希链）
+│   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1）
+│   └── tools/                  # 工具注册 + 风险门禁 + file.read
+├── src/preload/index.ts        # contextBridge 16 方法
+├── src/shared/types.ts         # 三进程共享契约
+└── src/renderer/               # 场景工作区（对话流 + 产物区）
+packages/scenario-core/         # 场景包 schema/校验 + 工具注册表
+packages/collab-core/           # 协作内核（原样迁入，含 4 组契约测试）
+```
+
+## 命令
+
+```bash
+cd ~/workspace/web_system-scenario-desk
+pnpm install                              # 首次（本 worktree 未复用主仓 node_modules）
+node apps/scenario-desktop/node_modules/electron/install.js   # 🔴 仓库 .npmrc 有 ignore-dep-scripts=true，electron 二进制需手动装
+pnpm --filter scenario-desktop dev        # 起窗
+pnpm --filter scenario-desktop typecheck  # tsc --noEmit
+pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
+pnpm --filter scenario-desktop build      # 产物 out/
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev   # 无头冒烟，结果打 stdout，退出码收口
+SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
+```
+
+🔴 **Agent 环境注意**：若 shell 里有 `ELECTRON_RUN_AS_NODE=1`（DSH / WorkBuddy 等运行时常见），
+起窗前必须 `env -u ELECTRON_RUN_AS_NODE`，否则 Electron 二进制会退化成纯 Node 执行 main，
+报 `SyntaxError: The requested module 'electron' does not provide an export named 'BrowserWindow'`。
+
+## 配置
+
+`~/.scenariodesk/config.json`（缺省也能起窗）：
+
+```json
+{ "baseUrl": "http://localhost:6010", "token": "", "packId": "stock-research", "allowedRoots": ["/Users/you"] }
+```
+
+环境变量优先：`AI_AGENT_BASE_URL` / `AI_AGENT_TOKEN`。
+🔴 token 目前走配置文件（Keychain 在 M1 接），因此该文件权限应为 600，**不得入库**。
+
+## S1 已通 / 未通（诚实清单）
+
+| 项 | 状态 |
+|---|---|
+| 三进程起窗 + contextBridge 16 方法 | ✅ 已跑：preview 与 dev 两种模式、sandbox 两种取值各 8/8 PASS |
+| `sandbox:true` | ✅ 实测可开（07 §3.2），前提是 preload 编译为 CJS |
+| 本地工具 `file.read`（敏感/越界/二进制/截断四道闸） | ✅ 已跑 |
+| 「一句话 → 一次工具 → 一条回复」 | ✅ 规则触发的本地回合（模型 tool_call 在 M1） |
+| 场景包 schema 校验 + 工具注册表 | ✅ 单测覆盖 |
+| 模型 SSE 通道 | ⚠️ 代码已接，未配 token 未实测 |
+| 本地索引 indexer（SQLite FTS5） | ❌ 未做（M1；better-sqlite3 原生构建被 .npmrc 的 ignore-dep-scripts 跳过，需单独处理） |
+| 审批中心 UI / 哈希链审计 / 自动更新 / Keychain | ❌ 未做（M1/M2） |

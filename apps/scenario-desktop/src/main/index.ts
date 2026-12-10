@@ -1,0 +1,193 @@
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import path from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
+import type {
+  AiRunRequest,
+  AppStatus,
+  AuditEntry,
+  PackSummary,
+  PendingApprovalInfo,
+  ToolRunResponse,
+} from '../shared/types';
+import { abortAgent, runAgent } from './aiBridge';
+import { appendAudit } from './audit';
+import { configPath, loadConfig } from './config';
+import { runSmoke } from './smoke';
+import { decideApproval, listApprovals, runTool, tools } from './tools';
+
+/**
+ * 主进程入口 —— 唯一有 Node 能力的进程（窗口生命周期 / SSE / 文件系统白名单 / 工具执行）。
+ * 三进程模型：main 持连接与文件，preload 用 contextBridge 白名单暴露方法，renderer 跑在 Chromium。
+ */
+
+// 🔴 应用身份必须在 whenReady 之前设定：裸跑时 app.name 是 "Electron"，多 Electron 应用会共用
+//    userData 与单实例锁，第二个实例会静默退出。
+app.setName('ScenarioDesk');
+
+/** 沙箱开关：默认沿用原型基线 false；`SCENARIO_SANDBOX=1` 用于实测 sandbox:true（07 §3.2 待验项） */
+const SANDBOXED = process.env['SCENARIO_SANDBOX'] === '1';
+
+function createWindow(): void {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 960,
+    minHeight: 640,
+    title: '场景舱 ScenarioDesk',
+    backgroundColor: '#FFFFFF',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.cjs'),
+      // 🔴 三条安全底线：任何 Electron 项目都不要改（02-技术方案 §4.2）
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: SANDBOXED,
+    },
+  });
+
+  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL']);
+  } else {
+    void win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  }
+
+  // 无头冒烟：`SCENARIO_SMOKE=1 pnpm dev` 时在页面加载完成后跑验收脚本并退出
+  if (process.env['SCENARIO_SMOKE'] === '1') {
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        void runSmoke(win);
+      }, 800);
+    });
+  }
+}
+
+// ── IPC：AI 回合 ──
+ipcMain.handle('ai:run', (_event, req: AiRunRequest) => {
+  const win = BrowserWindow.fromWebContents(_event.sender);
+  void appendAudit({ actor: 'human', action: 'ai.run', detail: req.instruction.slice(0, 200) });
+  if (win) void runAgent(win, req);
+  return { ok: true }; // 🔴 立即返回，绝不等流
+});
+
+ipcMain.handle('ai:abort', () => {
+  abortAgent();
+  return { ok: true };
+});
+
+// ── IPC：文档 ──
+ipcMain.handle('doc:open', async () => {
+  const win = BrowserWindow.getFocusedWindow();
+  if (!win) return { ok: false };
+  const res = await dialog.showOpenDialog(win, {
+    properties: ['openFile'],
+    filters: [{ name: '文本', extensions: ['md', 'markdown', 'txt'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return { ok: false };
+  const content = await readFile(res.filePaths[0], 'utf-8');
+  await appendAudit({ actor: 'human', action: 'doc.open', detail: res.filePaths[0] });
+  return { ok: true, path: res.filePaths[0], content };
+});
+
+ipcMain.handle('doc:save', async (_event, payload: { path?: string; content: string }) => {
+  const win = BrowserWindow.getFocusedWindow();
+  let target = payload.path;
+  if (!target) {
+    if (!win) return { ok: false };
+    const res = await dialog.showSaveDialog(win, {
+      defaultPath: 'untitled.md',
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false };
+    target = res.filePath;
+  }
+  await writeFile(target, payload.content, 'utf-8');
+  await appendAudit({ actor: 'human', action: 'doc.save', detail: target });
+  return { ok: true, path: target };
+});
+
+// ── IPC：工具 ──
+ipcMain.handle('tool:list', () => tools.list());
+
+ipcMain.handle('tool:run', async (_event, payload: { name: string; input: unknown }): Promise<ToolRunResponse> => {
+  const cfg = loadConfig();
+  return runTool(payload.name, payload.input, { allowedRoots: cfg.allowedRoots, actor: 'human' });
+});
+
+// ── IPC：场景包 ──
+ipcMain.handle('pack:list', (): PackSummary[] => {
+  const cfg = loadConfig();
+  return BUILTIN_PACKS.map((p) => ({
+    id: p.id,
+    name: p.name,
+    version: p.version,
+    tools: p.tools,
+    active: p.id === cfg.packId,
+  }));
+});
+
+ipcMain.handle('pack:current', () => {
+  const cfg = loadConfig();
+  const pack = getBuiltinPack(cfg.packId);
+  return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
+});
+
+// ── IPC：审批 ──
+ipcMain.handle('approval:list', (): PendingApprovalInfo[] => listApprovals());
+
+ipcMain.handle('approval:decide', async (_event, payload: { id: string; decision: 'approve' | 'reject' }) => {
+  const cfg = loadConfig();
+  return decideApproval(payload.id, payload.decision, {
+    allowedRoots: cfg.allowedRoots,
+    actor: 'human',
+  });
+});
+
+// ── IPC：审计 / 状态 / 窗口 ──
+ipcMain.handle('audit:append', async (_event, entry: Omit<AuditEntry, 'seq' | 'ts'>) => {
+  await appendAudit(entry);
+  return { ok: true };
+});
+
+ipcMain.handle('app:status', (): AppStatus => {
+  const cfg = loadConfig();
+  return {
+    appName: app.getName(),
+    version: app.getVersion(),
+    configPath: configPath(),
+    aiSource: cfg.baseUrl,
+    connected: 'unknown',
+    tokenPresent: Boolean(cfg.token),
+    packId: cfg.packId,
+    sandboxed: SANDBOXED,
+  };
+});
+
+ipcMain.handle('update:check', () => ({
+  available: false,
+  reason: '自动更新（electron-builder + updater）在 M2 接入，S1 未接线',
+}));
+
+ipcMain.on('win:minimize', () => {
+  BrowserWindow.getFocusedWindow()?.minimize();
+});
+
+ipcMain.on('win:toggle-devtools', () => {
+  const win = BrowserWindow.getFocusedWindow();
+  if (!win) return;
+  if (win.webContents.isDevToolsOpened()) win.webContents.closeDevTools();
+  else win.webContents.openDevTools({ mode: 'detach' });
+});
+
+// 生命周期双钩子：退出/关窗回收 SSE，不残留连接
+app.on('before-quit', () => abortAgent());
+app.on('window-all-closed', () => {
+  abortAgent();
+  if (process.platform !== 'darwin') app.quit();
+});
+
+void app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});

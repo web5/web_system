@@ -1,0 +1,15 @@
+{
+  "name": "@collab/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "协作编辑内核：纯函数 lib（diff / planAiApply / 状态机 / SSE 桥接解析器）。零框架依赖，桌面端与 web demo 共同依赖（D1）。",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}

@@ -1,0 +1,68 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AiEvent,
+  AiRunRequest,
+  AppStatus,
+  AuditEntry,
+  PackSummary,
+  PendingApprovalInfo,
+  ToolInfo,
+  ToolRunResponse,
+} from '../shared/types';
+
+/**
+ * preload 桥接层（02-技术方案 §4.5 白名单）。
+ * 🔴 只暴露具名方法，绝不暴露 ipcRenderer / require（安全红线）。
+ * 🔴 订阅类方法一律返回「取消函数」，防止重复订阅。
+ * 方法数：16（原型 8 → 本次扩到 16，06 §5 第 6 项）。
+ */
+const desktopAPI = {
+  ai: {
+    run: (req: AiRunRequest) => ipcRenderer.invoke('ai:run', req) as Promise<{ ok: boolean }>,
+    abort: () => ipcRenderer.invoke('ai:abort') as Promise<{ ok: boolean }>,
+    onEvent: (cb: (e: AiEvent) => void) => {
+      const handler = (_e: unknown, payload: AiEvent): void => cb(payload);
+      ipcRenderer.on('ai:event', handler);
+      return () => ipcRenderer.removeListener('ai:event', handler);
+    },
+  },
+  doc: {
+    open: () => ipcRenderer.invoke('doc:open') as Promise<{ ok: boolean; path?: string; content?: string }>,
+    save: (payload: { path?: string; content: string }) =>
+      ipcRenderer.invoke('doc:save', payload) as Promise<{ ok: boolean; path?: string }>,
+  },
+  tool: {
+    list: () => ipcRenderer.invoke('tool:list') as Promise<ToolInfo[]>,
+    run: (payload: { name: string; input: unknown }) =>
+      ipcRenderer.invoke('tool:run', payload) as Promise<ToolRunResponse>,
+  },
+  pack: {
+    list: () => ipcRenderer.invoke('pack:list') as Promise<PackSummary[]>,
+    current: () => ipcRenderer.invoke('pack:current') as Promise<{ id: string; pack: unknown; known: boolean }>,
+  },
+  approval: {
+    list: () => ipcRenderer.invoke('approval:list') as Promise<PendingApprovalInfo[]>,
+    decide: (payload: { id: string; decision: 'approve' | 'reject' }) =>
+      ipcRenderer.invoke('approval:decide', payload) as Promise<{
+        ok: boolean;
+        result?: ToolRunResponse;
+        error?: string;
+      }>,
+  },
+  audit: {
+    append: (entry: Omit<AuditEntry, 'seq' | 'ts'>) =>
+      ipcRenderer.invoke('audit:append', entry) as Promise<{ ok: boolean }>,
+  },
+  app: {
+    status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
+  },
+  win: {
+    minimize: () => ipcRenderer.send('win:minimize'),
+    toggleDevTools: () => ipcRenderer.send('win:toggle-devtools'),
+  },
+  update: {
+    check: () => ipcRenderer.invoke('update:check') as Promise<{ available: boolean; reason?: string }>,
+  },
+};
+
+contextBridge.exposeInMainWorld('desktopAPI', desktopAPI);

@@ -1,0 +1,35 @@
+{
+  "name": "scenario-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "场景舱 ScenarioDesk 桌面端（Electron + Vue3）：对话驱动、信息空间为底座、产物区为真源",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@collab/core": "workspace:*",
+    "@scenario/core": "workspace:*",
+    "@tiptap/extension-collaboration": "^2.11.5",
+    "@tiptap/starter-kit": "^2.11.5",
+    "@tiptap/vue-3": "^2.11.5",
+    "pinia": "^2.3.0",
+    "vue": "^3.5.13",
+    "yjs": "^13.6.20"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "electron": "45.1.0",
+    "electron-vite": "6.0.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.7",
+    "vitest": "^3.2.7",
+    "vue-tsc": "^2.1.10"
+  }
+}
