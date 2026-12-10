@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
@@ -123,6 +123,28 @@ ipcMain.handle('doc:save', async (_event, payload: { path?: string; content: str
   await writeFile(target, payload.content, 'utf-8');
   await appendAudit({ actor: 'human', action: 'doc.save', detail: target });
   return { ok: true, path: target };
+});
+
+// `/read` 不带路径时弹系统文件选择（渲染层只拿到路径，不碰文件内容）
+ipcMain.handle('dialog:pickFile', async () => {
+  const win = BrowserWindow.getFocusedWindow();
+  if (!win) return { ok: false };
+  const res = await dialog.showOpenDialog(win, {
+    title: '选择要读取的文件',
+    properties: ['openFile'],
+    filters: [{ name: '文本', extensions: ['md', 'markdown', 'txt', 'json', 'csv', 'log', 'yaml', 'yml'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) return { ok: false };
+  const picked = res.filePaths[0];
+  await appendAudit({ actor: 'human', action: 'dialog.pick_file', detail: picked });
+  return { ok: true, path: picked };
+});
+
+// 复制路径走主进程剪贴板：打包后是 file:// 页面，渲染层 navigator.clipboard 未必可用
+ipcMain.handle('clipboard:write', async (_event, text: unknown) => {
+  // Electron 45 的 clipboard.writeText 返回 Promise，await 一下保证写完再回执
+  await Promise.resolve(clipboard.writeText(String(text ?? '')) as unknown as void | Promise<void>);
+  return { ok: true };
 });
 
 // ── IPC：工具 ──

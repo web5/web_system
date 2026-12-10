@@ -13,6 +13,18 @@ interface ChatMessage {
   text: string;
   meta?: string;
   callId?: string;
+  /** 工具结果里的完整路径（单独渲染 + 复制按钮） */
+  path?: string;
+}
+
+/** 复制走主进程剪贴板（打包后是 file:// 页面，navigator.clipboard 未必可用） */
+async function copyPath(text: string, key: string): Promise<void> {
+  const res = await window.desktopAPI.clipboard.write(text);
+  if (!res.ok) return;
+  copiedKey.value = key;
+  setTimeout(() => {
+    if (copiedKey.value === key) copiedKey.value = null;
+  }, 1500);
 }
 
 /** ④ 真源：本地 Y.Doc（单机免服务；协作 provider 在 V2 再谈） */
@@ -27,6 +39,9 @@ const toolList = ref<ToolInfo[]>([]);
 const agentState = ref<AgentState>(AgentState.Idle);
 const busy = ref(false);
 const chatEl = ref<HTMLElement | null>(null);
+/** 当前产物对应文件（完整路径，不截断，可复制） */
+const currentFilePath = ref<string | null>(null);
+const copiedKey = ref<string | null>(null);
 
 let seq = 0;
 let unsub: (() => void) | null = null;
@@ -95,11 +110,14 @@ function handleEvent(ev: AiEvent): void {
       const head = ev.ok
         ? `← ${ev.name} 成功 · as_of ${ev.as_of}`
         : `← ${ev.name} 失败：${ev.error ?? '未知'} · as_of ${ev.as_of}`;
+      const dataPath =
+        typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>)['path'] : undefined;
       if (target) {
         target.text = head;
         target.meta = ev.ok ? previewOf(ev.data) : ev.error;
+        if (typeof dataPath === 'string') target.path = dataPath;
       } else {
-        push('tool', head, { callId: ev.callId });
+        push('tool', head, { callId: ev.callId, ...(typeof dataPath === 'string' ? { path: dataPath } : {}) });
       }
       break;
     }
@@ -164,8 +182,23 @@ onBeforeUnmount(() => {
 async function send(): Promise<void> {
   const text = instruction.value.trim();
   if (!text || busy.value) return;
-  push('user', text);
+
+  // `/read` 不带路径 → 弹系统文件选择，省得手打路径（手打容易把说明文字混进路径）
+  if (/^\/read\s*$/.test(text)) {
+    const picked = await window.desktopAPI.doc.pickFile();
+    if (!picked.ok || !picked.path) return;
+    instruction.value = '';
+    await sendInstruction(`/read ${picked.path}`, picked.path);
+    return;
+  }
+
   instruction.value = '';
+  await sendInstruction(text);
+}
+
+async function sendInstruction(text: string, pickedPath?: string): Promise<void> {
+  push('user', text);
+  if (pickedPath) push('system', `已选择文件：${pickedPath}`);
   assistantId = null;
   reasoningId = null;
   busy.value = true;
@@ -194,6 +227,7 @@ async function openDoc(): Promise<void> {
   const res = await window.desktopAPI.doc.open();
   if (!res.ok || res.content === undefined) return;
   editor.value?.commands.setContent(toHtml(res.content));
+  currentFilePath.value = res.path ?? null;
   status.value = `已载入：${res.path ?? '(未知路径)'}`;
 }
 
@@ -231,6 +265,12 @@ async function saveDoc(): Promise<void> {
           <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
             <div class="role">{{ m.role }}</div>
             <div class="text">{{ m.text }}</div>
+            <div v-if="m.path" class="pathrow">
+              <code class="filepath">{{ m.path }}</code>
+              <button class="mini" @click="copyPath(m.path, `msg-${m.id}`)">
+                {{ copiedKey === `msg-${m.id}` ? '已复制' : '复制' }}
+              </button>
+            </div>
             <pre v-if="m.meta" class="meta">{{ m.meta }}</pre>
           </div>
         </div>
@@ -238,7 +278,7 @@ async function saveDoc(): Promise<void> {
           <textarea
             v-model="instruction"
             rows="2"
-            placeholder="例：/read ~/notes/600519.md　或　分析这只票的风险（模型通道 M1 接线）"
+            placeholder="例：/read（弹窗选文件）　/read ~/notes/600519.md（指定路径）　或直接提问"
             @keydown.enter.exact.prevent="send"
           />
           <button :disabled="busy" @click="send">{{ busy ? '生成中…' : '发送' }}</button>
@@ -246,7 +286,15 @@ async function saveDoc(): Promise<void> {
       </section>
 
       <section class="workspace">
-        <div class="pane-head">产物区（真源 · Y.Doc）</div>
+        <div class="pane-head">
+          <span class="pane-title">产物区（真源 · Y.Doc）</span>
+          <div v-if="currentFilePath" class="filebar">
+            <code class="filepath">{{ currentFilePath }}</code>
+            <button class="mini" @click="copyPath(currentFilePath, 'pane')">
+              {{ copiedKey === 'pane' ? '已复制' : '复制路径' }}
+            </button>
+          </div>
+        </div>
         <EditorContent :editor="editor" class="editor" />
       </section>
     </main>
@@ -430,10 +478,52 @@ button.ghost {
   min-width: 0;
 }
 .pane-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 10px 16px;
   font-size: 12px;
   color: #6b7280;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+.pane-title {
+  flex-shrink: 0;
+}
+.filebar,
+.pathrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.filebar {
+  flex: 1;
+}
+.pathrow {
+  margin-top: 6px;
+}
+.filepath {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #374151;
+  background: #f9fafb;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 4px;
+  padding: 2px 6px;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-all;
+  user-select: all;
+}
+.mini {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid rgba(249, 115, 22, 0.4);
+  background: #fff;
+  color: #f97316;
 }
 .editor {
   flex: 1;

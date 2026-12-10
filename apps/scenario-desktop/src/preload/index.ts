@@ -28,6 +28,8 @@ const desktopAPI = {
   },
   doc: {
     open: () => ipcRenderer.invoke('doc:open') as Promise<{ ok: boolean; path?: string; content?: string }>,
+    /** 只选文件不读内容（/read 用）：返回完整路径 */
+    pickFile: () => ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string }>,
     save: (payload: { path?: string; content: string }) =>
       ipcRenderer.invoke('doc:save', payload) as Promise<{ ok: boolean; path?: string }>,
   },
@@ -52,6 +54,9 @@ const desktopAPI = {
   audit: {
     append: (entry: Omit<AuditEntry, 'seq' | 'ts'>) =>
       ipcRenderer.invoke('audit:append', entry) as Promise<{ ok: boolean }>,
+  },
+  clipboard: {
+    write: (text: string) => ipcRenderer.invoke('clipboard:write', text) as Promise<{ ok: boolean }>,
   },
   app: {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,

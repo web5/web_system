@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, clipboard } from 'electron';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,18 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     )) as string[];
     record('preload 桥接', groups.length >= 8, `分组=${groups.join(',')}`);
 
+    // ①b 新增 IPC：文件选择 + 剪贴板（路径展示/复制与 /read 弹窗都靠它们）
+    const pickerType = (await win.webContents.executeJavaScript(
+      'typeof window.desktopAPI.doc.pickFile',
+    )) as string;
+    record('文件选择 IPC', pickerType === 'function', `doc.pickFile=${pickerType}`);
+    await win.webContents.executeJavaScript(
+      "window.desktopAPI.clipboard.write('/tmp/smoke-path-check.md')",
+    );
+    // 🔴 Electron 45 主进程 clipboard.readText() 返回 Promise（不是同步字符串），必须 await
+    const readBack = await Promise.resolve(clipboard.readText() as unknown as string | Promise<string>);
+    record('剪贴板 IPC', readBack === '/tmp/smoke-path-check.md', `剪贴板回读=${readBack}`);
+
     // ② 渲染进程挂载
     const logo = (await win.webContents.executeJavaScript(
       'document.querySelector(".brand .logo")?.textContent ?? "(none)"',
@@ -77,6 +89,20 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `as_of=${String(toolResult?.['as_of'] ?? '-')}`,
     );
     record('回复有 token', tokenText.length > 0, `首句=${tokenText.slice(0, 40)}`);
+
+    // ③b 渲染层真的把完整路径 + 复制按钮画出来了（用户明确要求的那条）
+    await new Promise((resolve) => setTimeout(resolve, 400)); // 等 Vue 把事件渲染成 DOM
+    const renderedPath = (await win.webContents.executeJavaScript(
+      "document.querySelector('.pathrow .filepath')?.textContent ?? ''",
+    )) as string;
+    const copyLabel = (await win.webContents.executeJavaScript(
+      "document.querySelector('.pathrow .mini')?.textContent?.trim() ?? ''",
+    )) as string;
+    record(
+      '工具结果展示完整路径 + 复制按钮',
+      renderedPath === file && copyLabel.length > 0,
+      `DOM 路径=${renderedPath.slice(-42)} · 按钮=${copyLabel}`,
+    );
     await rm(dir, { recursive: true, force: true });
 
     // ④ 敏感路径拒绝

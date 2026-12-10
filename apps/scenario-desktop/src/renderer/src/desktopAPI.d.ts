@@ -18,6 +18,7 @@ interface DesktopAPI {
   };
   doc: {
     open: () => Promise<{ ok: boolean; path?: string; content?: string }>;
+    pickFile: () => Promise<{ ok: boolean; path?: string }>;
     save: (payload: { path?: string; content: string }) => Promise<{ ok: boolean; path?: string }>;
   };
   tool: {
@@ -38,6 +39,9 @@ interface DesktopAPI {
   };
   audit: {
     append: (entry: Omit<AuditEntry, 'seq' | 'ts'>) => Promise<{ ok: boolean }>;
+  };
+  clipboard: {
+    write: (text: string) => Promise<{ ok: boolean }>;
   };
   app: {
     status: () => Promise<AppStatus>;

@@ -117,7 +117,11 @@ function toPreview(data: unknown): unknown {
 
 function composeReply(res: { ok: boolean; error?: string; data?: unknown; as_of?: string }): string[] {
   if (!res.ok) {
-    return chunkify(`读取失败：${res.error ?? '未知原因'}\n（as_of ${res.as_of ?? '-'}）`);
+    return chunkify(
+      `读取失败：${res.error ?? '未知原因'}\n` +
+        '提示：直接发「/read」（不带路径）会弹出系统文件选择，不用手打路径。\n' +
+        `（as_of ${res.as_of ?? '-'}）`,
+    );
   }
   const file = res.data as FileReadOutput | undefined;
   if (!file || typeof file.text !== 'string') return chunkify('工具返回了空内容。');
