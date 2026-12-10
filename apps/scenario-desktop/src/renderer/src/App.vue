@@ -1305,6 +1305,7 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
   currentDraftVersion.value = versionOfPath(res.path ?? null);
   await refreshDrafts();
   dirty.value = false;
+  void loadConversationFor(currentScope.value);
   const latest = currentDrafts.value[currentDrafts.value.length - 1];
   if (preferLatest && latest && latest.path !== res.path) {
     await openBundle(latest.path, false);

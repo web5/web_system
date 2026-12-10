@@ -6,6 +6,7 @@ import {
   appendMessage,
   conversationForScope,
   conversationsDir,
+  migrateUnscopedConversations,
   createConversation,
   getConversation,
   latestConversation,
@@ -95,5 +96,24 @@ describe('按文档作用域切会话', () => {
     await linkConversation(conv.id, 'file:/tmp/a.md');
     expect((await conversationForScope('file:/tmp/a.md'))?.id).toBe(conv.id);
     expect(await conversationForScope('file:/tmp/none.md')).toBeNull();
+  });
+});
+
+describe('旧会话迁移（按路径补作用域）', () => {
+  it('首条消息带 draft 路径 → 绑定到 bundle 作用域', async () => {
+    const conv = await createConversation();
+    await appendMessage(conv.id, {
+      role: 'user',
+      content: '总结下这篇文章 /space/30-创作与产物/doc-1/04-article/draft-v2.md',
+    });
+    expect(await migrateUnscopedConversations()).toBe(1);
+    expect((await conversationForScope('bundle:/space/30-创作与产物/doc-1'))?.id).toBe(conv.id);
+  });
+
+  it('无路径的旧会话保持原样，不重复迁移', async () => {
+    const conv = await createConversation();
+    await appendMessage(conv.id, { role: 'user', content: '你好' });
+    expect(await migrateUnscopedConversations()).toBe(0);
+    expect(await migrateUnscopedConversations()).toBe(0);
   });
 });

@@ -46,7 +46,7 @@ import {
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
-import { conversationForScope, createConversation, getConversation, latestConversation } from './conversations';
+import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
 import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -636,6 +636,7 @@ void app.whenReady().then(() => {
   app.setAboutPanelOptions({ applicationName: '方寸 Fangcun', applicationVersion: app.getVersion() });
   // 改名迁移：~/.scenariodesk → ~/.fangcun（复制不移动，旧目录保留）
   migrateLegacyAppDir();
+  void migrateUnscopedConversations();
   // 🔴 dev 模式下 macOS 会用 Electron 默认图标（不是我们的），必须显式设置一次；
   //    打包后由 build/icon.icns 接管（electron-builder 约定路径）。
   if (process.platform === 'darwin' && !app.isPackaged && app.dock) {

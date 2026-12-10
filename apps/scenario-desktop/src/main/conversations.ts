@@ -131,6 +131,29 @@ export async function appendMessage(id: string, msg: { role: 'user' | 'assistant
   return run;
 }
 
+/**
+ * 一次性迁移：旧版本没有作用域的会话，若首条用户消息里带文件路径（用户常写
+ * 「总结下这篇文章 /path/.../draft-v1.md」），就按路径补出作用域，避免升级后
+ * 这些对话「找不到入口」。
+ */
+export async function migrateUnscopedConversations(): Promise<number> {
+  const all = await allConversations();
+  let moved = 0;
+  for (const conv of all) {
+    if (conv.bundleId) continue;
+    const firstUser = conv.messages.find((m) => m.role === 'user');
+    if (!firstUser) continue;
+    const match = /(\/[^\s"'）)]+?\.md)/.exec(firstUser.content);
+    if (!match) continue;
+    const file = match[1] as string;
+    const idx = file.indexOf('/04-article/');
+    conv.bundleId = idx >= 0 ? `bundle:${file.slice(0, idx)}` : `file:${file}`;
+    await writeAtomic(conversationPath(conv.id), conv);
+    moved += 1;
+  }
+  return moved;
+}
+
 /** 按作用域（bundle:<dir> 或 file:<path>）找最近一条会话；没有返回 null */
 export async function conversationForScope(scope: string): Promise<Conversation | null> {
   const all = await allConversations();

@@ -101,3 +101,8 @@
   - 会话按作用域筛选（`conversationForScope`）与补绑定（`linkConversation`）；`ai:run` 新增 `bundleId`；
   - 打开/新建/打开文本时切换会话；启动不再恢复全局会话（改为跟随文档）；
   - 单测 323/323（+2 作用域隔离）；冒烟 44/44。
+- 2026-12-10 补修：
+  - openBundle 漏接 `loadConversationFor`（只改了 newArticle/openDoc）→ 切文章实际没切会话；已补；
+  - 旧的无作用域会话按首条消息里的 `draft-vN.md` 路径一次性补绑定（`migrateUnscopedConversations`），
+    用户已有的两段对话（总结文章 / 分析合同）已各自归到对应 bundle；
+  - CDP 实测：切 A 显示 A 的总结、切 B 显示 B 的合同分析、切回 A 恢复；单测 325/325。
