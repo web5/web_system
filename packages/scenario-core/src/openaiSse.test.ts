@@ -70,3 +70,22 @@ describe('OpenAI 兼容 SSE 解析', () => {
     expect(got.map((d) => d.type)).toEqual(['token', 'done'])
   })
 })
+
+describe('工具调用增量', () => {
+  it('id/name 在第一块，arguments 分块拼接', () => {
+    const st = createOpenAiState()
+    const a = parseOpenAiChunk(
+      st,
+      chunk({ tool_calls: [{ index: 0, id: 'call_1', function: { name: 'data_quote', arguments: '{"codes":' } }] }),
+    )
+    expect(a).toEqual([
+      { type: 'tool_call', index: 0, id: 'call_1', name: 'data_quote', arguments: '{"codes":' },
+    ])
+
+    const b = parseOpenAiChunk(
+      st,
+      chunk({ tool_calls: [{ index: 0, function: { arguments: '"600309"}' } }] }),
+    )
+    expect(b).toEqual([{ type: 'tool_call', index: 0, arguments: '"600309"}' }])
+  })
+})

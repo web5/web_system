@@ -13,6 +13,7 @@ export type OpenAiDelta =
   | { type: 'reasoning'; text: string }
   | { type: 'done'; finishReason?: string }
   | { type: 'usage'; promptTokens?: number; completionTokens?: number }
+  | { type: 'tool_call'; index: number; id?: string; name?: string; arguments?: string }
   | { type: 'error'; message: string };
 
 export interface OpenAiParseState {
@@ -26,7 +27,15 @@ export function createOpenAiState(): OpenAiParseState {
 
 interface ChatChunk {
   choices?: Array<{
-    delta?: { content?: unknown; reasoning_content?: unknown };
+    delta?: {
+      content?: unknown;
+      reasoning_content?: unknown;
+      tool_calls?: Array<{
+        index?: unknown;
+        id?: unknown;
+        function?: { name?: unknown; arguments?: unknown };
+      }>;
+    };
     finish_reason?: unknown;
   }>;
   usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
@@ -81,6 +90,17 @@ export function parseOpenAiChunk(state: OpenAiParseState, chunk: string): OpenAi
     const content = choice.delta?.content;
     if (typeof content === 'string' && content.length > 0) {
       out.push({ type: 'token', text: content });
+    }
+    // 工具调用是增量拼接的：id/name 只在第一块，arguments 分多块到达（按 index 归并）
+    for (const call of choice.delta?.tool_calls ?? []) {
+      const delta: OpenAiDelta = {
+        type: 'tool_call',
+        index: typeof call.index === 'number' ? call.index : 0,
+      };
+      if (typeof call.id === 'string' && call.id.length > 0) delta.id = call.id;
+      if (typeof call.function?.name === 'string' && call.function.name.length > 0) delta.name = call.function.name;
+      if (typeof call.function?.arguments === 'string') delta.arguments = call.function.arguments;
+      out.push(delta);
     }
     if (typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0) {
       out.push({ type: 'done', finishReason: choice.finish_reason });

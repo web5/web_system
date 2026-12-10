@@ -15,6 +15,7 @@ import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig
 import type { FileReadOutput } from './tools/fileRead';
 import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool } from './tools';
+import { buildModelTools, compactToolResult, modelToolPromptNote } from './tools/openAiTools';
 import { appendMessage, createConversation, getConversation, linkConversation } from './conversations';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
@@ -85,7 +86,8 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
     }
     const cfg = loadConfig();
     const pack = getBuiltinPack(cfg.packId);
-    const system = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
+    const systemBase = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
+    const system = cfg.provider === 'openai' ? `${systemBase}\n\n${modelToolPromptNote()}` : systemBase;
 
     // 会话：没有 id 就新建；有 id 读历史（读不到也新建，不阻断）
     const conversation = req.conversationId
@@ -355,10 +357,81 @@ async function runModelPrompt(send: (e: AiEvent) => void, payload: ModelPayload,
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
-/** OpenAI 兼容通道（TokenHub / DeepSeek / 通义 / GLM…）：chunk 格式是 choices[0].delta */
+/** OpenAI 兼容通道：流式 + tool_calls 循环（最多 4 轮工具，第 5 次只作答） */
+interface ToolCallAcc {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+type WireMessage = Record<string, unknown>;
+
+async function streamChat(
+  send: (e: AiEvent) => void,
+  messages: WireMessage[],
+  abort: AbortController,
+  cfg: AppConfig,
+  tools: ReturnType<typeof buildModelTools>['tools'],
+): Promise<{ text: string; toolCalls: ToolCallAcc[] }> {
+  const res = await fetch(chatCompletionsUrl(cfg), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.token}`,
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages,
+      ...(tools.length > 0 ? { tools } : {}),
+    }),
+    signal: modelSignal(abort.signal),
+  });
+
+  if (!res.ok || !res.body) {
+    const detail = (await res.text().catch(() => '')).slice(0, 300);
+    send({ type: 'error', message: `模型端点返回 HTTP ${res.status}${detail ? `：${detail}` : ''}` });
+    send({ type: 'done' });
+    return { text: '', toolCalls: [] };
+  }
+
+  const promptChars = messages.reduce((n, m) => n + String(m['content'] ?? '').length, 0);
+  const acc = new Map<number, ToolCallAcc>();
+  let text = '';
+  let completionChars = 0;
+  let sawUsage = false;
+
+  for await (const d of streamOpenAi(sseChunks(res))) {
+    if (abort.signal.aborted) return { text, toolCalls: [...acc.values()] };
+    if (d.type === 'token') {
+      text += d.text;
+      completionChars += d.text.length;
+      send({ type: 'token', text: d.text });
+    } else if (d.type === 'reasoning') {
+      send({ type: 'reasoning', text: d.text });
+    } else if (d.type === 'tool_call') {
+      const cur = acc.get(d.index) ?? { id: '', name: '', arguments: '' };
+      if (d.id) cur.id = d.id;
+      if (d.name) cur.name = d.name;
+      if (d.arguments) cur.arguments += d.arguments;
+      acc.set(d.index, cur);
+    } else if (d.type === 'usage') {
+      sawUsage = true;
+      await recordUsage({ promptTokens: d.promptTokens, completionTokens: d.completionTokens });
+      send({ type: 'usage', promptTokens: d.promptTokens, completionTokens: d.completionTokens });
+    } else if (d.type === 'done') {
+      if (!sawUsage) await reportEstimatedUsage(send, promptChars, completionChars);
+      break;
+    }
+  }
+
+  return { text, toolCalls: [...acc.values()].filter((c) => c.name.length > 0 && c.id.length > 0) };
+}
+
 async function runOpenAiPrompt(
   send: (e: AiEvent) => void,
-  messages: ChatMessage[],
+  baseMessages: ChatMessage[],
   abort: AbortController,
   cfg: AppConfig,
 ): Promise<string> {
@@ -369,52 +442,78 @@ async function runOpenAiPrompt(
   }
 
   send({ type: 'intent', via: `model:${cfg.provider}/${cfg.model}` });
-  const res = await fetch(chatCompletionsUrl(cfg), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${cfg.token}`,
-    },
-    body: JSON.stringify({
-      model: cfg.model,
-      stream: true,
-      // 让兼容端点把 usage 放进最后一帧（部分端点不支持 → 下面按字符估算兜底）
-      stream_options: { include_usage: true },
-      messages,
-    }),
-    signal: modelSignal(abort.signal),
-  });
-
-  if (!res.ok || !res.body) {
-    const detail = (await res.text().catch(() => '')).slice(0, 300);
-    send({ type: 'error', message: `模型端点返回 HTTP ${res.status}${detail ? `：${detail}` : ''}` });
-    send({ type: 'done' });
-    return '';
-  }
-
-  const promptChars = messages.reduce((n, m) => n + m.content.length, 0);
+  const { tools, byApiName } = buildModelTools();
+  const messages: WireMessage[] = baseMessages.map((m) => ({ role: m.role, content: m.content }));
   let answer = '';
-  let completionChars = 0;
-  let sawUsage = false;
-  for await (const d of streamOpenAi(sseChunks(res))) {
+
+  for (let round = 0; round < 5; round += 1) {
+    const { text, toolCalls } = await streamChat(send, messages, abort, cfg, tools);
+    answer += text;
     if (abort.signal.aborted) return answer;
-    if (d.type === 'token') {
-      answer += d.text;
-      completionChars += d.text.length;
-      send({ type: 'token', text: d.text });
-    } else if (d.type === 'reasoning') send({ type: 'reasoning', text: d.text });
-    else if (d.type === 'usage') {
-      sawUsage = true;
-      await recordUsage({ promptTokens: d.promptTokens, completionTokens: d.completionTokens });
-      send({ type: 'usage', promptTokens: d.promptTokens, completionTokens: d.completionTokens });
-    } else if (d.type === 'done') {
-      if (!sawUsage) await reportEstimatedUsage(send, promptChars, completionChars);
-      send({ type: 'done' });
+    if (toolCalls.length === 0 || round === 4) {
+      if (toolCalls.length > 0) send({ type: 'info', kind: 'tool-limit', data: { note: '已达 4 轮工具上限，基于已有结果作答' } });
       return answer;
     }
+
+    messages.push({
+      role: 'assistant',
+      content: text.length > 0 ? text : null,
+      tool_calls: toolCalls.map((tc) => ({
+        id: tc.id,
+        type: 'function',
+        function: { name: tc.name, arguments: tc.arguments },
+      })),
+    });
+
+    for (const tc of toolCalls) {
+      const meta = byApiName.get(tc.name);
+      let input: unknown = {};
+      let parseError: string | null = null;
+      try {
+        input = tc.arguments.trim().length > 0 ? JSON.parse(tc.arguments) : {};
+      } catch {
+        parseError = `工具参数不是合法 JSON：${tc.arguments.slice(0, 120)}`;
+      }
+
+      send({ type: 'tool_call', callId: tc.id, name: meta?.name ?? tc.name, input });
+
+      if (!meta) {
+        const message = `工具未暴露：${tc.name}`;
+        send({ type: 'tool_result', callId: tc.id, name: tc.name, ok: false, error: message, as_of: new Date().toISOString() });
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: message }) });
+        continue;
+      }
+      if (parseError) {
+        send({ type: 'tool_result', callId: tc.id, name: meta.name, ok: false, error: parseError, as_of: new Date().toISOString() });
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: parseError }) });
+        continue;
+      }
+
+      let result: { ok: boolean; data?: unknown; error?: string; as_of: string };
+      try {
+        const raw = await runTool(meta.name, input, { allowedRoots: cfg.allowedRoots, actor: 'ai-agent' });
+        result = {
+          ok: raw.ok,
+          ...(raw.data !== undefined ? { data: raw.data } : {}),
+          ...(raw.error !== undefined ? { error: raw.error } : {}),
+          as_of: raw.as_of ?? new Date().toISOString(),
+        };
+      } catch (err) {
+        result = { ok: false, error: (err as Error).message, as_of: new Date().toISOString() };
+      }
+      send({
+        type: 'tool_result',
+        callId: tc.id,
+        name: meta.name,
+        ok: result.ok,
+        ...(result.data !== undefined ? { data: result.data } : {}),
+        ...(result.error !== undefined ? { error: result.error } : {}),
+        as_of: result.as_of,
+      });
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: compactToolResult(result) });
+    }
   }
-  if (!sawUsage) await reportEstimatedUsage(send, promptChars, completionChars);
-  send({ type: 'done' });
+
   return answer;
 }
 

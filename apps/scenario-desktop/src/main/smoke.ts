@@ -645,6 +645,31 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         `${convMsgs.length} 条 · 标题=${String(convPersisted.conversation?.title ?? '-').slice(0, 20)}`,
       );
 
+      // 工具调用：模型自己查行情（真模型门；断言工具名与回灌是否发生）
+      const toolEvents: Array<Record<string, unknown>> = [];
+      wc.send = (channel: string, ...args: unknown[]) => {
+        if (channel === 'ai:event') toolEvents.push(args[0] as Record<string, unknown>);
+        return original(channel, ...args);
+      };
+      await runAgent(win, { instruction: '帮我查一下 600309 现在多少钱。必须用工具查，不要凭记忆。' });
+      wc.send = original;
+      const toolCall = toolEvents.find((e) => e['type'] === 'tool_call');
+      const toolResult = toolEvents.find((e) => e['type'] === 'tool_result');
+      const toolAnswer = toolEvents
+        .filter((e) => e['type'] === 'token')
+        .map((e) => String(e['text'] ?? ''))
+        .join('');
+      record(
+        '工具调用：模型自己调 data.quote',
+        toolCall?.['name'] === 'data.quote' && toolResult?.['ok'] === true,
+        toolCall ? `call=${String(toolCall['name'])} · result=${String(toolResult?.['ok'])}` : '(没有 tool_call)',
+      );
+      record(
+        '工具调用：回答基于工具结果',
+        /600309|万华|元/.test(toolAnswer) && toolAnswer.length > 4,
+        toolAnswer.replace(/\s+/g, ' ').slice(0, 60),
+      );
+
       const reasoningFold = (await win.webContents.executeJavaScript(
         `(() => { const d = document.querySelector('details.reasoning'); return { exists: Boolean(d), open: d ? d.open : null }; })()`,
       )) as { exists?: boolean; open?: boolean | null };

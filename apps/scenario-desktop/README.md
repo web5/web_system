@@ -81,7 +81,7 @@ pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core
 pnpm --filter scenario-desktop build      # 产物 out/
 SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（44 项）
 SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（59 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（63 项，TokenHub）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（65 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/Fangcun.app + .dmg（零新依赖）
@@ -438,6 +438,7 @@ manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「�
 | **文章标题可改（顶栏就地编辑 → H1 + manifest.task）** | ✅ 已跑：冒烟 2 条（就地编辑/取消、manifest 更新） |
 | **对话 P0（system + 多轮 + 持久化 + 新对话）** | ✅ 已跑：单测 15；冒烟 2 条（新建/最近、真实回合落盘）；系统提示词来自场景包 |
 | **对话跟随文档**（`bundle:<目录>` / `file:<路径>` 作用域） | ✅ 已跑：单测 2 条（不同文档互不串、补绑定）；打开文档即切会话 |
+| **工具调用循环**（模型自调行情/资金/公告/龙虎榜/研报/检索/读文件） | ✅ 已跑：真模型问 600309 → 调 `data.quote` → 回答带来源/as_of；最多 4 轮 |
 | 公证 / 自动更新 / 双架构 | ❌ 未做（M2） |
 | 审批中心 UI / 哈希链审计 / Keychain | ❌ 未做（M1/M2） |
 
