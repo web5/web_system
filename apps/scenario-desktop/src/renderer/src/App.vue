@@ -5,7 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
 import * as Y from 'yjs';
 import { AgentState, reducer, type AgentEvent } from '@collab/core';
-import { evidenceFromToolResult, evidenceToHtml, type EvidenceInput } from '@scenario/core';
+import { docJsonToMarkdown, evidenceFromToolResult, evidenceToHtml, type EvidenceInput } from '@scenario/core';
 import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
 
 interface ChatMessage {
@@ -171,6 +171,12 @@ const currentFilePath = ref<string | null>(null);
 /** 产物 bundle 列表（写作链） */
 const bundles = ref<Array<{ name: string; dir: string; path: string; mtime: string; size: number }>>([]);
 const currentBundle = ref<string | null>(null);
+/** 自动保存状态（标题栏可见，别让人猜内容有没有落盘） */
+const autosaveAt = ref<string | null>(null);
+const autosaveError = ref<string | null>(null);
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 载入文档时会触发一次 update，别让它立刻回写 */
+let loadingDoc = false;
 const copiedKey = ref<string | null>(null);
 
 let seq = 0;
@@ -306,7 +312,11 @@ onMounted(async () => {
       StarterKit.configure({ history: false }),
       Collaboration.configure({ document: ydoc }),
     ],
-    content: '<p>产物区（真源）：S1 只放占位文档，场景工作区改版在 S2。</p>',
+    content: '<p>产物区（真源）：新建文章后在「产物」下拉里切换，编辑会自动保存到 draft-v1.md。</p>',
+  });
+  editor.value.on('update', () => {
+    if (loadingDoc) return;
+    scheduleAutosave();
   });
 
   // 订阅主进程推送的事件；返回取消函数，卸载时调用（防重复订阅）
@@ -575,6 +585,36 @@ async function openDoc(): Promise<void> {
   status.value = `已载入：${res.path ?? '(未知路径)'}`;
 }
 
+/** 编辑器 → Markdown（保存/自动保存共用；不能用 getText，会把标题列表压平） */
+function currentMarkdown(): string {
+  return docJsonToMarkdown(editor.value?.getJSON() ?? null);
+}
+
+/** 防抖自动保存：有当前草稿文件就写，没文件（占位态）就不写，避免在产物目录外落文件 */
+function scheduleAutosave(): void {
+  if (!currentFilePath.value) return;
+  if (autosaveTimer) clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    void autosaveNow();
+  }, 800);
+}
+
+async function autosaveNow(): Promise<void> {
+  const target = currentFilePath.value;
+  if (!target || !editor.value) return;
+  try {
+    const res = await window.desktopAPI.doc.save({ path: target, content: currentMarkdown() });
+    if (res.ok) {
+      autosaveAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      autosaveError.value = null;
+    } else {
+      autosaveError.value = res.error ?? '自动保存失败';
+    }
+  } catch (err) {
+    autosaveError.value = (err as Error).message;
+  }
+}
+
 /** 刷新产物列表（只列有 04-article/draft-v1.md 的 bundle） */
 async function refreshBundles(): Promise<void> {
   try {
@@ -593,7 +633,11 @@ async function newArticle(): Promise<void> {
     return;
   }
   instruction.value = '';
+  loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
   currentFilePath.value = res.path;
   currentBundle.value = res.dir ?? null;
   status.value = `新建产物：${res.dir ?? res.path}`;
@@ -608,7 +652,11 @@ async function openBundle(path: string): Promise<void> {
     push('error', `打开产物失败：${res.error ?? '未知原因'}`);
     return;
   }
+  loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
   currentFilePath.value = res.path ?? null;
   currentBundle.value = res.path ? res.path.split('/04-article/')[0] : null;
   status.value = `已载入产物：${res.path ?? ''}`;
@@ -642,7 +690,7 @@ async function saveDoc(): Promise<void> {
   if (!editor.value) return;
   const res = await window.desktopAPI.doc.save({
     ...(currentFilePath.value ? { path: currentFilePath.value } : {}),
-    content: editor.value.getText(),
+    content: currentMarkdown(),
   });
   if (res.ok) {
     status.value = `已保存：${res.path ?? '(未指定路径)'}`;
@@ -674,6 +722,8 @@ async function saveDoc(): Promise<void> {
         <span class="tools">工具 {{ toolList.length }}：{{ toolList.map((t) => t.name).join(' / ') || '—' }}</span>
       </div>
       <div class="actions">
+        <span v-if="autosaveError" class="autosave bad">自动保存失败</span>
+        <span v-else-if="autosaveAt" class="autosave ok">已自动保存 {{ autosaveAt }}</span>
         <button data-action="new-article" @click="newArticle">新建文章</button>
         <select
           class="bundle-picker"
@@ -916,6 +966,20 @@ button.ghost {
   padding: 10px 16px;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
 }
+.autosave {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.autosave.ok {
+  color: #0b6b6a;
+  background: #f0fbfa;
+}
+.autosave.bad {
+  color: #b42318;
+  background: #fef3f2;
+}
+
 .bundle-picker {
   max-width: 200px;
   padding: 4px 6px;

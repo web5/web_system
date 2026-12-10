@@ -166,9 +166,19 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     );
 
     const bundleSave = (await win.webContents.executeJavaScript(
-      `window.desktopAPI.doc.save({ path: ${JSON.stringify(bundleNew.path ?? '')}, content: ${JSON.stringify('# 冒烟文章\n\n已保存。')} })`,
+      `window.desktopAPI.doc.save({ path: ${JSON.stringify(bundleNew.path ?? '')}, content: ${JSON.stringify('# 冒烟文章\n\n- 要点一\n\n> 引用一行')} })`,
     )) as { ok?: boolean; code?: string };
-    record('产物 bundle：保存走 F5 白名单', bundleSave.ok === true, `code=${String(bundleSave.code ?? 'ok')}`);
+    let savedText = '';
+    try {
+      savedText = await readFile(String(bundleNew.path ?? ''), 'utf-8');
+    } catch {
+      savedText = '';
+    }
+    record(
+      '产物 bundle：保存走 F5 白名单且不动结构',
+      bundleSave.ok === true && savedText.includes('# 冒烟文章') && savedText.includes('- 要点一') && savedText.includes('> 引用一行'),
+      `code=${String(bundleSave.code ?? 'ok')} · 落盘 ${savedText.length} 字`,
+    );
 
     const bundleEscape = (await win.webContents.executeJavaScript(
       "window.desktopAPI.doc.bundleOpen({ path: '/etc/hosts' })",
