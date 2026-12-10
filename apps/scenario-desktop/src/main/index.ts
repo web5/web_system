@@ -39,6 +39,8 @@ function createWindow(): void {
     minHeight: 640,
     title: '场景舱 ScenarioDesk',
     backgroundColor: '#FFFFFF',
+    // Windows/Linux 用这个；macOS 走 app.dock.setIcon / 打包后的 .icns
+    icon: path.join(app.getAppPath(), 'resources', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
       // 🔴 三条安全底线：任何 Electron 项目都不要改（02-技术方案 §4.2）
@@ -206,6 +208,16 @@ app.on('window-all-closed', () => {
 });
 
 void app.whenReady().then(() => {
+  // 🔴 dev 模式下 macOS 会用 Electron 默认图标（不是我们的），必须显式设置一次；
+  //    打包后由 build/icon.icns 接管（electron-builder 约定路径）。
+  if (process.platform === 'darwin' && !app.isPackaged && app.dock) {
+    const iconPath = path.join(app.getAppPath(), 'resources', 'icon.png');
+    try {
+      app.dock.setIcon(iconPath);
+    } catch {
+      void appendAudit({ actor: 'system', action: 'icon.set_failed', detail: iconPath });
+    }
+  }
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

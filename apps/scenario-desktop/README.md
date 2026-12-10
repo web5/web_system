@@ -58,6 +58,31 @@ SCENARIO_MODEL=deepseek-v4-flash bash apps/scenario-desktop/scripts/dev-with-llm
 推理模型会先吐 `reasoning_content`（思考）再吐 `content`（答案）：UI 里思考单独着灰斜体，
 不进产物区。解析器在 `packages/scenario-core/src/openaiSse.ts`，7 条契约测试钉住半包/`[DONE]`/错误帧。
 
+## 图标
+
+品牌资产在 `assets/logo/variants/`（web_system 仓内）。**图标一律从 SVG 生成，不要手改 PNG**：
+
+```bash
+node scripts/build-icons.mjs --preview        # 5 个候选对照图 → /tmp/scenario-icons/sheet.png
+node scripts/build-icons.mjs --emit brand-egg # 出正式图标集
+```
+
+| 候选 id | 说明 | 48px 可读性 |
+|---|---|---|
+| `brand-egg`（**当前默认**） | 品牌 App 图标原样：橙卡 + 白蛋 | ✅ 清晰 |
+| `tadpole` | 蝌蚪标记（带尾巴），与 web 端图标区分开 | ✅ 清晰（tip 小点略像天线） |
+| `brand-egg-dark` | 深色版：暗卡 + 橙蛋 | ✅ 清晰 |
+| `tadpole-dark` | 深色蝌蚪 | ✅ 清晰 |
+| `agent-window` | 暗底窗口 + 橙蛋，桌面隐喻最直白 | ⚠️ 小尺寸糊 |
+
+产物（都在 `resources/`，因为仓库根 `.gitignore` 的 `build/` 会把 `apps/*/build` 一起忽略）：
+`icon.png`(512，dev Dock 用) · `icon-1024.png` · `icon.icns`(10 尺寸，打包用) · `icon-<id>.svg`(源)。
+M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
+🔴 dev 模式下 macOS 默认显示 Electron 图标，`src/main/index.ts` 里显式 `app.dock.setIcon()` 才能看到自己的图标。
+
+> 品牌手册写 App 图标 1024×1024，但仓里的 `logo-app-icon.png` 只有 384×384；本脚本直接从 SVG 重出，
+> 不做位图放大（放大必糊）。
+
 ## 配置
 
 `~/.scenariodesk/config.json`（缺省也能起窗）：
