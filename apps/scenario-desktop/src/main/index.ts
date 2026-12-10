@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
 import path from 'node:path';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
 import type {
   AppStatus,
@@ -11,7 +11,7 @@ import type {
 } from '../shared/types';
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
-import { configPath, loadConfig } from './config';
+import { artifactsDir, configPath, loadConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
 import {
   aiRunSchema,
@@ -21,6 +21,8 @@ import {
   docSaveSchema,
   toolRunSchema,
 } from './ipc/schemas';
+import { assertWritablePath } from './safety/writeGuard';
+import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
 
@@ -121,20 +123,47 @@ handleVoid('doc:open', async (event) => {
 });
 
 handle('doc:save', docSaveSchema, async (payload, event) => {
+  const asOf = new Date().toISOString();
+  const cfg = loadConfig();
   const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
-  let target = payload.path;
-  if (!target) {
-    if (!win) return { ok: false };
+
+  let target: string;
+  let authorizedBy = 'write_roots';
+  if (payload.path) {
+    // F5：脚本/模型给的路径没有"用户点过"这层授权，必须落在 writeRoots 内
+    const decision = await assertWritablePath(payload.path, cfg.writeRoots);
+    if (!decision.ok) {
+      await appendAudit({ actor: 'system', action: 'write.denied', detail: `${decision.code} ${decision.path}` });
+      return { ok: false, code: decision.code, error: decision.error, as_of: asOf };
+    }
+    target = decision.path;
+  } else {
+    if (!win) return { ok: false, error: '找不到可用窗口', as_of: asOf };
     const res = await dialog.showSaveDialog(win, {
-      defaultPath: 'untitled.md',
+      defaultPath: path.join(artifactsDir(), 'untitled.md'),
       filters: [{ name: 'Markdown', extensions: ['md'] }],
     });
-    if (res.canceled || !res.filePath) return { ok: false };
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true, as_of: asOf };
+    // 系统保存对话框 = 用户对这一份文件的显式授权（07 §3.3 的"用户显式授权目录"），
+    // 所以不受 writeRoots 限制；但敏感清单仍然拒，且要留一条授权审计。
+    if (isSensitivePath(res.filePath)) {
+      await appendAudit({ actor: 'system', action: 'write.denied', detail: `sensitive_path ${res.filePath}` });
+      return {
+        ok: false,
+        code: 'sensitive_path',
+        error: `拒绝写入：路径命中敏感清单（凭证/私钥/密钥目录）→ ${res.filePath}`,
+        as_of: asOf,
+      };
+    }
     target = res.filePath;
+    authorizedBy = 'dialog';
+    await appendAudit({ actor: 'human', action: 'write.dialog_authorized', detail: target });
   }
+
+  await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, payload.content, 'utf-8');
   await appendAudit({ actor: 'human', action: 'doc.save', detail: target });
-  return { ok: true, path: target };
+  return { ok: true, path: target, authorizedBy, as_of: asOf };
 });
 
 // `/read` 不带路径时弹系统文件选择（渲染层只拿到路径，不碰文件内容）

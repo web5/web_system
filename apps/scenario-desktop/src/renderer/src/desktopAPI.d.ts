@@ -19,7 +19,14 @@ interface DesktopAPI {
   doc: {
     open: () => Promise<{ ok: boolean; path?: string; content?: string }>;
     pickFile: () => Promise<{ ok: boolean; path?: string; canceled?: boolean }>;
-    save: (payload: { path?: string; content: string }) => Promise<{ ok: boolean; path?: string }>;
+    save: (payload: { path?: string; content: string }) => Promise<{
+      ok: boolean;
+      path?: string;
+      code?: string;
+      error?: string;
+      canceled?: boolean;
+      authorizedBy?: string;
+    }>;
   };
   tool: {
     list: () => Promise<ToolInfo[]>;

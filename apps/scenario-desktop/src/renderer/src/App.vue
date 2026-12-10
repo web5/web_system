@@ -418,7 +418,18 @@ async function openDoc(): Promise<void> {
 async function saveDoc(): Promise<void> {
   if (!editor.value) return;
   const res = await window.desktopAPI.doc.save({ content: editor.value.getText() });
-  if (res.ok) status.value = `已保存：${res.path ?? '(未指定路径)'}`;
+  if (res.ok) {
+    status.value = `已保存：${res.path ?? '(未指定路径)'}`;
+    if (res.path) currentFilePath.value = res.path;
+    return;
+  }
+  if (res.canceled) {
+    status.value = '已取消保存';
+    return;
+  }
+  // F5：越界写返回 path_denied，必须让人看见，不能静默
+  status.value = `保存被拒（${res.code ?? 'error'}）：${res.error ?? '未知原因'}`;
+  push('error', `保存被拒（${res.code ?? 'error'}）：${res.error ?? '未知原因'}`);
 }
 </script>
 

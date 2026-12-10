@@ -1,8 +1,9 @@
 import { app, BrowserWindow, clipboard, dialog } from 'electron';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgent } from './aiBridge';
+import { artifactsDir } from './config';
 import { openIndexDb } from './indexer/db';
 
 /**
@@ -97,6 +98,48 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       strayField.ok === false && strayField.code === 'invalid_params',
       `code=${String(strayField.code)}`,
     );
+
+    // ①d F5：写路径白名单 —— 越界写 path_denied、敏感路径 sensitive_path、artifact 目录放行
+    const outsideWrite = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.save({ path: ${JSON.stringify('/tmp/scenario-f5-should-be-denied.md')}, content: 'pwn' })`,
+    )) as { ok?: boolean; code?: string; error?: string };
+    record(
+      'F5 越界写被拒（path_denied）',
+      outsideWrite.ok === false && outsideWrite.code === 'path_denied',
+      `code=${String(outsideWrite.code)} · ${String(outsideWrite.error ?? '-').slice(0, 60)}`,
+    );
+
+    const sensitiveWrite = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.save({ path: ${JSON.stringify(path.join(os.homedir(), '.ssh', 'f5-probe.md'))}, content: 'x' })`,
+    )) as { ok?: boolean; code?: string };
+    record(
+      'F5 敏感路径写被拒（sensitive_path）',
+      sensitiveWrite.ok === false && sensitiveWrite.code === 'sensitive_path',
+      `code=${String(sensitiveWrite.code)}`,
+    );
+
+    const artifactFile = path.join(artifactsDir(), 'smoke', 'f5-probe.md');
+    const allowedWrite = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.save({ path: ${JSON.stringify(artifactFile)}, content: '# F5 探针\\n产物目录可写。' })`,
+    )) as { ok?: boolean; path?: string };
+    let wroteBack = '';
+    try {
+      wroteBack = await readFile(artifactFile, 'utf-8');
+    } catch {
+      wroteBack = '';
+    }
+    record(
+      'F5 产物目录（默认写白名单）可写且内容落盘',
+      allowedWrite.ok === true && wroteBack.includes('产物目录可写'),
+      `path=${String(allowedWrite.path ?? '-').slice(-36)} · 回读 ${wroteBack.length} 字`,
+    );
+    // 清理探针文件与空目录
+    try {
+      await unlink(artifactFile);
+      await rm(path.dirname(artifactFile), { recursive: true, force: true });
+    } catch {
+      /* 清理失败不影响验收结论 */
+    }
 
     // ② 渲染进程挂载
     const logo = (await win.webContents.executeJavaScript(

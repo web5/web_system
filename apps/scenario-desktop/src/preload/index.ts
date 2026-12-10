@@ -32,7 +32,14 @@ const desktopAPI = {
     pickFile: () =>
       ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string; canceled?: boolean }>,
     save: (payload: { path?: string; content: string }) =>
-      ipcRenderer.invoke('doc:save', payload) as Promise<{ ok: boolean; path?: string }>,
+      ipcRenderer.invoke('doc:save', payload) as Promise<{
+        ok: boolean;
+        path?: string;
+        code?: string;
+        error?: string;
+        canceled?: boolean;
+        authorizedBy?: string;
+      }>,
   },
   tool: {
     list: () => ipcRenderer.invoke('tool:list') as Promise<ToolInfo[]>,
