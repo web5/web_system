@@ -1,4 +1,4 @@
-# 场景舱 ScenarioDesk · 桌面端（S1 空壳）
+# 场景舱 ScenarioDesk · 桌面端（S1 收尾：壳 + 模型通道 + 本地索引 + 安全基线）
 
 > 迁移来源：`~/workspace/artifact-collab-desktop`（12 文件映射见任务目录 `06-M0-能力盘点与迁移映射.md` §5）
 > 分支：`feat/scenario-desk-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
@@ -8,17 +8,20 @@
 ```
 apps/scenario-desktop/
 ├── electron.vite.config.ts     # 三段构建；工作区 TS 包必须 exclude 出外部化
-├── src/main/                   # 主进程：窗口 / SSE / 工具执行 / 审计
-│   ├── index.ts                # IPC 白名单 + 生命周期
+├── src/main/                   # 主进程：窗口 / SSE / 工具执行 / 审计 / 索引
+│   ├── index.ts                # IPC 通道注册 + 生命周期
 │   ├── aiBridge.ts             # 模型 SSE 通道 + 本地工具回合
-│   ├── config.ts               # ~/.scenariodesk/config.json + env
+│   ├── config.ts               # ~/.scenariodesk/config.json + env（含 indexRoots / writeRoots）
 │   ├── audit.ts                # 只 append 的审计流水（无哈希链）
-│   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1）
-│   └── tools/                  # 工具注册 + 风险门禁 + file.read
-├── src/preload/index.ts        # contextBridge 16 方法
+│   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1，当前 23 项）
+│   ├── ipc/                    # F4：senderPolicy（来源）+ schemas（zod）+ guard（唯一入口）
+│   ├── safety/                 # paths（敏感/排除清单单一真源）+ writeGuard（F5 写白名单）
+│   ├── indexer/                # 本地索引：db（node:sqlite + FTS5）/ scan / search
+│   └── tools/                  # 工具注册 + 风险门禁 + file.read / kb.index / kb.search / kb.stats
+├── src/preload/index.ts        # contextBridge 白名单方法组
 ├── src/shared/types.ts         # 三进程共享契约
 └── src/renderer/               # 场景工作区（对话流 + 产物区）
-packages/scenario-core/         # 场景包 schema/校验 + 工具注册表
+packages/scenario-core/         # 场景包校验 + 工具注册表 + 分块 + 中文分词
 packages/collab-core/           # 协作内核（原样迁入，含 4 组契约测试）
 ```
 
@@ -32,7 +35,8 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev   # 无头冒烟，结果打 stdout，退出码收口
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev   # 无头冒烟（23 项），结果打 stdout，退出码收口
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke  # 带真模型通道的冒烟（25 项）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 ```
 
@@ -87,7 +91,7 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 
 | 动作 | 行为 |
 |---|---|
-| 输入框打 `/` | 弹出命令面板：**命令**（当前 `/read`）+ **已注册工具**（`file.read` · risk）。↑↓ 选择、Enter/**空格** 采纳、Esc 清空 |
+| 输入框打 `/` | 弹出命令面板：**命令**（`/read` `/index` `/search`）+ **已注册工具**（`file.read` / `kb.*` · risk）。↑↓ 选择、Enter/**空格** 采纳、Esc 清空 |
 | 采纳 `/read` | 直接弹系统文件选择（不再让你多按一次回车）；取消会明确回一句「已取消选择文件」 |
 | `打开文本` | 选文件 → 全文进产物区；**完整路径显示在产物区标题栏，带「复制路径」按钮** |
 | `/read`（不带路径） | 弹系统文件选择，选完自动发起一次读取回合 |
@@ -96,14 +100,30 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | 路径解析失败 | 提示改用弹窗、或在路径前后加引号；敏感路径（`~/.ssh` 等）不要求存在，直接按凭证类拒绝 |
 | 工具结果卡片 | 展示完整路径（不截断、可选中）+ 复制按钮；as_of 一并显示 |
 | 复制 | 走主进程 `clipboard`（打包后是 `file://` 页面，渲染层 `navigator.clipboard` 不可靠） |
+| `/index <目录>` | 扫描该目录建 FTS5 索引（只读文件、只写应用私有库）；不带目录用 `config.json` 的 `indexRoots[0]` |
+| `/search <关键词>` | BM25 检索已索引目录；每条结果给片段 + 完整路径（可复制）+ 引用坐标 `path#L5-L9` + 「为什么命中」 |
+| 保存产物被拒 | 越界写回 `path_denied`、敏感路径回 `sensitive_path`，状态栏与对话流都会显示原因（不静默） |
 
 ## 配置
 
 `~/.scenariodesk/config.json`（缺省也能起窗）：
 
 ```json
-{ "baseUrl": "http://localhost:6010", "token": "", "packId": "stock-research", "allowedRoots": ["/Users/you"] }
+{
+  "baseUrl": "http://localhost:6010",
+  "token": "",
+  "packId": "stock-research",
+  "allowedRoots": ["/Users/you"],
+  "indexRoots": ["/Users/you/Documents/研报"],
+  "writeRoots": ["/Users/you/Documents/场景舱产物"]
+}
 ```
+
+| 字段 | 作用 | 缺省 |
+|---|---|---|
+| `allowedRoots` | 读文件 / 建索引的允许范围（D-17，敏感目录另有一层排除） | `[home]` |
+| `indexRoots` | `/index` 不带参数时要索引的目录（V1 不自动猜目录） | `[]` |
+| `writeRoots` | **F5 写白名单**：脚本/模型给的路径只能落这些目录 | `[~/.scenariodesk/artifacts]`（不可移除，配置只做追加） |
 
 环境变量优先：`AI_AGENT_BASE_URL` / `AI_AGENT_TOKEN`。
 🔴 token 目前走配置文件（Keychain 在 M1 接），因此该文件权限应为 600，**不得入库**。
@@ -112,7 +132,7 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 
 | 项 | 状态 |
 |---|---|
-| 三进程起窗 + contextBridge 16 方法 | ✅ 已跑：preview 与 dev 两种模式、sandbox 两种取值各 8/8 PASS |
+| 三进程起窗 + contextBridge 方法组 | ✅ 已跑：preview 与 dev 两种模式，冒烟 23/23（含真模型时 25/25） |
 | `sandbox:true` | ✅ 实测可开（07 §3.2），前提是 preload 编译为 CJS |
 | 本地工具 `file.read`（敏感/越界/二进制/截断四道闸） | ✅ 已跑 |
 | 「一句话 → 一次工具 → 一条回复」 | ✅ 规则触发的本地回合（模型 tool_call 在 M1） |
@@ -121,5 +141,28 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | 模型 SSE 通道（gateway） | ⚠️ 代码已接，需 web_system 用户 token，未实测 |
 | 导航守卫（will-navigate / 新窗口 deny） | ✅ 已接；拦截写审计 |
 | `sandbox` | ✅ **默认已翻成 true**（`SCENARIO_SANDBOX=0` 可回退排障） |
-| 本地索引 indexer（SQLite FTS5） | ❌ 未做（M1；better-sqlite3 原生构建被 .npmrc 的 ignore-dep-scripts 跳过，需单独处理） |
+| **本地索引 indexer**（FTS5 + 分块 + 引用坐标 + 中文 2 字词） | ✅ 已跑（见下节；用 `node:sqlite`，无原生构建） |
+| **F2 CSP** | ✅ dev/prod 两套策略，冒烟断言 eval 与内联脚本被拦、加载期零违规 |
+| **F4 IPC sender + zod** | ✅ 所有通道走 `ipc/guard`；非法参数/伪造字段被拒并写审计 `ipc.rejected` |
+| **F5 写路径白名单** | ✅ 越界 `path_denied`、软链逃逸拦截、目录对话框视为显式授权并留审计 |
+| docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
+| 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |
 | 审批中心 UI / 哈希链审计 / 自动更新 / Keychain | ❌ 未做（M1/M2） |
+
+## 本地索引（S1 收尾）
+
+**为什么不是 better-sqlite3**：仓库 `.npmrc` 有 `ignore-dep-scripts=true`，原生构建被跳过；
+Electron 45 的 Node 24（ABI 150）与系统 Node 22 的 ABI 不同，装出来的 `.node` 还得 electron-rebuild。
+**Electron 45 内置 Node 24.22 自带 `node:sqlite`（SQLite 3.53.4，含 FTS5 + bm25）** —— 零原生依赖、零构建脚本。
+
+| 层 | 落点 | 说明 |
+|---|---|---|
+| 分词 | `packages/scenario-core/src/searchTokens.ts` | 中文连续段切重叠 **bigram**（「净息差」→ `净息 息差`），拉丁/数字按词；**索引与查询共用同一份**，否则召回必坏 |
+| 分块 | `packages/scenario-core/src/chunk.ts` | md 认标题层级（标题路径参与检索且写入块）、csv/tsv 按行不跨块合并、超长块硬切带 overlap；**块 text 是原文精确切片** |
+| 存储 | `src/main/indexer/db.ts` | `workspaces / files / chunks / chunks_fts / index_jobs`，WAL + 外键 + 每文件一个事务 |
+| 扫描 | `src/main/indexer/scan.ts` | 敏感/依赖/缓存目录整目录跳过、16MB 上限、sha256 增量、扫完对账删除失联文件（只删索引不动磁盘） |
+| 检索 | `src/main/indexer/search.ts` | bm25 排序 + 每文件最多 3 块 + 摘要 + 「为什么命中」+ 引用坐标；单字 CJK（「房」）走 LIKE 兜底 |
+| 工具 | `src/main/tools/kb.ts` | `kb.index`（medium）/ `kb.search`（low）/ `kb.stats`（low），走既有 risk 门禁与审计 |
+
+索引库在 `~/.scenariodesk/index/scenariodesk.db`；删除索引不影响审计流水。
+`kb.index` 是**同步等待**的（V1）：大目录会占住主进程到扫完，进度回调已就位但 UI 还没接 —— 文件监听与后台队列排 M1。
