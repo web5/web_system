@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard } from 'electron';
+import { app, BrowserWindow, clipboard, dialog } from 'electron';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,10 +40,21 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     record('preload 桥接', groups.length >= 8, `分组=${groups.join(',')}`);
 
     // ①b 新增 IPC：文件选择 + 剪贴板（路径展示/复制与 /read 弹窗都靠它们）
-    const pickerType = (await win.webContents.executeJavaScript(
-      'typeof window.desktopAPI.doc.pickFile',
-    )) as string;
-    record('文件选择 IPC', pickerType === 'function', `doc.pickFile=${pickerType}`);
+    // 用桩替换系统对话框：既验证 IPC 全链路（preload → main → 返回），又不会弹窗卡住冒烟
+    const originalOpenDialog = dialog.showOpenDialog;
+    (dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [file],
+    });
+    const picked = (await win.webContents.executeJavaScript('window.desktopAPI.doc.pickFile()')) as {
+      ok?: boolean;
+      path?: string;
+    };
+    (dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = async () => ({
+      canceled: true,
+      filePaths: [],
+    });
+    record('文件选择 IPC 端到端', picked.ok === true && picked.path === file, `返回路径=${String(picked.path).slice(-30)}`);
     await win.webContents.executeJavaScript(
       "window.desktopAPI.clipboard.write('/tmp/smoke-path-check.md')",
     );
@@ -216,6 +227,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     }
 
     await rm(dir, { recursive: true, force: true }); // 样例文件用完再清（含 ③c 的空格文件名）
+    (dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = originalOpenDialog; // 还原真对话框
 
     // 沙箱模式：读真实窗口状态（app:status 走的就是 webPreferences 里那个 SANDBOXED），不看环境变量
     const live = (await win.webContents.executeJavaScript(

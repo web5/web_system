@@ -50,10 +50,32 @@ const filteredCommands = computed(() => {
   return COMMANDS.filter((c) => c.cmd.startsWith(q));
 });
 
-function acceptCommand(item: SlashCommand): void {
+async function acceptCommand(item: SlashCommand): Promise<void> {
   instruction.value = item.insert;
   paletteIndex.value = 0;
+  // `/read` 采纳后直接弹文件选择：选命令的下一步就是选文件，不想让人再多按一次回车
+  if (item.cmd === '/read') {
+    await openFilePicker();
+    return;
+  }
   void nextTick(() => composerEl.value?.focus());
+}
+
+/** 弹系统文件选择；选完立刻发起读取回合。取消/失败都要有反馈，不能静默 */
+async function openFilePicker(): Promise<void> {
+  try {
+    const picked = await window.desktopAPI.doc.pickFile();
+    if (!picked.ok || !picked.path) {
+      if (!('canceled' in picked) || !picked.canceled) push('system', '未选择文件（已取消）');
+      else push('system', '已取消选择文件');
+      void nextTick(() => composerEl.value?.focus());
+      return;
+    }
+    instruction.value = '';
+    await sendInstruction(`/read ${picked.path}`, picked.path);
+  } catch (err) {
+    push('error', `打开文件选择失败：${(err as Error).message}`);
+  }
 }
 
 /** 输入框键盘：面板展开时 ↑↓ 选择、Enter/Tab 采纳、Esc 收起；否则 Enter 发送 */
@@ -70,10 +92,11 @@ function onComposerKeydown(e: KeyboardEvent): void {
       paletteIndex.value = (paletteIndex.value - 1 + list.length) % list.length;
       return;
     }
-    if (e.key === 'Tab' || e.key === 'Enter') {
+    if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ') {
+      // 空格也算采纳：打完 /read 顺手按空格＝选文件，符合直觉
       e.preventDefault();
       const item = list[paletteIndex.value];
-      if (item) acceptCommand(item);
+      if (item) void acceptCommand(item);
       return;
     }
     if (e.key === 'Escape') {
@@ -259,10 +282,7 @@ async function send(): Promise<void> {
 
   // `/read` 不带路径 → 弹系统文件选择，省得手打路径（手打容易把说明文字混进路径）
   if (/^\/read\s*$/.test(text)) {
-    const picked = await window.desktopAPI.doc.pickFile();
-    if (!picked.ok || !picked.path) return;
-    instruction.value = '';
-    await sendInstruction(`/read ${picked.path}`, picked.path);
+    await openFilePicker();
     return;
   }
 
@@ -369,7 +389,7 @@ async function saveDoc(): Promise<void> {
                 <span class="p-hint">{{ t.title }} · risk={{ t.risk }}</span>
               </div>
             </template>
-            <div class="palette-foot">↑↓ 选择 · Enter 采纳 · Esc 清空</div>
+            <div class="palette-foot">↑↓ 选择 · Enter/空格 采纳（/read 会直接弹文件选择）· Esc 清空</div>
           </div>
           <textarea
             ref="composerEl"

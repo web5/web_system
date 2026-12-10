@@ -29,7 +29,8 @@ const desktopAPI = {
   doc: {
     open: () => ipcRenderer.invoke('doc:open') as Promise<{ ok: boolean; path?: string; content?: string }>,
     /** 只选文件不读内容（/read 用）：返回完整路径 */
-    pickFile: () => ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string }>,
+    pickFile: () =>
+      ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string; canceled?: boolean }>,
     save: (payload: { path?: string; content: string }) =>
       ipcRenderer.invoke('doc:save', payload) as Promise<{ ok: boolean; path?: string }>,
   },

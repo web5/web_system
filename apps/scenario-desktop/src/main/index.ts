@@ -95,8 +95,8 @@ ipcMain.handle('ai:abort', () => {
 });
 
 // ── IPC：文档 ──
-ipcMain.handle('doc:open', async () => {
-  const win = BrowserWindow.getFocusedWindow();
+ipcMain.handle('doc:open', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
   if (!win) return { ok: false };
   const res = await dialog.showOpenDialog(win, {
     properties: ['openFile'],
@@ -108,8 +108,8 @@ ipcMain.handle('doc:open', async () => {
   return { ok: true, path: res.filePaths[0], content };
 });
 
-ipcMain.handle('doc:save', async (_event, payload: { path?: string; content: string }) => {
-  const win = BrowserWindow.getFocusedWindow();
+ipcMain.handle('doc:save', async (event, payload: { path?: string; content: string }) => {
+  const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
   let target = payload.path;
   if (!target) {
     if (!win) return { ok: false };
@@ -126,15 +126,17 @@ ipcMain.handle('doc:save', async (_event, payload: { path?: string; content: str
 });
 
 // `/read` 不带路径时弹系统文件选择（渲染层只拿到路径，不碰文件内容）
-ipcMain.handle('dialog:pickFile', async () => {
-  const win = BrowserWindow.getFocusedWindow();
-  if (!win) return { ok: false };
+ipcMain.handle('dialog:pickFile', async (event) => {
+  // 🔴 用发起调用的窗口，不用 getFocusedWindow：后者在窗口失焦时是 null，
+  //    结果就是「点了选文件但什么都没发生」的静默失败（2026-12-10 实测踩到）。
+  const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
+  if (!win) return { ok: false, error: '找不到可用窗口' };
   const res = await dialog.showOpenDialog(win, {
     title: '选择要读取的文件',
     properties: ['openFile'],
     filters: [{ name: '文本', extensions: ['md', 'markdown', 'txt', 'json', 'csv', 'log', 'yaml', 'yml'] }],
   });
-  if (res.canceled || res.filePaths.length === 0) return { ok: false };
+  if (res.canceled || res.filePaths.length === 0) return { ok: false, canceled: true };
   const picked = res.filePaths[0];
   await appendAudit({ actor: 'human', action: 'dialog.pick_file', detail: picked });
   return { ok: true, path: picked };
