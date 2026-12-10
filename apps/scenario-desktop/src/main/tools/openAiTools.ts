@@ -63,7 +63,7 @@ export function buildModelTools(registry: RegistryLike = defaultRegistry as unkn
     function: {
       name: 'artifact_propose',
       description:
-        '向用户提议修改当前文稿的一段。不会直接写入，用户点「应用」后才生效。find 必须是原文里精确且唯一的片段（≥8 字），replace 是替换后的文字。',
+        '向用户提议修改当前文稿的一段。不会直接写入，用户点「应用」后才生效。find 必须是原文里精确且唯一的片段（≥8 字），replace 是替换后的文字。改格式（多余空行/间距）时，find 里带上相邻两段的文字边界，replace 去掉多余空行。',
       parameters: {
         type: 'object',
         properties: {
@@ -100,6 +100,7 @@ export function modelToolPromptNote(): string {
     'data_research 研报 / kb_search 本地检索 / file_read 读文件。',
     '需要数据时直接调用，不要凭记忆报数；工具失败就说明失败。',
     '改稿用 artifact_propose：find 给原文精确片段（≥8 字且全文唯一），replace 给新文，',
-    '不要整篇重写；用户确认后才生效。',
+    '不要整篇重写；用户确认后才生效。改格式（多余空行/间距）时，find 带上相邻两段的文字边界，',
+    'replace 去掉多余空行，不要只发空白字符。',
   ].join(' ');
 }

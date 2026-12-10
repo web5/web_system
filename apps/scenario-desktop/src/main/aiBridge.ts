@@ -40,6 +40,9 @@ const CHAIN_CHAR_LIMIT = 12000;
 const MODEL_TIMEOUT_MS = 120_000;
 
 /** 场景包没写 systemPrompt 时的兜底（与内置 stock-research 同口径的精简版） */
+/** 改稿意图：有打开文稿时，强制模型第一轮调用 artifact_propose（否则它常只解释不动手） */
+const EDIT_INTENT = /改|修改|调整|删除|删掉|去掉|替换|润色|精简|扩写|改写|格式|空行|间距|间隙|排版|缩短|压缩|加长|续写/;
+
 const DEFAULT_SYSTEM = [
   '你是「方寸」的投研写作助手。',
   '硬规则：数字必须来自工具结果并带来源与 as_of；没有数据就说没有；不预测价格、不构成投资建议；',
@@ -52,6 +55,8 @@ interface ModelPayload {
   gatewayInput: string;
   /** 当前打开的文稿（提议改稿的目标） */
   docPath?: string;
+  /** 用户这句话是「改稿」意图：强制模型第一轮就调 artifact_propose */
+  forceArtifact?: boolean;
 }
 
 function modelSignal(caller: AbortSignal): AbortSignal {
@@ -89,7 +94,15 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
     const cfg = loadConfig();
     const pack = getBuiltinPack(cfg.packId);
     const systemBase = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
-    const system = cfg.provider === 'openai' ? `${systemBase}\n\n${modelToolPromptNote()}` : systemBase;
+    const toolNote = [
+      modelToolPromptNote(),
+      req.docPath
+        ? '当前文稿全文已在「产物区」上下文里，改稿/改格式直接用 artifact_propose，不要重复 file.read 当前文稿。'
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const system = cfg.provider === 'openai' ? `${systemBase}\n\n${toolNote}` : systemBase;
 
     // 会话：没有 id 就新建；有 id 读历史（读不到也新建，不阻断）
     const conversation = req.conversationId
@@ -127,6 +140,7 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       messages: buildChatMessages({ system, history, user: composed.prompt }),
       gatewayInput: composeGatewayInput({ system, history, user: composed.prompt }),
       ...(req.docPath ? { docPath: req.docPath } : {}),
+      forceArtifact: Boolean(req.docPath) && EDIT_INTENT.test(req.instruction),
     };
     const answer = await runModelPrompt(send, payload, abort);
     if (answer.trim().length > 0) {
@@ -356,7 +370,9 @@ async function runModelPrompt(send: (e: AiEvent) => void, payload: ModelPayload,
     }
   }
 
-  if (cfg.provider === 'openai') return runOpenAiPrompt(send, payload.messages, abort, cfg, payload.docPath);
+  if (cfg.provider === 'openai') {
+    return runOpenAiPrompt(send, payload.messages, abort, cfg, payload.docPath, payload.forceArtifact === true);
+  }
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
@@ -375,6 +391,7 @@ async function streamChat(
   abort: AbortController,
   cfg: AppConfig,
   tools: ReturnType<typeof buildModelTools>['tools'],
+  toolChoice?: { type: 'function'; function: { name: string } },
 ): Promise<{ text: string; toolCalls: ToolCallAcc[] }> {
   const res = await fetch(chatCompletionsUrl(cfg), {
     method: 'POST',
@@ -388,6 +405,7 @@ async function streamChat(
       stream_options: { include_usage: true },
       messages,
       ...(tools.length > 0 ? { tools } : {}),
+      ...(toolChoice ? { tool_choice: toolChoice } : {}),
     }),
     signal: modelSignal(abort.signal),
   });
@@ -437,6 +455,7 @@ async function runOpenAiPrompt(
   abort: AbortController,
   cfg: AppConfig,
   docPath?: string,
+  forceArtifact = false,
 ): Promise<string> {
   if (!cfg.model) {
     send({ type: 'error', message: 'openai 通道未配置模型名（环境变量 AI_MODEL 或 config.json 的 model）' });
@@ -447,15 +466,24 @@ async function runOpenAiPrompt(
   send({ type: 'intent', via: `model:${cfg.provider}/${cfg.model}` });
   const { tools, byApiName } = buildModelTools();
   const messages: WireMessage[] = baseMessages.map((m) => ({ role: m.role, content: m.content }));
+  const toolCache = new Map<string, string>();
   let answer = '';
 
   for (let round = 0; round < 5; round += 1) {
-    const { text, toolCalls } = await streamChat(send, messages, abort, cfg, tools);
+    const forced =
+      round === 0 && forceArtifact && byApiName.has('artifact_propose')
+        ? { type: 'function' as const, function: { name: 'artifact_propose' } }
+        : undefined;
+    const { text, toolCalls } = await streamChat(send, messages, abort, cfg, tools, forced);
     answer += text;
     if (abort.signal.aborted) return answer;
     if (toolCalls.length === 0 || round === 4) {
       if (toolCalls.length > 0) {
-        send({ type: 'info', kind: 'tool-limit', data: { note: '已达 4 轮工具上限，基于已有结果作答' } });
+        send({
+          type: 'info',
+          kind: 'tool-limit',
+          data: { note: '已达 4 轮工具上限，基于已有结果作答；要改稿请直接说改哪一段' },
+        });
       }
       // 🔴 回合收口必须发 done：否则渲染层 busy 永远停在「生成中…」
       send({ type: 'done' });
@@ -519,6 +547,26 @@ async function runOpenAiPrompt(
         continue;
       }
 
+      // 🔴 同一回合重复调用同一工具同一参数：直接回缓存，别再烧一轮（实测模型会 file.read 四次撞上限）
+      const cacheKey = `${meta.name}:${tc.arguments}`;
+      const cached = toolCache.get(cacheKey);
+      if (cached) {
+        send({
+          type: 'tool_result',
+          callId: tc.id,
+          name: meta.name,
+          ok: true,
+          data: { cached: true, note: '同一回合已调用过相同工具与参数，结果见上一次' },
+          as_of: new Date().toISOString(),
+        });
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: `${cached}\n\n（提示：同一回合已读取过，内容未变化；如需修改文稿请用 artifact_propose）`,
+        });
+        continue;
+      }
+
       let result: { ok: boolean; data?: unknown; error?: string; as_of: string };
       try {
         const raw = await runTool(meta.name, input, { allowedRoots: cfg.allowedRoots, actor: 'ai-agent' });
@@ -540,7 +588,9 @@ async function runOpenAiPrompt(
         ...(result.error !== undefined ? { error: result.error } : {}),
         as_of: result.as_of,
       });
-      messages.push({ role: 'tool', tool_call_id: tc.id, content: compactToolResult(result) });
+      const compacted = compactToolResult(result, meta.name === 'file.read' ? 20000 : 2000);
+      toolCache.set(cacheKey, compacted);
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: compacted });
     }
   }
 
