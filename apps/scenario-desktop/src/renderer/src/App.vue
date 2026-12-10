@@ -241,6 +241,12 @@ interface WorkspaceView {
   locale: 'zh-CN' | 'en-US';
   paths: Record<string, string>;
 }
+interface StoredConversation {
+  id: string;
+  title: string;
+  messages: Array<{ id: string; role: 'user' | 'assistant'; content: string; createdAt: string }>;
+}
+
 interface ScaffoldView {
   key: string;
   kind: 'dir' | 'file';
@@ -251,6 +257,8 @@ interface ScaffoldView {
 }
 
 const workspace = ref<WorkspaceView | null>(null);
+/** 当前会话 id（主进程持久化；刷新/重启后恢复最近一条） */
+const conversationId = ref<string | null>(null);
 const workspaceScaffold = ref<ScaffoldView[]>([]);
 const onboarding = ref<'none' | 'language' | 'directory' | 'ready'>('none');
 const onboardingLocale = ref<'zh-CN' | 'en-US'>(
@@ -338,6 +346,18 @@ async function finishOnboarding(): Promise<void> {
   if (workspace.value) {
     push('system', `空间已就绪：${workspace.value.spaceRoot}`);
     status.value = `空间：${workspace.value.name}`;
+  }
+}
+
+async function newConversation(): Promise<void> {
+  try {
+    const res = await window.desktopAPI.conversation.new();
+    const conv = (res.conversation as { id?: string } | undefined) ?? undefined;
+    conversationId.value = conv?.id ?? null;
+    messages.value = [];
+    lastInstruction.value = null;
+  } catch (err) {
+    push('error', `新建对话失败：${(err as Error).message}`);
   }
 }
 
@@ -680,8 +700,13 @@ function handleEvent(ev: AiEvent): void {
       break;
     }
     case 'info': {
-      const note =
-        typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>)['note'] : undefined;
+      const data =
+        typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>) : {};
+      if (ev.kind === 'conversation' && typeof data['conversationId'] === 'string') {
+        conversationId.value = data['conversationId'];
+        break;
+      }
+      const note = data['note'];
       push('system', typeof note === 'string' ? note : `info:${ev.kind}`);
       break;
     }
@@ -726,6 +751,24 @@ onMounted(async () => {
   // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
   void refreshUsage();
+
+  // 恢复最近一次会话（冒烟模式跳过，避免把用户对话带进断言）
+  if (!appStatus.value.smoke) {
+    try {
+      const convRes = await window.desktopAPI.conversation.latest();
+      const conv = (convRes.conversation as StoredConversation | null) ?? null;
+      if (conv && conv.messages.length > 0) {
+        conversationId.value = conv.id;
+        messages.value = conv.messages.map((m) => ({
+          id: ++seq,
+          role: m.role,
+          text: m.content,
+        }));
+      }
+    } catch {
+      // 恢复失败不阻断启动
+    }
+  }
 
   // 方寸空间：没有工作区且非冒烟 → 进首启引导
   const wsRes = await window.desktopAPI.workspace.get();
@@ -1072,6 +1115,7 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
   await window.desktopAPI.ai.run({
     instruction,
     docSnapshot: editor.value?.getText() ?? '',
+    ...(conversationId.value ? { conversationId: conversationId.value } : {}),
     ...(currentPack.value ? { packId: currentPack.value.id } : {}),
   });
 }
@@ -1451,6 +1495,7 @@ async function saveDoc(): Promise<void> {
         <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
         <button class="ghost" @click="openDoc">打开</button>
         <button class="ghost" @click="saveDoc">保存</button>
+        <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
         <button class="ghost" data-action="settings" @click="openSettings">设置</button>
         <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
       </div>

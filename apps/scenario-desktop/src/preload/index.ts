@@ -134,6 +134,13 @@ const desktopAPI = {
   app: {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
   },
+  conversation: {
+    latest: () =>
+      ipcRenderer.invoke('conversation:latest') as Promise<{ ok: boolean; conversation?: unknown }>,
+    new: () => ipcRenderer.invoke('conversation:new') as Promise<{ ok: boolean; conversation?: unknown }>,
+    get: (payload: { id: string }) =>
+      ipcRenderer.invoke('conversation:get', payload) as Promise<{ ok: boolean; conversation?: unknown }>,
+  },
   /** 方寸空间：首启选目录 → 初始化 → 权限表 */
   workspace: {
     get: () =>

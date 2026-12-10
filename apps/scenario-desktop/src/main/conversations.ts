@@ -1,0 +1,179 @@
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { appDir } from './config';
+
+/**
+ * 会话持久化（主进程）—— `~/.fangcun/conversations/<id>.json`。
+ *
+ * 只存「消息与时间」，不存 token/请求头；文件权限 600。
+ * 单会话最多 400 条（从最旧裁）；会话目录最多 200 个（最旧的删）。
+ */
+
+export interface StoredMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  bundleId?: string;
+  messages: StoredMessage[];
+}
+
+const MAX_MESSAGES = 400;
+const MAX_CONVERSATIONS = 200;
+
+export function conversationsDir(): string {
+  // 冒烟用独立目录：不把测试对话写进用户真实会话（否则下次启动会恢复出「只回复两个字：收到」）
+  if (process.env['SCENARIO_SMOKE'] === '1') {
+    return path.join(os.tmpdir(), `fangcun-smoke-conversations-${process.pid}`);
+  }
+  return path.join(appDir(), 'conversations');
+}
+
+function conversationPath(id: string): string {
+  if (!/^conv_[a-z0-9_]+$/.test(id)) throw new Error(`非法会话 id：${id}`);
+  return path.join(conversationsDir(), `${id}.json`);
+}
+
+function newId(): string {
+  return `conv_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
+}
+
+async function writeAtomic(file: string, data: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now().toString(36)}`;
+  await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600 });
+  await rename(tmp, file);
+}
+
+function normalize(raw: unknown, id: string): Conversation | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const d = raw as Record<string, unknown>;
+  if (typeof d['id'] !== 'string' || d['id'] !== id) return null;
+  const messages = Array.isArray(d['messages'])
+    ? (d['messages'] as unknown[])
+        .filter((m): m is Record<string, unknown> => typeof m === 'object' && m !== null)
+        .map((m) => ({
+          id: typeof m['id'] === 'string' ? m['id'] : `m_${randomBytes(3).toString('hex')}`,
+          role: m['role'] === 'assistant' ? ('assistant' as const) : ('user' as const),
+          content: typeof m['content'] === 'string' ? m['content'] : '',
+          createdAt: typeof m['createdAt'] === 'string' ? m['createdAt'] : new Date().toISOString(),
+        }))
+        .filter((m) => m.content.length > 0)
+    : [];
+  return {
+    id,
+    title: typeof d['title'] === 'string' ? d['title'] : '',
+    createdAt: typeof d['createdAt'] === 'string' ? d['createdAt'] : new Date().toISOString(),
+    updatedAt: typeof d['updatedAt'] === 'string' ? d['updatedAt'] : new Date().toISOString(),
+    ...(typeof d['bundleId'] === 'string' ? { bundleId: d['bundleId'] } : {}),
+    messages,
+  };
+}
+
+export async function getConversation(id: string): Promise<Conversation | null> {
+  try {
+    return normalize(JSON.parse(await readFile(conversationPath(id), 'utf-8')), id);
+  } catch {
+    return null;
+  }
+}
+
+function titleFrom(text: string): string {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > 20 ? `${t.slice(0, 20)}…` : t;
+}
+
+export async function createConversation(opts: { bundleId?: string } = {}): Promise<Conversation> {
+  const now = new Date().toISOString();
+  const conv: Conversation = {
+    id: newId(),
+    title: '',
+    createdAt: now,
+    updatedAt: now,
+    ...(opts.bundleId ? { bundleId: opts.bundleId } : {}),
+    messages: [],
+  };
+  await writeAtomic(conversationPath(conv.id), conv);
+  await pruneOldConversations();
+  return conv;
+}
+
+/** 写链：同一会话串行，避免并发回合互相覆盖 */
+const chains = new Map<string, Promise<unknown>>();
+
+export async function appendMessage(id: string, msg: { role: 'user' | 'assistant'; content: string }): Promise<Conversation> {
+  const content = String(msg.content ?? '');
+  const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
+    const conv = (await getConversation(id)) ?? (await createConversation());
+    const now = new Date().toISOString();
+    conv.messages.push({
+      id: `m_${Date.now().toString(36)}_${randomBytes(2).toString('hex')}`,
+      role: msg.role,
+      content,
+      createdAt: now,
+    });
+    if (conv.messages.length > MAX_MESSAGES) conv.messages = conv.messages.slice(-MAX_MESSAGES);
+    if (!conv.title && msg.role === 'user') conv.title = titleFrom(content);
+    conv.updatedAt = now;
+    await writeAtomic(conversationPath(conv.id), conv);
+    return conv;
+  });
+  chains.set(id, run.catch(() => undefined));
+  return run;
+}
+
+export async function latestConversation(): Promise<Conversation | null> {
+  let names: string[] = [];
+  try {
+    names = (await readdir(conversationsDir())).filter((n) => n.endsWith('.json'));
+  } catch {
+    return null;
+  }
+  const withTime: Array<{ name: string; mtime: number }> = [];
+  for (const name of names) {
+    try {
+      withTime.push({ name, mtime: (await stat(path.join(conversationsDir(), name))).mtimeMs });
+    } catch {
+      // 读不到就跳过
+    }
+  }
+  withTime.sort((a, b) => b.mtime - a.mtime);
+  for (const entry of withTime) {
+    const id = entry.name.replace(/\.json$/, '');
+    const conv = await getConversation(id);
+    if (conv) return conv;
+  }
+  return null;
+}
+
+async function pruneOldConversations(): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = (await readdir(conversationsDir())).filter((n) => n.endsWith('.json'));
+  } catch {
+    return;
+  }
+  if (names.length <= MAX_CONVERSATIONS) return;
+  const entries: Array<{ path: string; mtime: number }> = [];
+  for (const name of names) {
+    const full = path.join(conversationsDir(), name);
+    try {
+      entries.push({ path: full, mtime: (await stat(full)).mtimeMs });
+    } catch {
+      // 忽略
+    }
+  }
+  entries.sort((a, b) => a.mtime - b.mtime);
+  for (const entry of entries.slice(0, entries.length - MAX_CONVERSATIONS)) {
+    await unlink(entry.path).catch(() => undefined);
+  }
+}

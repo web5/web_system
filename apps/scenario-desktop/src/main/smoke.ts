@@ -414,6 +414,24 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     );
     if (uiProbe.path) uiProbeDir = uiProbe.path.split('/04-article/')[0] ?? '';
 
+    // ①e5 会话持久化（离线）：新建 → 成为最近一条
+    const convNew = (await win.webContents.executeJavaScript('window.desktopAPI.conversation.new()')) as {
+      ok?: boolean;
+      conversation?: { id?: string };
+    };
+    const convLatest = (await win.webContents.executeJavaScript('window.desktopAPI.conversation.latest()')) as {
+      ok?: boolean;
+      conversation?: { id?: string; messages?: unknown[] };
+    };
+    record(
+      '会话：新建并成为最近一条',
+      convNew.ok === true &&
+        typeof convNew.conversation?.id === 'string' &&
+        convLatest.conversation?.id === convNew.conversation?.id &&
+        Array.isArray(convLatest.conversation?.messages),
+      `id=${String(convNew.conversation?.id ?? '-')}`,
+    );
+
     // ①e4 chat-v2：工具结果卡片（离线，用 /read 的本地回合触发 tool_call/tool_result）
     const cardDir = await mkdtemp(path.join(os.homedir(), '.fangcun-smoke-card-'));
     const cardFile = path.join(cardDir, 'card.md');
@@ -611,6 +629,22 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         .join('').length;
       const usage = modelEvents.find((e) => e['type'] === 'usage');
       const errEvent = modelEvents.find((e) => e['type'] === 'error');
+      // 会话：真实回合结束后应有 user + assistant 两条，且标题非空
+      const convPersisted = (await win.webContents.executeJavaScript('window.desktopAPI.conversation.latest()')) as {
+        ok?: boolean;
+        conversation?: { title?: string; messages?: Array<{ role?: string; content?: string }> };
+      };
+      const convMsgs = convPersisted.conversation?.messages ?? [];
+      record(
+        '会话：真实回合落盘（user+assistant+标题）',
+        convPersisted.ok === true &&
+          convMsgs.length >= 2 &&
+          convMsgs.some((m) => m.role === 'user') &&
+          convMsgs.some((m) => m.role === 'assistant') &&
+          String(convPersisted.conversation?.title ?? '').length > 0,
+        `${convMsgs.length} 条 · 标题=${String(convPersisted.conversation?.title ?? '-').slice(0, 20)}`,
+      );
+
       const reasoningFold = (await win.webContents.executeJavaScript(
         `(() => { const d = document.querySelector('details.reasoning'); return { exists: Boolean(d), open: d ? d.open : null }; })()`,
       )) as { exists?: boolean; open?: boolean | null };

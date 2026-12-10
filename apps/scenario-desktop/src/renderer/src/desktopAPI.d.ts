@@ -103,6 +103,11 @@ interface DesktopAPI {
   app: {
     status: () => Promise<AppStatus>;
   };
+  conversation: {
+    latest: () => Promise<{ ok: boolean; conversation?: unknown }>;
+    new: () => Promise<{ ok: boolean; conversation?: unknown }>;
+    get: (payload: { id: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
+  };
   workspace: {
     get: () => Promise<{ ok: boolean; workspace?: unknown; locale: 'zh-CN' | 'en-US'; scaffold: unknown[] }>;
     init: (payload: { root: string; locale: 'zh-CN' | 'en-US'; name?: string }) => Promise<{

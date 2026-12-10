@@ -102,6 +102,12 @@ export const recoverPathSchema = z
   })
   .strict();
 
+export const conversationGetSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+  })
+  .strict();
+
 /** 首次选工作区：只接受一个绝对目录 + 语言，其余由初始化清单决定 */
 export const workspaceInitSchema = z
   .object({

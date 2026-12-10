@@ -1,12 +1,21 @@
 import { BrowserWindow } from 'electron';
 import { streamSse } from '@collab/core';
-import { composeUserPrompt, mapGatewayFrame, streamOpenAi } from '@scenario/core';
+import {
+  buildChatMessages,
+  composeGatewayInput,
+  composeUserPrompt,
+  getBuiltinPack,
+  mapGatewayFrame,
+  streamOpenAi,
+  type ChatMessage,
+} from '@scenario/core';
 import { postSse } from './gatewayTransport';
 import type { AiEvent, AiRunRequest } from '../shared/types';
 import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
 import type { FileReadOutput } from './tools/fileRead';
 import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool } from './tools';
+import { appendMessage, createConversation, getConversation } from './conversations';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -28,6 +37,19 @@ const CHAIN_CHAR_LIMIT = 12000;
  * 120s 对长回答也够用；超时按「错误」上报，而不是静默停住。
  */
 const MODEL_TIMEOUT_MS = 120_000;
+
+/** 场景包没写 systemPrompt 时的兜底（与内置 stock-research 同口径的精简版） */
+const DEFAULT_SYSTEM = [
+  '你是「方寸」的投研写作助手。',
+  '硬规则：数字必须来自工具结果并带来源与 as_of；没有数据就说没有；不预测价格、不构成投资建议；',
+  '需要澄清最多问 1 个问题；改产物前先说明改哪一段。',
+].join('\n');
+
+interface ModelPayload {
+  messages: ChatMessage[];
+  /** gateway 通道只收 userInput，用压平后的文本 */
+  gatewayInput: string;
+}
 
 function modelSignal(caller: AbortSignal): AbortSignal {
   return AbortSignal.any([caller, AbortSignal.timeout(MODEL_TIMEOUT_MS)]);
@@ -61,6 +83,26 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       await runLocalTurn(send, local, abort);
       return;
     }
+    const cfg = loadConfig();
+    const pack = getBuiltinPack(cfg.packId);
+    const system = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
+
+    // 会话：没有 id 就新建；有 id 读历史（读不到也新建，不阻断）
+    const conversation = req.conversationId
+      ? (await getConversation(req.conversationId)) ?? (await createConversation())
+      : await createConversation();
+    const last = conversation.messages[conversation.messages.length - 1];
+    const duplicate =
+      last?.role === 'user' &&
+      last.content === req.instruction &&
+      Date.now() - Date.parse(last.createdAt) < 60_000;
+    const history = (duplicate ? conversation.messages.slice(0, -1) : conversation.messages).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+    if (!duplicate) await appendMessage(conversation.id, { role: 'user', content: req.instruction });
+    send({ type: 'info', kind: 'conversation', data: { conversationId: conversation.id } });
+
     // 🔴 产物区内容必须进模型：此前只发 instruction，用户「把这篇格式化一下」会被答「没提供内容」。
     const composed = composeUserPrompt({ instruction: req.instruction, docSnapshot: req.docSnapshot });
     if (composed.docChars > 0) {
@@ -72,7 +114,14 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
         },
       });
     }
-    await runModelPrompt(send, composed.prompt, abort);
+    const payload: ModelPayload = {
+      messages: buildChatMessages({ system, history, user: composed.prompt }),
+      gatewayInput: composeGatewayInput({ system, history, user: composed.prompt }),
+    };
+    const answer = await runModelPrompt(send, payload, abort);
+    if (answer.trim().length > 0) {
+      await appendMessage(conversation.id, { role: 'assistant', content: answer });
+    }
   } catch (err) {
     if ((err as Error).name === 'AbortError') return; // 主动取消不报错
     send({ type: 'error', message: (err as Error).message });
@@ -163,7 +212,16 @@ async function runLocalTurn(
         note: `已把文件前 ${sentChars} 字 + 你的问题发给模型（${cfg.provider}${cfg.model ? `/${cfg.model}` : ''}）`,
       },
     });
-    await runModelPrompt(send, prompt, abort);
+    const pack = getBuiltinPack(cfg.packId);
+    const system = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
+    await runModelPrompt(
+      send,
+      {
+        messages: buildChatMessages({ system, history: [], user: prompt }),
+        gatewayInput: composeGatewayInput({ system, history: [], user: prompt }),
+      },
+      abort,
+    );
     return;
   }
 
@@ -256,8 +314,8 @@ function sseChunks(res: Response): AsyncGenerator<string> {
   })();
 }
 
-/** 模型回合入口：通道由 config.provider 决定，调用方只给 prompt */
-async function runModelPrompt(send: (e: AiEvent) => void, prompt: string, abort: AbortController): Promise<void> {
+/** 模型回合入口：通道由 config.provider 决定；返回助手回答（用于会话落盘） */
+async function runModelPrompt(send: (e: AiEvent) => void, payload: ModelPayload, abort: AbortController): Promise<string> {
   const cfg = loadConfig();
   if (!cfg.token) {
     send({
@@ -268,7 +326,7 @@ async function runModelPrompt(send: (e: AiEvent) => void, prompt: string, abort:
         '三者都没有时，可先用「/read <路径>」走本地工具回合。',
     });
     send({ type: 'done' });
-    return;
+    return '';
   }
   // 平台体验额度：本机计量，超限就拦住并引导去设置里开通自己的账户（A1）
   if (cfg.credentialMode === 'platform') {
@@ -284,25 +342,25 @@ async function runModelPrompt(send: (e: AiEvent) => void, prompt: string, abort:
       });
       send({ type: 'info', kind: 'credential', data: { reason: 'quota_exceeded' } });
       send({ type: 'done' });
-      return;
+      return '';
     }
   }
 
-  if (cfg.provider === 'openai') await runOpenAiPrompt(send, prompt, abort, cfg);
-  else await runGatewayPrompt(send, prompt, abort, cfg);
+  if (cfg.provider === 'openai') return runOpenAiPrompt(send, payload.messages, abort, cfg);
+  return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
 /** OpenAI 兼容通道（TokenHub / DeepSeek / 通义 / GLM…）：chunk 格式是 choices[0].delta */
 async function runOpenAiPrompt(
   send: (e: AiEvent) => void,
-  prompt: string,
+  messages: ChatMessage[],
   abort: AbortController,
   cfg: AppConfig,
-): Promise<void> {
+): Promise<string> {
   if (!cfg.model) {
     send({ type: 'error', message: 'openai 通道未配置模型名（环境变量 AI_MODEL 或 config.json 的 model）' });
     send({ type: 'done' });
-    return;
+    return '';
   }
 
   send({ type: 'intent', via: `model:${cfg.provider}/${cfg.model}` });
@@ -317,7 +375,7 @@ async function runOpenAiPrompt(
       stream: true,
       // 让兼容端点把 usage 放进最后一帧（部分端点不支持 → 下面按字符估算兜底）
       stream_options: { include_usage: true },
-      messages: [{ role: 'user', content: prompt }],
+      messages,
     }),
     signal: modelSignal(abort.signal),
   });
@@ -326,14 +384,17 @@ async function runOpenAiPrompt(
     const detail = (await res.text().catch(() => '')).slice(0, 300);
     send({ type: 'error', message: `模型端点返回 HTTP ${res.status}${detail ? `：${detail}` : ''}` });
     send({ type: 'done' });
-    return;
+    return '';
   }
 
+  const promptChars = messages.reduce((n, m) => n + m.content.length, 0);
+  let answer = '';
   let completionChars = 0;
   let sawUsage = false;
   for await (const d of streamOpenAi(sseChunks(res))) {
-    if (abort.signal.aborted) return;
+    if (abort.signal.aborted) return answer;
     if (d.type === 'token') {
+      answer += d.text;
       completionChars += d.text.length;
       send({ type: 'token', text: d.text });
     } else if (d.type === 'reasoning') send({ type: 'reasoning', text: d.text });
@@ -342,22 +403,23 @@ async function runOpenAiPrompt(
       await recordUsage({ promptTokens: d.promptTokens, completionTokens: d.completionTokens });
       send({ type: 'usage', promptTokens: d.promptTokens, completionTokens: d.completionTokens });
     } else if (d.type === 'done') {
-      if (!sawUsage) await reportEstimatedUsage(send, prompt, completionChars);
+      if (!sawUsage) await reportEstimatedUsage(send, promptChars, completionChars);
       send({ type: 'done' });
-      return;
+      return answer;
     }
   }
-  if (!sawUsage) await reportEstimatedUsage(send, prompt, completionChars);
+  if (!sawUsage) await reportEstimatedUsage(send, promptChars, completionChars);
   send({ type: 'done' });
+  return answer;
 }
 
 /** gateway 通道（web_system /api/ai-agent/agent/run，自家事件协议） */
 async function runGatewayPrompt(
   send: (e: AiEvent) => void,
-  prompt: string,
+  userInput: string,
   abort: AbortController,
   cfg: AppConfig,
-): Promise<void> {
+): Promise<string> {
   send({ type: 'intent', via: 'model:gateway' });
   // 🔴 不能用 fetch：gateway 监听 6000，而 6000 在 WHATWG 的 blocked-ports 清单里（X11），
   //    fetch 会直接抛 `bad port`。gatewayTransport 走 node:http，绕开这张黑名单。
@@ -365,34 +427,39 @@ async function runGatewayPrompt(
   try {
     res = await postSse(agentRunUrl(cfg), {
       headers: { Authorization: `Bearer ${cfg.token}` },
-      body: JSON.stringify({ userInput: prompt, model: cfg.model }),
+      body: JSON.stringify({ userInput, model: cfg.model }),
       signal: modelSignal(abort.signal),
     });
   } catch (err) {
-    if (abort.signal.aborted) return; // 主动取消不报错
+    if (abort.signal.aborted) return ''; // 主动取消不报错
     send({ type: 'error', message: (err as Error).message });
     send({ type: 'done' });
-    return;
+    return '';
   }
 
   // 🔴 gateway 的 SSE 协议与 @collab/core 的冻结契约不同（它发 content_delta / final），
   //    解析器会把它们统一归成 info —— 所以适配放在这一层（gatewayProtocol.ts，有单测）。
+  let answer = '';
   for await (const e of streamSse(res.stream)) {
-    if (abort.signal.aborted) return;
+    if (abort.signal.aborted) return answer;
     if (e.type === 'token') {
+      answer += e.text;
       send({ type: 'token', text: e.text });
       continue;
     }
     if (e.type === 'done') {
       send({ type: 'done' });
-      return;
+      return answer;
     }
     if (e.type !== 'info') continue;
 
     const frame = (typeof e.data === 'object' && e.data !== null ? e.data : {}) as Record<string, unknown>;
     const mapped = mapGatewayFrame(frame);
     if (mapped.kind === 'delta') {
-      if (mapped.content.length > 0) send({ type: 'token', text: mapped.content });
+      if (mapped.content.length > 0) {
+        answer += mapped.content;
+        send({ type: 'token', text: mapped.content });
+      }
     } else if (mapped.kind === 'intent') {
       send({
         type: 'intent',
@@ -414,28 +481,30 @@ async function runGatewayPrompt(
         });
       }
       if (mapped.conversationId) {
-        send({ type: 'info', kind: 'conversation', data: { conversationId: mapped.conversationId } });
+        // 网关自己的会话 id 只作参考，别覆盖本地会话 id
+        send({ type: 'info', kind: 'gateway-conversation', data: { conversationId: mapped.conversationId } });
       }
       send({ type: 'done' });
-      return;
+      return answer;
     } else if (mapped.kind === 'error') {
       send({ type: 'error', message: mapped.message });
       send({ type: 'done' });
-      return;
+      return '';
     } else {
       send({ type: 'info', kind: mapped.type, data: frame });
     }
   }
   send({ type: 'done' });
+  return answer;
 }
 
 /** 端点没给 usage 时按字符估算并在界面标注 estimated（宁可高估，不把额度用穿） */
 async function reportEstimatedUsage(
   send: (e: AiEvent) => void,
-  prompt: string,
+  promptChars: number,
   completionChars: number,
 ): Promise<void> {
-  const promptTokens = estimateTokens(prompt.length);
+  const promptTokens = estimateTokens(promptChars);
   const completionTokens = estimateTokens(completionChars);
   await recordUsage({ promptTokens, completionTokens, estimated: true });
   send({ type: 'usage', promptTokens, completionTokens, estimated: true });
