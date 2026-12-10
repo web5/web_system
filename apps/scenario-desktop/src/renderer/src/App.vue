@@ -217,8 +217,36 @@ let assistantId: number | null = null;
 let reasoningId: number | null = null;
 
 const currentPack = computed(() => packs.value.find((p) => p.active));
-/** 产物下拉的选中值按 bundle 目录匹配（当前可能停在 v2，而下拉选项是 v1 的路径） */
-const currentBundleSelectValue = computed(() => bundles.value.find((b) => b.dir === currentBundle.value)?.path ?? '');
+const currentBundleName = computed(() => {
+  const b = bundles.value.find((x) => x.dir === currentBundle.value);
+  return b ? bundleTitle(b) : null;
+});
+
+/** 输入框上方的快捷命令（点一下填进输入框，不直接发 —— 路径/代码还要人补） */
+const QUICK_COMMANDS = ['/read', '/index', '/search', '/quote', '/flow', '/notice', '/dragon', '/report'];
+
+function quickCommand(cmd: string): void {
+  instruction.value = `${cmd} `;
+  void nextTick(() => composerEl.value?.focus());
+}
+
+/** `2026-12-10-未命名研究-0914` → `未命名研究 · 09:14`（目录名够长，列表里只留能认的） */
+function bundleTitle(b: { name: string }): string {
+  const m = /^\d{4}-\d{2}-\d{2}-(.+)-(\d{4})$/.exec(b.name);
+  if (!m) return b.name;
+  const hhmm = m[2] ?? '';
+  return `${m[1] ?? b.name} · ${hhmm.slice(0, 2)}:${hhmm.slice(2)}`;
+}
+
+function mtimeLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) {
+    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  return `${d.getMonth() + 1}-${d.getDate()}`;
+}
 
 function push(role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   const msg: ChatMessage = { id: ++seq, role, text, ...extra };
@@ -361,9 +389,8 @@ onMounted(async () => {
   packs.value = await window.desktopAPI.pack.list();
   appStatus.value = await window.desktopAPI.app.status();
   const tokenText = appStatus.value.tokenPresent ? '已配置' : '未配置（可用 /read 走本地回合）';
-  const modelText = `${appStatus.value.provider}${appStatus.value.model ? `/${appStatus.value.model}` : ''}`;
-  status.value = `${appStatus.value.aiSource} · 模型通道 ${modelText} · token ${tokenText} · 沙箱 ${appStatus.value.sandboxed ? '开' : '关'} · 工具 ${toolList.value.length}`;
-  push('system', 'S1 空壳就位：输入「/read <文件路径>」可跑通「一句话 → 一次工具 → 一条回复」。');
+  // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
+  status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
 });
 
 onBeforeUnmount(() => {
@@ -958,30 +985,22 @@ async function saveDoc(): Promise<void> {
         <span class="logo">场景舱</span>
         <span class="sub">ScenarioDesk</span>
       </div>
-      <div class="pack">
-        <label>场景</label>
-        <select :value="currentPack?.id ?? ''">
+      <div class="topbar-center">
+        <select class="pack-select" :value="currentPack?.id ?? ''" title="场景包">
           <option v-for="p in packs" :key="p.id" :value="p.id">{{ p.name }} · v{{ p.version }}</option>
         </select>
-        <span class="tools">工具 {{ toolList.length }}：{{ toolList.map((t) => t.name).join(' / ') || '—' }}</span>
+        <span class="doc-title" :title="currentFilePath ?? ''">{{ currentBundleName ?? '未打开产物' }}</span>
+        <span v-if="autosaveError" class="autosave bad">自动保存失败</span>
+        <span v-else-if="autosaveAt" class="autosave ok">已保存 {{ autosaveAt }}</span>
       </div>
       <div class="actions">
-        <span v-if="autosaveError" class="autosave bad">自动保存失败</span>
-        <span v-else-if="autosaveAt" class="autosave ok">已自动保存 {{ autosaveAt }}</span>
-        <button data-action="new-article" @click="newArticle">新建文章</button>
-        <select
-          class="bundle-picker"
-          :value="currentBundleSelectValue"
-          @change="openBundle(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">产物（{{ bundles.length }}）</option>
-          <option v-for="b in bundles" :key="b.path" :value="b.path">{{ b.name }}</option>
-        </select>
+        <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
         <select
           v-if="currentDrafts.length > 0"
-          class="bundle-picker draft-picker"
+          class="draft-picker"
           data-action="draft-picker"
           :value="currentFilePath ?? ''"
+          title="切换稿"
           @change="switchDraft(($event.target as HTMLSelectElement).value)"
         >
           <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
@@ -989,15 +1008,49 @@ async function saveDoc(): Promise<void> {
           </option>
         </select>
         <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
-        <button @click="openDoc">打开文本</button>
-        <button @click="saveDoc">保存产物</button>
-        <button class="ghost" @click="abortTurn">取消回合</button>
+        <button class="ghost" @click="openDoc">打开</button>
+        <button class="ghost" @click="saveDoc">保存</button>
+        <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
       </div>
     </header>
 
     <main class="body">
+      <aside class="rail">
+        <div class="rail-head">
+          <span>产物</span>
+          <button class="mini" title="新建文章" @click="newArticle">＋</button>
+        </div>
+        <div class="rail-list">
+          <button
+            v-for="b in bundles"
+            :key="b.path"
+            class="rail-item"
+            :class="{ active: b.dir === currentBundle }"
+            :title="b.path"
+            @click="openBundle(b.path)"
+          >
+            <span class="rail-name">{{ bundleTitle(b) }}</span>
+            <span class="rail-time">{{ mtimeLabel(b.mtime) }}</span>
+          </button>
+          <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
+        </div>
+        <div class="rail-foot">稿 {{ currentDrafts.length }} · 工具 {{ toolList.length }}</div>
+      </aside>
+
       <section class="chat">
         <div ref="chatEl" class="messages">
+          <div v-if="messages.length === 0" class="welcome">
+            <h1>今天写点什么？</h1>
+            <p>对话取证 → 插入产物 → 成稿。每条数据都带来源与 as_of。</p>
+            <div class="quick">
+              <button class="primary" @click="newArticle">＋ 新建投研文章</button>
+              <button class="ghost" @click="quickCommand('/quote')">查一只票 /quote</button>
+              <button class="ghost" @click="openDoc">打开本地文本</button>
+            </div>
+            <div class="hint">
+              输入 <code>/</code> 看全部命令 · <code>/dragon 002268</code> 龙虎榜 · <code>/report 600519</code> 研报
+            </div>
+          </div>
           <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
             <div class="role">{{ m.role }}</div>
             <div class="text">{{ m.text }}</div>
@@ -1037,20 +1090,25 @@ async function saveDoc(): Promise<void> {
             </template>
             <div class="palette-foot">↑↓ 选择 · Enter/空格 采纳（/read 会直接弹文件选择）· Esc 清空</div>
           </div>
-          <textarea
-            ref="composerEl"
-            v-model="instruction"
-            rows="2"
-            placeholder="例：打一个 / 看命令与工具　/read（弹窗选文件）　或直接提问"
-            @keydown="onComposerKeydown"
-          />
-          <button :disabled="busy" @click="send">{{ busy ? '生成中…' : '发送' }}</button>
+          <div class="chips">
+            <button v-for="c in QUICK_COMMANDS" :key="c" class="chip" @click="quickCommand(c)">{{ c }}</button>
+          </div>
+          <div class="composer-row">
+            <textarea
+              ref="composerEl"
+              v-model="instruction"
+              rows="2"
+              placeholder="直接提问，或打 / 选命令、点上方快捷命令"
+              @keydown="onComposerKeydown"
+            />
+            <button class="primary" :disabled="busy" @click="send">{{ busy ? '生成中…' : '发送' }}</button>
+          </div>
         </div>
       </section>
 
       <section class="workspace">
         <div class="pane-head">
-          <span class="pane-title">产物区（真源 · Y.Doc）</span>
+          <span class="pane-title">产物区</span>
           <span v-if="currentDraftVersion" class="draft-tag">v{{ currentDraftVersion }}</span>
           <div v-if="currentFilePath" class="filebar">
             <code class="filepath">{{ currentFilePath }}</code>
@@ -1058,30 +1116,45 @@ async function saveDoc(): Promise<void> {
               {{ copiedKey === 'pane' ? '已复制' : '复制路径' }}
             </button>
           </div>
-          <button class="mini" data-action="factcheck" @click="runFactcheck">事实核查</button>
-          <button class="mini" data-action="style" @click="captureStyle">文风画像</button>
-          <button v-if="styleProfile" class="mini warn" data-action="style-off" @click="clearStyle">文风注入：开 ×</button>
+          <span class="pane-actions">
+            <button class="mini" data-action="factcheck" @click="runFactcheck">事实核查</button>
+            <button class="mini" data-action="style" @click="captureStyle">文风画像</button>
+            <button v-if="styleProfile" class="mini warn" data-action="style-off" @click="clearStyle">文风注入：开 ×</button>
+          </span>
         </div>
         <div v-if="factcheckResult" class="factcheck-bar">
           <span class="fc-summary">{{ factcheckResult.summary }}</span>
           <button class="mini" data-action="insert-factcheck" @click="insertFactcheck">插入核查结果</button>
           <button class="mini" @click="factcheckResult = null">关闭</button>
         </div>
-        <EditorContent :editor="editor" class="editor" />
+        <div class="editor-wrap">
+          <EditorContent :editor="editor" class="editor" />
+          <div v-if="!currentFilePath" class="pane-empty">
+            <p class="pe-title">还没有打开产物</p>
+            <p class="pe-hint">新建一篇文章，或从左侧列表选一篇。写下的内容会自动保存到 <code>04-article/draft-vN.md</code>。</p>
+            <button class="primary" data-action="new-article-empty" @click="newArticle">＋ 新建一篇文章</button>
+          </div>
+        </div>
       </section>
     </main>
 
     <footer class="statusbar">
       <span class="dot" :class="{ busy }" />
-      <span>{{ status }}</span>
+      <span class="status-text">{{ status }}</span>
       <span class="sep">|</span>
-      <span>回合状态：{{ agentState }}</span>
+      <span>{{ agentState }}</span>
       <span class="spacer" />
-      <span v-if="appStatus">config：{{ appStatus.configPath }}</span>
+      <span v-if="appStatus" class="muted">
+        {{ appStatus.provider }}<template v-if="appStatus.model">/{{ appStatus.model }}</template> · token
+        {{ appStatus.tokenPresent ? '已配' : '未配' }} · 沙箱 {{ appStatus.sandboxed ? '开' : '关' }}
+      </span>
+      <span class="sep">|</span>
+      <span class="muted pathhint" :title="appStatus?.configPath ?? ''">
+        config {{ appStatus?.configPath ? `…${appStatus.configPath.slice(-30)}` : '—' }}
+      </span>
     </footer>
   </div>
 </template>
-
 <style>
 html,
 body,
@@ -1097,112 +1170,287 @@ body {
 </style>
 
 <style scoped>
-:root {
+.app {
   --brand: #f97316;
   --accent: #0ea5a4;
-  --muted: #6b7280;
-}
-.app {
+  --text: #1a1a1f;
+  --text-2: #6b7280;
+  --line: rgba(0, 0, 0, 0.08);
+  height: 100%;
   display: flex;
   flex-direction: column;
-  height: 100%;
-}
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  color: var(--text);
   background: #fff;
 }
+
+/* ── 顶栏（一行，不换行；工具列表不再铺在这里，移到命令面板） ── */
+.topbar {
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .brand .logo {
+  font-size: 14px;
   font-weight: 700;
-  font-size: 16px;
+  letter-spacing: 0.02em;
 }
 .brand .sub {
-  margin-left: 6px;
-  color: #6b7280;
-  font-size: 12px;
+  font-size: 10.5px;
+  color: #9ca3af;
 }
-.pack {
+.topbar-center {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
-  color: #6b7280;
 }
-.pack select {
+.pack-select {
+  height: 26px;
+  max-width: 240px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: #374151;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 6px;
+  background: #fff;
+}
+.doc-title {
   font-size: 12px;
-  padding: 2px 6px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.autosave {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.autosave.ok {
+  color: #0b6b6a;
+  background: #f0fbfa;
+}
+.autosave.bad {
+  color: #b42318;
+  background: #fef3f2;
+}
+.actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+button {
+  font: inherit;
+}
+button.primary,
+button.ghost {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1;
+}
+button.primary {
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: #fff;
+}
+button.primary:hover {
+  background: #ea6a0c;
+}
+button.ghost {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #fff;
+  color: #374151;
+}
+button.ghost:hover {
+  background: #f9fafb;
+}
+button.primary:disabled,
+button.ghost:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.draft-picker {
+  height: 28px;
+  max-width: 96px;
+  padding: 0 4px;
+  font-size: 11.5px;
   border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: 6px;
   background: #fff;
+  color: #374151;
 }
-.tools {
-  color: #9ca3af;
-}
-.actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-}
-button {
-  padding: 6px 12px;
-  font-size: 12px;
-  border-radius: 6px;
-  border: 1px solid #f97316;
-  background: #f97316;
-  color: #fff;
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-button.ghost {
-  background: #fff;
-  color: #f97316;
-}
+
+/* ── 三栏：产物列表 / 对话 / 产物区 ── */
 .body {
   flex: 1;
-  display: flex;
+  display: grid;
+  grid-template-columns: 216px minmax(360px, 40%) minmax(380px, 1fr);
   min-height: 0;
 }
-.chat {
-  width: 46%;
-  min-width: 380px;
+.chat,
+.workspace {
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid rgba(0, 0, 0, 0.08);
 }
+.chat {
+  border-right: 1px solid var(--line);
+}
+
+/* 左栏 */
+.rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fcfcfd;
+  border-right: 1px solid var(--line);
+}
+.rail-head {
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #9ca3af;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+.rail-list {
+  flex: 1;
+  overflow: auto;
+  padding: 6px;
+}
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.rail-item:hover {
+  background: #f3f4f6;
+}
+.rail-item.active {
+  background: #fff7ed;
+  border-left-color: var(--brand);
+}
+.rail-name {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-time {
+  font-size: 10px;
+  color: #9ca3af;
+}
+.rail-empty {
+  padding: 18px 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #9ca3af;
+}
+.rail-foot {
+  flex: 0 0 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 10.5px;
+  color: #9ca3af;
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+/* 对话 */
 .messages {
   flex: 1;
   overflow: auto;
-  padding: 12px 16px;
+  padding: 14px 16px;
+}
+.welcome {
+  max-width: 460px;
+  margin: 7vh auto 0;
+}
+.welcome h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.welcome p {
+  margin: 0 0 16px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+.welcome .quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.welcome .hint {
+  font-size: 11px;
+  line-height: 1.9;
+  color: #9ca3af;
+}
+.welcome code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: #f3f4f6;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  color: #374151;
 }
 .msg {
-  margin-bottom: 10px;
+  margin-bottom: 9px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 .msg .role {
-  font-size: 11px;
-  color: #9ca3af;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #c4c9d1;
   text-transform: uppercase;
   margin-bottom: 2px;
+}
+.msg .text {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .msg.user .text {
   background: #fff7ed;
   border-radius: 8px;
-  padding: 8px 10px;
-  white-space: pre-wrap;
-}
-.msg.assistant .text {
-  white-space: pre-wrap;
+  padding: 7px 10px;
 }
 .msg.system .text,
 .msg.tool .text {
-  color: #0ea5a4;
+  color: #0b6b6a;
   font-size: 12px;
 }
 .msg.error .text {
@@ -1221,94 +1469,112 @@ button.ghost {
   border: 1px solid rgba(0, 0, 0, 0.06);
   border-radius: 6px;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--text-2);
   white-space: pre-wrap;
+  word-break: break-word;
 }
-.composer {
-  position: relative;
+.pathrow {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
-}
-.autosave {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-.autosave.ok {
-  color: #0b6b6a;
-  background: #f0fbfa;
-}
-.autosave.bad {
-  color: #b42318;
-  background: #fef3f2;
-}
-
-.bundle-picker {
-  max-width: 200px;
-  padding: 4px 6px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 6px;
-  background: #fff;
-  font-size: 12px;
-}
-
-.draft-picker {
-  max-width: 110px;
-}
-
-.draft-tag {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #f0fbfa;
-  color: #0b6b6a;
-  font-size: 11px;
-}
-
-.factcheck-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  background: #fafafa;
-  font-size: 11px;
-  color: #374151;
-}
-
-.fc-summary {
-  flex: 1;
   min-width: 0;
+  margin-top: 6px;
 }
-
-.mini.warn {
-  border-color: rgba(14, 165, 164, 0.5);
-  color: #0b6b6a;
-  background: #f0fbfa;
+.filepath {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #6b7280;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
+.pathrow .filepath {
+  background: #f9fafb;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: normal;
+  word-break: break-all;
+}
 .evidence-row {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
   padding: 6px 8px;
-  border-left: 3px solid #0ea5a4;
+  border-left: 3px solid var(--accent);
   background: #f6fbfb;
   border-radius: 4px;
 }
-
 .ev-tag {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #0b6b6a;
 }
 
+/* 输入区 */
+.composer {
+  position: relative;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+}
+.chip {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: #f9fafb;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.chip:hover {
+  color: var(--brand);
+  border-color: rgba(249, 115, 22, 0.4);
+  background: #fff7ed;
+}
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.composer-row textarea {
+  flex: 1;
+  min-height: 56px;
+  max-height: 180px;
+  resize: none;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 8px;
+  outline: none;
+}
+.composer-row textarea:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.08);
+}
+.composer-row button {
+  height: 34px;
+  padding: 0 14px;
+}
+
+/* 命令面板 */
 .palette {
   position: absolute;
-  left: 16px;
-  right: 16px;
+  left: 12px;
+  right: 12px;
   bottom: 100%;
   margin-bottom: 6px;
   background: #fff;
@@ -1316,7 +1582,7 @@ button.ghost {
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
   padding: 6px;
-  max-height: 260px;
+  max-height: 280px;
   overflow: auto;
   z-index: 10;
 }
@@ -1337,7 +1603,7 @@ button.ghost {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #1a1a1f;
+  color: var(--text);
   cursor: pointer;
 }
 .palette-item.active,
@@ -1350,12 +1616,12 @@ button.ghost {
   gap: 8px;
   padding: 4px 8px;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--text-2);
 }
 .p-cmd {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
-  color: #f97316;
+  color: var(--brand);
   flex-shrink: 0;
 }
 .p-title {
@@ -1376,107 +1642,205 @@ button.ghost {
   border-top: 1px solid rgba(0, 0, 0, 0.05);
   margin-top: 4px;
 }
-.composer textarea {
-  flex: 1;
-  resize: none;
-  padding: 8px 10px;
-  font-size: 13px;
-  font-family: inherit;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 8px;
-  outline: none;
-}
-.composer textarea:focus {
-  border-color: #f97316;
-}
+
+/* 产物区 */
 .workspace {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  background: #fff;
 }
 .pane-head {
+  flex: 0 0 40px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  font-size: 12px;
-  color: #6b7280;
+  gap: 8px;
+  padding: 0 14px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 11.5px;
+  color: var(--text-2);
 }
 .pane-title {
   flex-shrink: 0;
+  font-weight: 600;
+  color: #374151;
 }
-.filebar,
-.pathrow {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
+.draft-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f0fbfa;
+  color: #0b6b6a;
+  font-size: 10.5px;
 }
 .filebar {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.pathrow {
-  margin-top: 6px;
+.pane-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
-.filepath {
+.editor-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pane-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 40px;
+  text-align: center;
+  background: #fff;
+}
+.pane-empty .pe-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #374151;
+}
+.pane-empty .pe-hint {
+  margin: 0 0 10px;
+  max-width: 380px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #9ca3af;
+}
+.pane-empty code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  line-height: 1.5;
-  color: #374151;
-  background: #f9fafb;
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: #f3f4f6;
   border-radius: 4px;
-  padding: 2px 6px;
-  min-width: 0;
-  white-space: normal;
-  word-break: break-all;
-  user-select: all;
+  padding: 1px 5px;
 }
 .mini {
   flex-shrink: 0;
-  padding: 2px 8px;
-  font-size: 11px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
   border-radius: 4px;
-  border: 1px solid rgba(249, 115, 22, 0.4);
+  border: 1px solid rgba(249, 115, 22, 0.35);
   background: #fff;
-  color: #f97316;
+  color: var(--brand);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mini:hover {
+  background: #fff7ed;
+}
+.mini.warn {
+  border-color: rgba(14, 165, 164, 0.5);
+  color: #0b6b6a;
+  background: #f0fbfa;
+}
+.factcheck-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  background: #fafafa;
+  font-size: 11px;
+  color: #374151;
+}
+.fc-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .editor {
   flex: 1;
   overflow: auto;
-  padding: 16px 20px;
-  font-size: 14px;
-  line-height: 1.8;
+  padding: 22px 28px;
 }
 .editor :deep(.ProseMirror) {
-  outline: none;
+  max-width: 720px;
+  margin: 0 auto;
   min-height: 100%;
+  outline: none;
+  font-size: 14.5px;
+  line-height: 1.8;
 }
+.editor :deep(.ProseMirror h1) {
+  font-size: 22px;
+  line-height: 1.4;
+  margin: 0 0 12px;
+}
+.editor :deep(.ProseMirror h2) {
+  font-size: 16px;
+  margin: 22px 0 8px;
+}
+.editor :deep(.ProseMirror blockquote) {
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  background: #f6fbfb;
+  color: #374151;
+}
+.editor :deep(.ProseMirror p) {
+  margin: 0 0 10px;
+}
+.editor :deep(.ProseMirror .is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  color: #c4c9d1;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+/* 状态栏 */
 .statusbar {
+  flex: 0 0 26px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 16px;
-  font-size: 11px;
-  color: #6b7280;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  padding: 0 12px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
   background: #fafafa;
 }
+.status-text {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dot {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #0ea5a4;
+  background: var(--accent);
 }
 .dot.busy {
-  background: #f97316;
+  background: var(--brand);
 }
 .sep {
   color: #d1d5db;
 }
 .spacer {
   flex: 1;
+}
+.muted {
+  color: #9ca3af;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pathhint {
+  max-width: 30%;
 }
 </style>
