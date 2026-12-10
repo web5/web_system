@@ -66,7 +66,7 @@ export const REQUIRED_ENGLISH_PATHS = ['.fangcun/workspace.json', '.fangcun/scaf
 
 const MEMORY_TEMPLATE_ZH = `# 长期记忆
 
-> 这里是场景舱的长期记忆账本：**AI 只能提议，你确认后才写入**。删掉一行就等于让它忘记。
+> 这里是方寸的长期记忆账本：**AI 只能提议，你确认后才写入**。删掉一行就等于让它忘记。
 
 | 编号 | 类型 | 事实/偏好/决策 | 来源 | 置信度 | 确认日期 |
 |---|---|---|---|---|---|
@@ -163,7 +163,7 @@ const PACKS: Record<WorkspaceLocale, LocalePack> = {
     labels: {
       spaceTitle: '方寸空间',
       intro:
-        '这是你的数字世界入口。场景舱会在这个空间里读写文件、建索引；每个目录的用途与 AI 权限见下表。',
+        '这是你的数字世界入口。方寸会在这个空间里读写文件、建索引；每个目录的用途与 AI 权限见下表。',
       aiRead: '读',
       aiWrite: '写',
       aiNone: '—',

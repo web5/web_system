@@ -463,7 +463,7 @@ handleVoid('dialog:pickDirectory', async (event) => {
   if (!win) return { ok: false, error: '找不到可用窗口' };
   const res = await dialog.showOpenDialog(win, {
     title: '选择你的空间目录',
-    message: '场景舱会在这个目录里创建「方寸空间」并读写文件',
+    message: '方寸会在这个目录里创建「方寸空间」并读写文件',
     properties: ['openDirectory', 'createDirectory'],
   });
   if (res.canceled || res.filePaths.length === 0) return { ok: false, canceled: true };
