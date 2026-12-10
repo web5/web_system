@@ -40,7 +40,11 @@ SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # +
 bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（50 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
+pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/ScenarioDesk.app + .dmg（零新依赖）
 ```
+
+> `pnpm --filter` 在 PATH 里没有 pnpm 时可换成 `node <dsh>/pnpm/bin/pnpm.mjs --filter scenario-desktop <script>`，
+> 或直接在 `apps/scenario-desktop` 下 `node scripts/package-mac.mjs`。
 
 🔴 **Agent 环境注意**：若 shell 里有 `ELECTRON_RUN_AS_NODE=1`（DSH / WorkBuddy 等运行时常见），
 起窗前必须 `env -u ELECTRON_RUN_AS_NODE`，否则 Electron 二进制会退化成纯 Node 执行 main，
@@ -313,7 +317,45 @@ manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「�
 | **gateway 通道实测** | ✅ 已跑：201 + SSE 三帧，桌面端在 gateway 模式下冒烟 **28/28**（答案「收到」、usage 912/28）；协议差异已用 `gatewayProtocol.ts` 适配 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |
-| 审批中心 UI / 哈希链审计 / 自动更新 / Keychain | ❌ 未做（M1/M2） |
+| **macOS 出包（.app + dmg，零新依赖）** | ✅ 已跑：出包后跑打包版冒烟 34/34（生产 CSP）；`LSEnvironment` 修掉 launchd `ELECTRON_RUN_AS_NODE` 导致的秒退 |
+| 公证 / 自动更新 / 双架构 | ❌ 未做（M2） |
+| 审批中心 UI / 哈希链审计 / Keychain | ❌ 未做（M1/M2） |
+
+## macOS 出包（开发包，`scripts/package-mac.mjs`）
+
+**为什么不用 electron-builder**：它要新增 devDependency、下载平台工具链，而本仓库纪律是
+「加依赖只手补 lockfile」（pnpm 11 会整篇重写 lockfile）。出包脚本只用 macOS 自带命令
+（`ditto` / `plutil` / `codesign` / `hdiutil`），能离线跑、可进 CI、产物结构可读。
+
+```bash
+cd apps/scenario-desktop
+node scripts/package-mac.mjs              # build + .app + ad-hoc 签名 + dmg
+node scripts/package-mac.mjs --skip-build # 复用已有 out/（改主进程后别用）
+node scripts/package-mac.mjs --no-dmg     # 只出 .app
+```
+
+产物：
+
+| 路径 | 说明 |
+|---|---|
+| `dist/ScenarioDesk.app` | 可双击；`Contents/Resources/app` 里是 `out/` + `resources/` + `node_modules/zod` |
+| `dist/ScenarioDesk-<ver>-<arch>.dmg` | 拖进 Applications 即可（ad-hoc 签名，未公证） |
+
+🔴 **本机双击秒退的根因与修法**：launchd 环境里若带 `ELECTRON_RUN_AS_NODE=1`，双击启动会继承它 →
+Electron 退化成 Node，进程 250ms 内 `exit(0)`，看起来「打不开」。脚本在 Info.plist 里写
+`LSEnvironment.ELECTRON_RUN_AS_NODE=""`（应用级环境变量，只影响本 app），实测：
+launchd 里设 1、Finder 双击仍能正常起窗。从**已污染的终端**里 `open` 启动仍会继承终端环境，
+这时用 `env -u ELECTRON_RUN_AS_NODE open dist/ScenarioDesk.app` 或直接双击。
+
+冒烟验证出包（不开 dev server、走生产 CSP）：
+
+```bash
+env -u ELECTRON_RUN_AS_NODE SCENARIO_SMOKE=1 \
+  "dist/ScenarioDesk.app/Contents/MacOS/Electron"
+```
+
+本脚本**不做**：公证（notarization）、自动更新源、DMG 背景图、arm64/x64 双架构打包。
+正式分发在 M2 接 electron-builder 或专用签名流程。
 
 ## 本地索引（S1 收尾）
 
