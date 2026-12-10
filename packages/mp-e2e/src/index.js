@@ -18,7 +18,7 @@ const { getStorage, setStorage, removeStorage } = require('./storage');
 const { assertEqual, assertOk } = require('./assert');
 const { assertKeysInSource } = require('./keys-guard');
 const { readRegisteredPages, assertPagesRegistered } = require('./pages-guard');
-const { run, blocked, summary, runSuite } = require('./runner');
+const { run, blocked, undetermined, summary, runSuite } = require('./runner');
 
 module.exports = {
   // 会话
@@ -50,6 +50,7 @@ module.exports = {
   // 步骤 harness 与 runner
   run,
   blocked,
+  undetermined,
   summary,
   runSuite,
 };

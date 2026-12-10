@@ -1,7 +1,7 @@
 # @web-system/mp-e2e · 小程序真机 E2E 基建
 
 web_system 小程序（dachengzi / kedou / 未来第三个 app）的真机 E2E 统一基建：
-launch/导航/断言/storage/KEYS 守卫/page 注册守卫/四态 runner。本文即 runbook——
+launch/导航/断言/storage/KEYS 守卫/page 注册守卫/五态 runner（PASS/FAIL/UNDETERMINED/BLOCKED/SKIP）。本文即 runbook——
 **新会话只读本文即可写出新用例**（验收判据 V3 的载体）。
 
 > 规则真源：技术方案见任务产物《01-技术方案.md》（exit code 语义、配置契约以本文为仓库内单点真源）。
@@ -105,7 +105,7 @@ module.exports = {
 |---|---|---|
 | 会话 | `ctx.mp` / `ctx.launch()` / `ctx.close(mp)` | mp 为当前用例的 MiniProgram 实例；launch/close 供用例内重建会话（E3 先例）。launch 失败返回 null 不抛 |
 | 配置 | `ctx.KEYS` | = e2e.config.js 的 storageKeys |
-| 步骤 | `ctx.run(name, fn)` / `ctx.blocked(name, message)` | 步骤级 PASS/FAIL、BLOCKED 记录与汇总 |
+| 步骤 | `ctx.run(name, fn)` / `ctx.blocked(name, message)` / `ctx.undetermined(name, code, message)` | 步骤级 PASS/FAIL、BLOCKED、UNDETERMINED（环境阻断，须白名单 code）记录与汇总 |
 | 导航 | `switchTab(mp,url)` `navigateTo(mp,url)` `reLaunch(mp,url)` `navigateBack(mp,expectedPath)` `pollPath(mp,expected,timeoutMs=12000)` | 导航类内置 pollPath；url 可带 query，断言路径自动去 query |
 | 页面 | `currentPath(mp)` `stackPaths(mp)` `pageData(mp,key)` `waitForData(mp,key,expected,timeoutMs=8000)` `tabBarSelected(mp)` | 路径均为「无前导斜杠」形式 |
 | storage | `getStorage(mp,key)` `setStorage(mp,key,value)` `removeStorage(mp,key)` | key 只许用 `ctx.KEYS.<别名>` |
@@ -125,18 +125,28 @@ module.exports = {
 
 | 情形 | 输出 | exit code |
 |---|---|---|
-| 全部 PASS（BLOCKED 不计失败） | 四态汇总表 | **0** |
+| 全部 PASS（BLOCKED / UNDETERMINED 不计失败） | 五态汇总表 | **0** |
 | ≥1 条 FAIL（含 preflight 静态守卫不通过、配置错误） | 汇总表 + 失败详情 | **1** |
+| 判 UNDETERMINED（环境阻断，用例 status=UNDETERMINED） | 汇总表标 `(环境阻断:<code>)` + warning（默认）/ `console.error`（开关打开） | **0**（默认，比照 BLOCKED 不计失败）/ **1**（`MP_E2E_UNDETERMINED_AS_FAIL=1`） |
 | 整卡全 BLOCKED（用例 status=BLOCKED 且 steps 全 BLOCKED） | warning（默认）/ `console.error`（开关打开） | **0**（默认，BLOCKED 不计失败）/ **1**（`MP_E2E_BLOCKED_AS_FAIL=1`） |
 | 环境不可用（devtools 未装/服务端口未开/launch 超时） | 醒目横幅 + 全部用例标 SKIP + 排查提示 | **0**（默认）/ **2**（`MP_E2E_REQUIRE_ENV=1`） |
 | 零用例命中（casesDir 空 / `--filter` 零命中） | 错误提示（拒绝静默绿） | **1**（`MP_E2E_REQUIRE_ENV=1` 时 **2**） |
+
+> 🔴 **FAIL 优先于 UNDETERMINED**：同卡既有真 FAIL 又有环境阻断时，整卡判 FAIL（exit 1），
+> 不允许用「环境阻断」洗白真 bug。`MP_E2E_UNDETERMINED_AS_FAIL=1` 只把「纯环境阻断」的卡转红，
+> 用于「不能接受环境塌了还全绿」的验收场合（比照 `MP_E2E_BLOCKED_AS_FAIL`）。
 
 口径说明：**环境失败不红**——环境问题非代码问题，噪声不该混进信号（kedou 既有决策，CI 实测背书）。
 `MP_E2E_REQUIRE_ENV=1` 是本地严格验收的逃生门，防「环境坏了但全绿」的假阳性。
 **验收/交付一律用 `test:e2e:strict`（SKIP 非 0 不算通过）**；普通 `test:e2e` 仅供本地开发看信号。
 
-四态：**PASS / FAIL / BLOCKED / SKIP**。SKIP 由 runner 统一判（环境不可用），用例与用例卡都不需要写 SKIP；
-BLOCKED 由用例显式声明（`ctx.blocked`），判定标准见附录 A §3.4。
+五态：**PASS / FAIL / UNDETERMINED / BLOCKED / SKIP**。
+- SKIP 由 runner 统一判（launch 级环境不可用），用例与用例卡都不需要写 SKIP；
+- BLOCKED 由用例显式声明（`ctx.blocked`），判定标准见附录 A §3.4；
+- **UNDETERMINED（不可判定-环境阻断）** = 用例「跑了但环境塌了」：断言 message 命中环境阻断 code **白名单 `41002`/`4040`/`4010`/`1146`**，由 runner 自动判（`ctx.run` 内抛错）或用例显式上报（`ctx.undetermined(name, code, msg)`）。对齐 `41` §3.9 第三态「不可判定（原因）」。判定标准见附录 A §3.4；code 白名单与反洗白规则见附录 A §3.3。
+
+🔴 **UNDETERMINED ≠ PASS、≠ SKIP、≠ BLOCKED**：它是「这笔不判」，不是「过了」，也不是 launch 没起来（SKIP）。`4000`（DTO 校验失败）= 真产品失败、`5000` = 先查后端日志再定、未命中白名单 = 维持 **FAIL**——三者都不判 UNDETERMINED。
+🔴 **J6-a 类「提示本体可见」判据（如 toast「记上了」）不能用本基建的 UNDETERMINED / 调用级旁证顶替**，见 §⑤ 第 5 条。
 
 CLI：`mp-e2e [--config <path>] [--filter <文件名子串>]`（默认读 cwd 下 `e2e.config.js`）。
 
@@ -152,6 +162,9 @@ CLI：`mp-e2e [--config <path>] [--filter <文件名子串>]`（默认读 cwd �
 2. **② 仅 macOS 本地可跑**；需开发者工具「设置 → 安全设置 → 服务端口」开启；CI 不适用。
 3. **③ automator 0.12.1 与 devtools 36.x automation 协议的 checkVersion 不兼容**，包内已 patch（`src/automator.js`）——**升级 miniprogram-automator 前先看本节与源码头注**。
 4. **④ automator 查不到自定义组件内部节点，也不支持 `login-gate` 这类组件标签选择器**（实测 `.gate`/`.gate-btn`/`login-gate` 三选择器全 false，而同类页内节点 `.page`/`.hero`/`.hi`/`.daily`/`.fcard` 全 true）。故「组件是否渲染」改用页面根 `.page` 的 `locked` class 间接证明（G 先例）。🔴 断言「某节点不存在」前，必须先在该节点存在的状态下反证选择器可命中，否则是假绿。
+5. **⑤（9818）toast / 系统提示等 native 渲染层不在 automator 可达范围**：`page.$` 取不到 toast 节点、automator 无录屏 API（`41` §3.6 J6-a 要的是 toast 本体可见）。本基建的 `mp.evaluate` 只能给「调用级」旁证（`wx.showToast({title:'记上了', icon:'success'})` 的参数记录），**不构成 J6-a 通过**。`41` J6-a 类「提示本体可见」判据**必须真机人眼 / 系统录屏补证**，E2E 全绿时 J6-a 仍不算过。固定分工：**E2E 只管 J6-b/c/d，J6-a 永远标「必须真机人眼/录屏」**。🔴 本条只是加注记，不改 `41` J6-a 判据文字、不重判已关账 E6（`9786`/`9811`）、不碰截图。
+
+> **环境阻断 code 判定（9817）**：`41002`/`4040`/`4010`/`1146` 命中 → UNDETERMINED；`4000` 判真失败、`5000` 先查后端日志、其余维持 FAIL。完整白名单与 message 特征见附录 A §3.3/§3.4。⚠️ UNDETERMINED 是「跑了但环境塌了，这笔不判」，**不是已知限制列表的第 6 条**——BLOCKED 才引用第⑤章条目，UNDETERMINED 由 code 白名单判，两者判定入口不同。
 
 ---
 
@@ -224,7 +237,7 @@ wx 方法 + 轮询当前页。page.callMethod 对本项目 Proxy 页面失效（
 
 **Q：BLOCKED 什么时候用？**
 仅当**同时满足**：① 依赖的能力被第⑤章「已知限制」明文条目挡住（引用条目编号）；② 已确认非产品 bug
-（附证据）；③ 同用例内仍有 ≥1 步正常 PASS/FAIL。详见附录 A §3.4。环境问题不是 BLOCKED，是 SKIP（runner 判）。
+（附证据）；③ 同用例内仍有 ≥1 步正常 PASS/FAIL。详见附录 A §3.4。launch 级环境不可用不是 BLOCKED，是 SKIP（runner 判）；launch 成功但后端/登录态断了（白名单 code）是 UNDETERMINED，不是 BLOCKED 也不是 SKIP——见附录 A §3.3/§3.4。
 
 **Q：用例间会互相污染 storage 吗？**
 runner 对每条用例独立 launch/close；但同一 devtools 项目内 storage **key 跨会话保留**（2026-11-27
@@ -276,7 +289,7 @@ runner 只负责关闭 `ctx.mp`（用例启动时的会话）。用例内自行 
 ### 异常分支
 | 分支 | 判定 | 理由与证据 |
 |---|---|---|
-| <哪一步/哪段> | SKIP / BLOCKED | SKIP=环境不可用（runner 统一判，不用写）；BLOCKED 必须引用 README 已知限制条目 + 非产品 bug 证据 |
+| <哪一步/哪段> | SKIP / BLOCKED / UNDETERMINED | SKIP=launch 级环境不可用（runner 统一判，不用写）；BLOCKED 必须引用 README 已知限制条目 + 非产品 bug 证据；UNDETERMINED=环境阻断（断言 message 命中白名单 code 由 runner 自动判，或用例 `ctx.undetermined` 显式上报并附 code） |
 
 ### 反例（什么算假绿，≥1 条）
 - <如果少了哪个断言/用错了哪种断言，功能坏了测试也绿>
@@ -325,11 +338,27 @@ runner 只负责关闭 `ctx.mp`（用例启动时的会话）。用例内自行 
 
 导航类动作（switchTab/navigateTo/reLaunch/navigateBack）内置 pollPath（12s），**不需要**再为同一次导航单列 path 断言；列 path.current 断言是为了显式留下期望值记录。
 
-#### A.3.4 异常分支口径：SKIP vs BLOCKED 判定标准
+**环境阻断 code 白名单（9817 · UNDETERMINED 触发条件）**
+
+| 环境阻断 code | 语义（41 §3.9 归因表） | runner 判定 |
+|---|---|---|
+| `41002` | appid 缺失 / 登录不可用 | **UNDETERMINED(环境阻断:41002)** |
+| `4040` | 路由不存在（后端未部署该模块） | **UNDETERMINED(环境阻断:4040)** |
+| `4010` | 未登录 / token 过期 | **UNDETERMINED(环境阻断:4010)** |
+| `1146` | 数据表不存在 | **UNDETERMINED(环境阻断:1146)** |
+
+- **触发 message 特征**：断言失败信息里须带 `code` 标签（如 `body.code=4040` / `code: 4010` / `"code":1146`），runner 据此自动判 UNDETERMINED 并记 code；裸数字（金额/笔数里的 `4040`）**不触发**。
+- **反模式（防洗白，Q2 硬约束）**：`4000`（DTO 校验失败）= 真产品失败 → **FAIL**；`5000` = 先查后端日志再定 → **FAIL**；未命中白名单的任何 code → **FAIL**。同一 message 出现非白名单 code 标签时保守维持 FAIL。用例显式上报 `ctx.undetermined(name, code, msg)` 传非白名单 code 同样降级 FAIL。
+- **显式上报**：若依赖服务的失败不经断言 message 暴露 code，用例可在该步用 `ctx.undetermined(name, code, msg)` 主动声明（仿 `ctx.blocked`）；须附 code 证据，否则不许声明。
+- **exit code 比照 BLOCKED**：默认 0；`MP_E2E_UNDETERMINED_AS_FAIL=1` 时计失败 exit 1。整卡既有真 FAIL 又有 UNDETERMINED → FAIL 优先（exit 1）。
+- **J6-a 类提示本体判据不适用本枚举**（9818）：断言类型里没有任何一项能验「toast 本体可见」——toast 是 native 渲染层，`page.$` 取不到、automator 无录屏 API。`wx.showToast` 参数记录只是**调用级旁证**，不构成 J6-a 通过；J6-a 必须真机人眼 / 系统录屏。详见 §⑤ 第 5 条。
+
+#### A.3.4 异常分支口径：SKIP vs BLOCKED vs UNDETERMINED 判定标准
 
 | 态 | 谁判 | 判定标准 | 后果 |
 |---|---|---|---|
 | **SKIP** | **runner 统一判，卡上不用写** | 环境不可用：devtools 未安装 / 服务端口未开 / launch 超时（launch 返回 null，第④章） | 全量 SKIP，exit 0（`MP_E2E_REQUIRE_ENV=1` 时 exit 2） |
+| **UNDETERMINED** | runner 自动判（断言 message 命中白名单 code）或用例显式声明（`ctx.undetermined(name, code, msg)`） | 环境阻断：断言 message 命中白名单 `41002`/`4040`/`4010`/`1146` 且带 code 标签（跑了但环境塌了）；须附 code 证据。🔴 `4000`/`5000`/未命中白名单 → 维持 FAIL，不判本态 | 该步标 UNDETERMINED，不计失败、不计通过，exit 0（默认）/ 1（`MP_E2E_UNDETERMINED_AS_FAIL=1`）；整卡真 FAIL 优先 |
 | **BLOCKED** | 提测人在卡上显式声明，实现者用 `ctx.blocked()` 落地 | **同时满足三条**：① 依赖的能力被第⑤章「已知限制」明文条目挡住（须引用条目编号，如「已知限制① close→launch 清 storage」）；② 已确认非产品 bug（附证据，如「产品侧 grep 无 clearStorage 触碰该 key」）；③ 卡内仍有 ≥1 步可正常 PASS/FAIL（**整卡全 BLOCKED 的卡不收**——说明该功能此基建测不了，应整体标 BLOCKED 立项而不是占一张卡） | 该步标 BLOCKED，不计失败，exit 0 |
 
 **典型 BLOCKED 场景**（来自 E3 先例）：close→launch 跨进程持久化、真 LLM/流式网络依赖、devtools automation 协议不支持的交互。
@@ -404,6 +433,7 @@ runner 只负责关闭 `ctx.mp`（用例启动时的会话）。用例内自行 
 | 步骤 · 动作类型 | A.3.2 表逐行对应 |
 | 步骤 · 断言类型 | A.3.3 表逐行对应 |
 | 异常分支 · BLOCKED | `ctx.blocked('<步骤号> <名称>', '<理由+证据>')` |
+| 异常分支 · UNDETERMINED | 自动：断言 message 带白名单 code 标签即由 runner 判；或显式 `ctx.undetermined('<步骤号> <名称>', '<白名单code>', '<code 证据>')`（第④章 / 附录 A §3.3） |
 | 异常分支 · SKIP | 不写——runner preflight launch 失败统一 SKIP（第④章） |
 | 用例编号 | case 文件名前缀 + `module.exports.name`（如 `'B. 返回栈（判据 V7/V22/V23）'`，头注抄卡标题与判据溯源） |
 
