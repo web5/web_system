@@ -28,7 +28,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml, YamlError } from "./lib/yaml-mini.ts";
@@ -227,17 +227,39 @@ function buildObs(range: string): string {
  * 换成归一后路径在其他 cwd 下反而可能读不到）。
  */
 const normPathCache = new Map<string, string>();
+let topRealCache: string | null = null;
+function topReal(): string {
+  if (topRealCache !== null) return topRealCache;
+  try {
+    topRealCache = realpathSync(TOP).replace(/\\/g, "/");
+  } catch {
+    topRealCache = TOP.replace(/\\/g, "/");
+  }
+  return topRealCache;
+}
+
 function normMatchPath(file: string): string {
   const cached = normPathCache.get(file);
   if (cached !== undefined) return cached;
   let p = file.replace(/\\/g, "/");
-  if (p.startsWith("/")) {
-    const top = TOP.replace(/\\/g, "/");
-    if (p === top) p = "";
-    else if (p.startsWith(top + "/")) p = p.slice(top.length + 1);
+  let real = "";
+  try {
+    real = realpathSync(p.startsWith("/") ? p : join(TOP, p)).replace(/\\/g, "/");
+  } catch {
+    real = "";
   }
-  if (p.startsWith("./")) p = p.slice(2);
-  // posix.normalize 对空串返回 "."，故空串直接透传，保持「仓库根本身」的语义
+  const top = topReal();
+  if (real !== "") {
+    if (real === top) p = "";
+    else if (real.startsWith(top + "/")) p = real.slice(top.length + 1);
+    else p = real;
+  } else {
+    for (const t of [TOP.replace(/\\/g, "/"), top]) {
+      if (p === t) { p = ""; break; }
+      if (p.startsWith(t + "/")) { p = p.slice(t.length + 1); break; }
+    }
+    if (p.startsWith("./")) p = p.slice(2);
+  }
   const out = p === "" ? "" : posix.normalize(p);
   normPathCache.set(file, out);
   return out;
@@ -246,6 +268,12 @@ function normMatchPath(file: string): string {
 /**
  * bash `case` 的 glob：`*` 跨 `/`（与 gitignore / minimatch 都不同，必须自己实现），
  * `?` 单字符，`[...]` 字符类。
+ *
+ * ⚠️ `*` 跨 `/` 的**实际语义**（2026-12-10 rd-tester 盲审测清，写死在此免得后人误读）：
+ *   一条 `dir/*.js` 的白名单 = 「dir **子树任意深度**的 .js」，不是「dir 的直接子文件」。
+ *   实测 `cases/sub/deep.js`、`apps/ke/scripts/a/b/tool.js` 都被对应白名单豁免。
+ *   所以加白名单时要按「整棵子树」评估影响面；也正因如此，光靠路径字符串判据不足以
+ *   闭合所有绕过面（软链指向白名单外文件时路径串仍在白名单内，见残留风险 R-2）。
  *
  * 🔴 比对前一律先 normMatchPath：所有调用点传进来的 `s` 都是**路径**
  * （R1 白名单 / scope include / match_path / R9 页面路径 …），归一在唯一的
