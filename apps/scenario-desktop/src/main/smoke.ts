@@ -104,6 +104,29 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `DOM 路径=${renderedPath.slice(-42)} · 按钮=${copyLabel}`,
     );
 
+    // ③d 输入 `/` 唤起命令面板（命令 + 已注册工具），Enter 采纳
+    const palette = (await win.webContents.executeJavaScript(`(async () => {
+      const ta = document.querySelector('.composer textarea');
+      if (!ta) return { palette: 'no-textarea' };
+      ta.focus();
+      ta.value = '/';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+      const panel = document.querySelector('.palette');
+      const text = panel ? panel.textContent || '' : '';
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const accepted = ta.value;
+      ta.value = '';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { open: Boolean(panel), hasRead: text.includes('/read'), hasTool: text.includes('file.read'), accepted };
+    })()`)) as { open?: boolean; hasRead?: boolean; hasTool?: boolean; accepted?: string; palette?: string };
+    record(
+      '输入 / 唤起命令面板',
+      palette.open === true && palette.hasRead === true && palette.hasTool === true,
+      `面板=${String(palette.open)} · 命令=${String(palette.hasRead)} · 工具=${String(palette.hasTool)} · Enter 采纳=「${palette.accepted ?? ''}」`,
+    );
+
     // ③c 回归：路径含空格 + 尾随指令（用户真实输入形态）
     const spaced = path.join(dir, '电梯里的第_13_层-成本核算 (1).md');
     await writeFile(spaced, '# 成本核算\n第 13 层电费 12,340 元\n', 'utf-8');

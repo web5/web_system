@@ -17,6 +17,77 @@ interface ChatMessage {
   path?: string;
 }
 
+interface SlashCommand {
+  cmd: string;
+  title: string;
+  hint: string;
+  /** 选中后回填到输入框的内容（末尾留空格，方便继续打路径） */
+  insert: string;
+}
+
+/**
+ * `/` 命令表。目前只有 read —— 但它不是硬编码的"唯一动作"：
+ * 下面还会把工具注册表（tool.list）一起列出来，所以「/ 唤起工具列表」这件事
+ * 在新增 data.quote / kb.search 后会自动长出来，不用改这里。
+ */
+const COMMANDS: SlashCommand[] = [
+  {
+    cmd: '/read',
+    title: '读取本地文件',
+    hint: '回车弹系统选择；继续输入路径则直读；路径后加一句问题 = 读完交给模型作答',
+    insert: '/read ',
+  },
+];
+
+const paletteIndex = ref(0);
+const composerEl = ref<HTMLTextAreaElement | null>(null);
+
+/** 只有「/ 开头且还没打空格」时才展开面板；回填 `/read ` 之后自动收起 */
+const paletteVisible = computed(() => /^\/\S*$/.test(instruction.value) && filteredCommands.value.length > 0);
+const filteredCommands = computed(() => {
+  const q = instruction.value.trim().toLowerCase();
+  if (q === '/') return COMMANDS;
+  return COMMANDS.filter((c) => c.cmd.startsWith(q));
+});
+
+function acceptCommand(item: SlashCommand): void {
+  instruction.value = item.insert;
+  paletteIndex.value = 0;
+  void nextTick(() => composerEl.value?.focus());
+}
+
+/** 输入框键盘：面板展开时 ↑↓ 选择、Enter/Tab 采纳、Esc 收起；否则 Enter 发送 */
+function onComposerKeydown(e: KeyboardEvent): void {
+  const list = filteredCommands.value;
+  if (paletteVisible.value && list.length > 0) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      paletteIndex.value = (paletteIndex.value + 1) % list.length;
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      paletteIndex.value = (paletteIndex.value - 1 + list.length) % list.length;
+      return;
+    }
+    if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault();
+      const item = list[paletteIndex.value];
+      if (item) acceptCommand(item);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      instruction.value = '';
+      return;
+    }
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    void send();
+  }
+}
+
 /** 复制走主进程剪贴板（打包后是 file:// 页面，navigator.clipboard 未必可用） */
 async function copyPath(text: string, key: string): Promise<void> {
   const res = await window.desktopAPI.clipboard.write(text);
@@ -278,11 +349,34 @@ async function saveDoc(): Promise<void> {
           </div>
         </div>
         <div class="composer">
+          <div v-if="paletteVisible" class="palette">
+            <div class="palette-group">命令</div>
+            <button
+              v-for="(c, i) in filteredCommands"
+              :key="c.cmd"
+              class="palette-item"
+              :class="{ active: i === paletteIndex }"
+              @mousedown.prevent="acceptCommand(c)"
+            >
+              <code class="p-cmd">{{ c.cmd }}</code>
+              <span class="p-title">{{ c.title }}</span>
+              <span class="p-hint">{{ c.hint }}</span>
+            </button>
+            <template v-if="toolList.length > 0">
+              <div class="palette-group">已注册工具（模型可调）</div>
+              <div v-for="t in toolList" :key="t.name" class="palette-tool">
+                <code class="p-cmd">{{ t.name }}</code>
+                <span class="p-hint">{{ t.title }} · risk={{ t.risk }}</span>
+              </div>
+            </template>
+            <div class="palette-foot">↑↓ 选择 · Enter 采纳 · Esc 清空</div>
+          </div>
           <textarea
+            ref="composerEl"
             v-model="instruction"
             rows="2"
-            placeholder="例：/read（弹窗选文件）　/read ~/notes/600519.md（指定路径）　或直接提问"
-            @keydown.enter.exact.prevent="send"
+            placeholder="例：打一个 / 看命令与工具　/read（弹窗选文件）　或直接提问"
+            @keydown="onComposerKeydown"
           />
           <button :disabled="busy" @click="send">{{ busy ? '生成中…' : '发送' }}</button>
         </div>
@@ -456,10 +550,82 @@ button.ghost {
   white-space: pre-wrap;
 }
 .composer {
+  position: relative;
   display: flex;
   gap: 8px;
   padding: 10px 16px;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+.palette {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 100%;
+  margin-bottom: 6px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+  padding: 6px;
+  max-height: 260px;
+  overflow: auto;
+  z-index: 10;
+}
+.palette-group {
+  padding: 4px 8px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #9ca3af;
+  text-transform: uppercase;
+}
+.palette-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #1a1a1f;
+  cursor: pointer;
+}
+.palette-item.active,
+.palette-item:hover {
+  background: #fff7ed;
+}
+.palette-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: #6b7280;
+}
+.p-cmd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #f97316;
+  flex-shrink: 0;
+}
+.p-title {
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.p-hint {
+  font-size: 11px;
+  color: #9ca3af;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-foot {
+  padding: 6px 8px 2px;
+  font-size: 10px;
+  color: #d1d5db;
+  border-top: 1px solid rgba(0, 0, 0, 0.05);
+  margin-top: 4px;
 }
 .composer textarea {
   flex: 1;
