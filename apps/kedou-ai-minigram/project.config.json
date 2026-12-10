@@ -8,6 +8,7 @@
       { "type": "folder", "value": "scripts" },
       { "type": "folder", "value": "typings" },
       { "type": "folder", "value": "node_modules" },
+      { "type": "folder", "value": ".ci-output" },
       { "type": "file", "value": "tsconfig.json" },
       { "type": "file", "value": "package.json" },
       { "type": "file", "value": "package-lock.json" },
