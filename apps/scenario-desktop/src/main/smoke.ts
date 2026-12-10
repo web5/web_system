@@ -191,6 +191,44 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `code=${String(bundleEscape.code)}`,
     );
 
+    // ①e1b 草稿恢复（SDD: scenario-desktop-draft-recovery）
+    const secondSave = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.save({ path: ${JSON.stringify(bundleNew.path ?? '')}, content: '# 冒烟文章 v2' })`,
+    )) as { ok?: boolean };
+    let bakText = '';
+    try {
+      bakText = await readFile(`${String(bundleNew.path ?? '')}.bak`, 'utf-8');
+    } catch {
+      bakText = '';
+    }
+    record(
+      '草稿：覆盖前留 .bak（上一版内容）',
+      secondSave.ok === true && bakText.includes('# 冒烟文章') && !bakText.includes('v2'),
+      bakText ? `bak ${bakText.length} 字` : '(没有 .bak)',
+    );
+
+    const recWrite = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.recover({ path: ${JSON.stringify(bundleNew.path ?? '')}, content: '# 未保存的内容' })`,
+    )) as { ok?: boolean };
+    const recCheck = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.recoverCheck({ path: ${JSON.stringify(bundleNew.path ?? '')} })`,
+    )) as { ok?: boolean; exists?: boolean; newer?: boolean; content?: string };
+    record(
+      '草稿：恢复点写入并识别为更新',
+      recWrite.ok === true &&
+        recCheck.exists === true &&
+        recCheck.newer === true &&
+        String(recCheck.content ?? '').includes('未保存的内容'),
+      `exists=${String(recCheck.exists)} · newer=${String(recCheck.newer)}`,
+    );
+    await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.recoverClear({ path: ${JSON.stringify(bundleNew.path ?? '')} })`,
+    );
+    const recAfter = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.recoverCheck({ path: ${JSON.stringify(bundleNew.path ?? '')} })`,
+    )) as { exists?: boolean };
+    record('草稿：忽略后恢复点被清除', recAfter.exists === false, `exists=${String(recAfter.exists)}`);
+
     // ①e2 多稿（写作链增强，离线可验）：另存新稿只加版本、不覆盖旧稿，manifest 记来源
     const bundleDir = String(bundleNew.dir ?? '');
     const draftRes = (await win.webContents.executeJavaScript(

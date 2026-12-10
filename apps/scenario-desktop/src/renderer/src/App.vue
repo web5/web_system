@@ -335,6 +335,11 @@ let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 载入文档时会触发一次 update，别让它立刻回写 */
 let loadingDoc = false;
 const copiedKey = ref<string | null>(null);
+/** 有未落盘修改（5s 恢复点的触发条件） */
+const dirty = ref(false);
+/** 打开草稿时发现的、比正文新的恢复点 */
+const recoveryOffer = ref<{ path: string; mtime: string; content: string } | null>(null);
+let recoveryTimer: ReturnType<typeof setInterval> | null = null;
 /** 消息区最多显示多少条（超出折叠；展开是视图层行为，不删数据） */
 const CHAT_FOLD_LIMIT = 200;
 const chatExpanded = ref(false);
@@ -550,8 +555,10 @@ onMounted(async () => {
   });
   editor.value.on('update', () => {
     if (loadingDoc) return;
+    dirty.value = true;
     scheduleAutosave();
   });
+  startRecoveryLoop();
 
   // 订阅主进程推送的事件；返回取消函数，卸载时调用（防重复订阅）
   unsub = window.desktopAPI.ai.onEvent(handleEvent);
@@ -570,6 +577,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unsub?.();
+  if (recoveryTimer) clearInterval(recoveryTimer);
+  recoveryTimer = null;
   editor.value?.destroy();
 });
 
@@ -931,6 +940,8 @@ async function openDoc(): Promise<void> {
   if (!res.ok || res.content === undefined) return;
   editor.value?.commands.setContent(toHtml(res.content));
   currentFilePath.value = res.path ?? null;
+  dirty.value = false;
+  void checkRecovery(currentFilePath.value);
   status.value = `已载入：${res.path ?? '(未知路径)'}`;
 }
 
@@ -948,20 +959,82 @@ function scheduleAutosave(): void {
   }, 800);
 }
 
-async function autosaveNow(): Promise<void> {
+async function autosaveNow(attempt = 0): Promise<void> {
   const target = currentFilePath.value;
   if (!target || !editor.value) return;
   try {
     const res = await window.desktopAPI.doc.save({ path: target, content: currentMarkdown() });
     if (res.ok) {
+      dirty.value = false;
+      recoveryOffer.value = null;
       autosaveAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
       autosaveError.value = null;
     } else {
-      autosaveError.value = res.error ?? '自动保存失败';
+      autosaveError.value = res.error ?? '自动保存失败（重试中）';
+      scheduleSaveRetry(attempt);
     }
   } catch (err) {
     autosaveError.value = (err as Error).message;
+    scheduleSaveRetry(attempt);
   }
+}
+
+/** 保存失败退避重试：0.8s → 1.6s → 3.2s，最多 3 次 */
+function scheduleSaveRetry(attempt: number): void {
+  if (attempt >= 3) return;
+  setTimeout(() => {
+    void autosaveNow(attempt + 1);
+  }, 800 * 2 ** attempt);
+}
+
+/** 每 5s 写一份恢复点（只在有未落盘修改时） */
+function startRecoveryLoop(): void {
+  recoveryTimer = setInterval(() => {
+    const target = currentFilePath.value;
+    if (!dirty.value || !target || !editor.value) return;
+    void window.desktopAPI.doc.recover({ path: target, content: currentMarkdown() });
+  }, 5000);
+}
+
+/** 打开草稿后检查恢复点：只有比正文新才提示 */
+async function checkRecovery(path: string | null): Promise<void> {
+  recoveryOffer.value = null;
+  if (!path) return;
+  try {
+    const res = await window.desktopAPI.doc.recoverCheck({ path });
+    if (res.ok && res.exists && res.newer && typeof res.content === 'string' && typeof res.mtime === 'string') {
+      recoveryOffer.value = { path, mtime: res.mtime, content: res.content };
+    }
+  } catch {
+    // 恢复检测失败不影响打开草稿
+  }
+}
+
+function timeLabel(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '未知时间' : d.toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+async function restoreRecovery(): Promise<void> {
+  const offer = recoveryOffer.value;
+  if (!offer || !editor.value) return;
+  loadingDoc = true;
+  editor.value.commands.setContent(mdToHtml(offer.content));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
+  recoveryOffer.value = null;
+  dirty.value = true;
+  await autosaveNow();
+  push('system', `已恢复未保存内容（${timeLabel(offer.mtime)}）并保存`);
+}
+
+async function discardRecovery(): Promise<void> {
+  const offer = recoveryOffer.value;
+  if (!offer) return;
+  await window.desktopAPI.doc.recoverClear({ path: offer.path });
+  recoveryOffer.value = null;
+  push('system', '已忽略恢复点');
 }
 
 /** 刷新产物列表（只列有 04-article/draft-v1.md 的 bundle） */
@@ -990,6 +1063,8 @@ async function newArticle(): Promise<void> {
   currentFilePath.value = res.path;
   currentBundle.value = res.dir ?? null;
   currentDraftVersion.value = versionOfPath(res.path);
+  dirty.value = false;
+  recoveryOffer.value = null;
   await refreshDrafts();
   status.value = `新建产物：${res.dir ?? res.path}`;
   push('system', `已新建产物 bundle：${res.dir ?? ''}（草稿 ${res.path}）`);
@@ -1012,11 +1087,13 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
   currentBundle.value = res.path ? res.path.split('/04-article/')[0] : null;
   currentDraftVersion.value = versionOfPath(res.path ?? null);
   await refreshDrafts();
+  dirty.value = false;
   const latest = currentDrafts.value[currentDrafts.value.length - 1];
   if (preferLatest && latest && latest.path !== res.path) {
     await openBundle(latest.path, false);
     return;
   }
+  void checkRecovery(res.path ?? null);
   status.value = `已载入产物：${res.path ?? ''}${currentDraftVersion.value ? `（v${currentDraftVersion.value}）` : ''}`;
 }
 
@@ -1358,6 +1435,13 @@ async function saveDoc(): Promise<void> {
           <span class="fc-summary">{{ factcheckResult.summary }}</span>
           <button class="mini" data-action="insert-factcheck" @click="insertFactcheck">插入核查结果</button>
           <button class="mini" @click="factcheckResult = null">关闭</button>
+        </div>
+        <div v-if="recoveryOffer" class="recovery-bar">
+          <span class="rb-text">
+            发现未保存内容（{{ timeLabel(recoveryOffer.mtime) }}），比当前稿新
+          </span>
+          <button class="mini" data-action="recover" @click="restoreRecovery">恢复</button>
+          <button class="mini" @click="discardRecovery">忽略</button>
         </div>
         <div class="editor-wrap">
           <EditorContent :editor="editor" class="editor" />
@@ -2251,6 +2335,24 @@ button.ghost:disabled {
   color: #0b6b6a;
   background: #f0fbfa;
 }
+.recovery-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid rgba(249, 115, 22, 0.25);
+  background: #fff7ed;
+  font-size: 11.5px;
+  color: #b45309;
+}
+.recovery-bar .rb-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .factcheck-bar {
   display: flex;
   align-items: center;

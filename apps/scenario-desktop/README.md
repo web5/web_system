@@ -52,9 +52,9 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（38 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（53 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（56 项，TokenHub）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（41 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（56 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（59 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/ScenarioDesk.app + .dmg（零新依赖）
@@ -403,6 +403,7 @@ manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「�
 | **设置页（平台体验 / 自己的 Key）** | ✅ 已跑：冒烟 3 条（设置面不泄露 token、用量剩余、抽屉两种凭证开合） |
 | **本机 token 计量 + 体验额度** | ✅ 已跑：真模型回合后账本落盘（prompt/completion/calls）；无 usage 时按字符估算并标注 |
 | **对话体验 v2（Markdown / 工具卡 / 思考折叠）** | ✅ 已跑：单测 21 条；冒烟 3 条（卡片默认折叠、列表渲染、思考折叠）；重试为手工验 |
+| **写作不丢稿（原子写 / .bak / 恢复点）** | ✅ 已跑：单测 7 条；冒烟 3 条（.bak 内容、恢复点识别、忽略清除）；恢复条 UI 手工验 |
 | 公证 / 自动更新 / 双架构 | ❌ 未做（M2） |
 | 审批中心 UI / 哈希链审计 / Keychain | ❌ 未做（M1/M2） |
 

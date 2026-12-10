@@ -52,6 +52,17 @@ interface DesktopAPI {
       code?: string;
       error?: string;
     }>;
+    recover: (payload: { path: string; content: string }) => Promise<{ ok: boolean; code?: string; error?: string }>;
+    recoverCheck: (payload: { path: string }) => Promise<{
+      ok: boolean;
+      exists?: boolean;
+      content?: string;
+      mtime?: string;
+      newer?: boolean;
+      code?: string;
+      error?: string;
+    }>;
+    recoverClear: (payload: { path: string }) => Promise<{ ok: boolean; code?: string; error?: string }>;
     save: (payload: { path?: string; content: string }) => Promise<{
       ok: boolean;
       path?: string;

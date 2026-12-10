@@ -32,10 +32,13 @@ import {
   docSaveSchema,
   draftListSchema,
   draftNewSchema,
+  recoverPathSchema,
+  recoverWriteSchema,
   settingsSaveSchema,
   toolRunSchema,
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
+import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
 import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -176,10 +179,11 @@ handle('doc:save', docSaveSchema, async (payload, event) => {
     await appendAudit({ actor: 'human', action: 'write.dialog_authorized', detail: target });
   }
 
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, payload.content, 'utf-8');
+  // 原子写 + 上一版 .bak；保存成功即清恢复点（崩溃恢复的生命周期在这里收口）
+  const saved = await saveDraftAtomic(target, payload.content);
+  await clearRecovery(target);
   await appendAudit({ actor: 'human', action: 'doc.save', detail: target });
-  return { ok: true, path: target, authorizedBy, as_of: asOf };
+  return { ok: true, path: target, authorizedBy, bakWritten: saved.bakWritten, as_of: asOf };
 });
 
 // ── IPC：产物 bundle（写作链）──
@@ -356,6 +360,29 @@ handleVoid('dialog:pickFile', async (event) => {
   const picked = res.filePaths[0];
   await appendAudit({ actor: 'human', action: 'dialog.pick_file', detail: picked });
   return { ok: true, path: picked };
+});
+
+// ── IPC：草稿恢复点（每 5s 快照 / 打开时检测 / 忽略时清除）──
+handle('doc:recover', recoverWriteSchema, async (payload) => {
+  const decision = await assertWritablePath(payload.path, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+  await writeRecovery(decision.path, payload.content);
+  return { ok: true, as_of: new Date().toISOString() };
+});
+
+handle('doc:recoverCheck', recoverPathSchema, async (payload) => {
+  const decision = await assertWritablePath(payload.path, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+  const found = await readRecovery(decision.path);
+  if (!found) return { ok: true, exists: false };
+  return { ok: true, exists: true, ...found };
+});
+
+handle('doc:recoverClear', recoverPathSchema, async (payload) => {
+  const decision = await assertWritablePath(payload.path, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+  await clearRecovery(decision.path);
+  return { ok: true };
 });
 
 // 复制路径走主进程剪贴板：打包后是 file:// 页面，渲染层 navigator.clipboard 未必可用

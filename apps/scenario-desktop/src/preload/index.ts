@@ -76,6 +76,23 @@ const desktopAPI = {
     /** 只选文件不读内容（/read 用）：返回完整路径 */
     pickFile: () =>
       ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string; canceled?: boolean }>,
+    /** 写恢复点（编辑中每 5s） */
+    recover: (payload: { path: string; content: string }) =>
+      ipcRenderer.invoke('doc:recover', payload) as Promise<{ ok: boolean; code?: string; error?: string }>,
+    /** 打开草稿时检测恢复点（只在比正文新时调用方会提示） */
+    recoverCheck: (payload: { path: string }) =>
+      ipcRenderer.invoke('doc:recoverCheck', payload) as Promise<{
+        ok: boolean;
+        exists?: boolean;
+        content?: string;
+        mtime?: string;
+        newer?: boolean;
+        code?: string;
+        error?: string;
+      }>,
+    /** 忽略恢复点（删除快照） */
+    recoverClear: (payload: { path: string }) =>
+      ipcRenderer.invoke('doc:recoverClear', payload) as Promise<{ ok: boolean; code?: string; error?: string }>,
     save: (payload: { path?: string; content: string }) =>
       ipcRenderer.invoke('doc:save', payload) as Promise<{
         ok: boolean;

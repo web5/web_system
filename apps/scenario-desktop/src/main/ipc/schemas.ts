@@ -80,6 +80,20 @@ export const draftListSchema = z
   })
   .strict();
 
+/** 草稿恢复点：写快照 / 查快照 / 清快照（路径都必须在 artifacts 内，由 handler 再校验） */
+export const recoverWriteSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    content: z.string().max(5_000_000, '正文过长（上限 5MB）'),
+  })
+  .strict();
+
+export const recoverPathSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+  })
+  .strict();
+
 /** 设置页保存：只接受白名单字段（writeRoots / allowedRoots 这类安全边界不在这里改） */
 export const settingsSaveSchema = z
   .object({
