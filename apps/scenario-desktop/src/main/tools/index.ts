@@ -2,9 +2,10 @@ import { createToolRegistry, type ToolResult } from '@scenario/core';
 import { appendAudit } from '../audit';
 import type { RiskLevel, ToolRunResponse } from '../../shared/types';
 import { fileReadTool } from './fileRead';
+import { kbIndexTool, kbSearchTool, kbStatsTool } from './kb';
 
-/** 已注册的本地工具。M1 追加：data.quote / kb.search / office.parse_docx / pdf.extract */
-export const tools = createToolRegistry([fileReadTool]);
+/** 已注册的本地工具。M1 追加：data.quote / office.parse_docx / pdf.extract */
+export const tools = createToolRegistry([fileReadTool, kbIndexTool, kbSearchTool, kbStatsTool]);
 
 export interface PendingApproval {
   id: string;

@@ -25,6 +25,10 @@ export interface AppConfig {
   packId: string;
   /** file.read 等本地工具的路径白名单，默认仅 home（D-17：越界需用户显式加白） */
   allowedRoots: string[];
+  /** 声明要建索引的目录（05 §5.1 的「用户只答是/否」在 M1，V1 先显式声明） */
+  indexRoots: string[];
+  /** 允许写入的目录（F5）：默认只有 ~/.scenariodesk/artifacts */
+  writeRoots: string[];
 }
 
 export function appDir(): string {
@@ -37,6 +41,16 @@ export function configPath(): string {
 
 export function auditPath(): string {
   return path.join(appDir(), 'audit', 'audit.jsonl');
+}
+
+/** 本地索引库（SQLite，node:sqlite 打开）—— 与审计分开，删索引不影响审计留痕 */
+export function indexPath(): string {
+  return path.join(appDir(), 'index', 'scenariodesk.db');
+}
+
+/** 产物目录（V1 唯一默认可写目录，F5 写白名单的基线） */
+export function artifactsDir(): string {
+  return path.join(appDir(), 'artifacts');
 }
 
 /**
@@ -58,6 +72,12 @@ export function loadConfig(): AppConfig {
   }
 
   const roots = Array.isArray(fileCfg.allowedRoots) ? fileCfg.allowedRoots.filter((r) => typeof r === 'string') : [];
+  const indexRoots = Array.isArray(fileCfg.indexRoots)
+    ? fileCfg.indexRoots.filter((r) => typeof r === 'string' && r.trim().length > 0)
+    : [];
+  const writeRoots = Array.isArray(fileCfg.writeRoots)
+    ? fileCfg.writeRoots.filter((r) => typeof r === 'string' && r.trim().length > 0)
+    : [];
 
   const providerRaw = process.env['AI_MODEL_PROVIDER'] ?? fileCfg.provider ?? 'gateway';
   const provider: ModelProvider = providerRaw === 'openai' ? 'openai' : 'gateway';
@@ -71,6 +91,9 @@ export function loadConfig(): AppConfig {
       : {}),
     packId: fileCfg.packId ?? 'stock-research',
     allowedRoots: roots.length > 0 ? roots : [homedir()],
+    indexRoots,
+    // 可写目录永远是「artifact 目录 + 用户显式加白」，配置文件不能把 artifact 目录删掉
+    writeRoots: [...new Set([artifactsDir(), ...writeRoots])],
   };
 }
 

@@ -37,6 +37,18 @@ const COMMANDS: SlashCommand[] = [
     hint: '回车弹系统选择；继续输入路径则直读；路径后加一句问题 = 读完交给模型作答',
     insert: '/read ',
   },
+  {
+    cmd: '/index',
+    title: '建/更新本地索引',
+    hint: '格式：/index <目录>；不带目录则用 config.json 的 indexRoots[0]。重复调用只处理内容变化的文件',
+    insert: '/index ',
+  },
+  {
+    cmd: '/search',
+    title: '检索本地索引',
+    hint: '格式：/search <关键词>；返回片段 + 引用坐标（路径#行区间）+ 为什么命中',
+    insert: '/search ',
+  },
 ];
 
 const paletteIndex = ref(0);
@@ -286,8 +298,86 @@ async function send(): Promise<void> {
     return;
   }
 
+  // 索引类命令直接打工具（kb.index / kb.search），不走模型回合
+  if (/^\/(index|search)\b/.test(text)) {
+    instruction.value = '';
+    await runIndexCommand(text);
+    return;
+  }
+
   instruction.value = '';
   await sendInstruction(text);
+}
+
+interface SearchHitView {
+  path: string;
+  snippet: string;
+  why: string;
+  citation: { locator: string };
+}
+
+/** `/index <目录>` 与 `/search <关键词>`：直接调用已注册工具，结果按「可复制路径 + 为什么命中」渲染 */
+async function runIndexCommand(text: string): Promise<void> {
+  push('user', text);
+  busy.value = true;
+  try {
+    if (text.startsWith('/index')) {
+      const target = text
+        .replace(/^\/index\s*/, '')
+        .trim()
+        .replace(/^["'“「]+|["'”」]+$/g, '');
+      push('tool', `→ 调用工具 kb.index${target ? `：${target}` : '（用 config.json 的 indexRoots）'}`);
+      const res = await window.desktopAPI.tool.run({
+        name: 'kb.index',
+        input: target ? { path: target } : {},
+      });
+      if (!res.ok) {
+        push('error', `索引失败：${res.error ?? '未知原因'}`);
+        return;
+      }
+      const d = res.data as Record<string, unknown> | undefined;
+      if (!d) {
+        push('error', '索引返回空结果');
+        return;
+      }
+      push(
+        'assistant',
+        `索引完成：扫描 ${String(d['scanned'])} 个文件 · 新索引 ${String(d['indexed'])} · 未变跳过 ${String(
+          d['skipped'],
+        )} · 块 ${String(d['chunks'])} · 耗时 ${String(d['durationMs'])}ms${d['truncated'] ? ' · 已达文件上限截断' : ''}`,
+        { meta: `引用坐标示例：${String(d['root'])}/<文件>#L10-L18` },
+      );
+      if (Number(d['unsupported']) > 0) {
+        push('system', `docx/pdf/xlsx 共 ${String(d['unsupported'])} 个只记了元数据（正文抽取在 M1）`);
+      }
+      return;
+    }
+
+    const query = text.replace(/^\/search\s*/, '').trim();
+    if (!query) {
+      push('system', '用法：/search <关键词>，例：/search 净息差');
+      return;
+    }
+    const res = await window.desktopAPI.tool.run({ name: 'kb.search', input: { query } });
+    if (!res.ok) {
+      push('error', `检索失败：${res.error ?? '未知原因'}`);
+      return;
+    }
+    const d = res.data as { hits?: SearchHitView[]; note?: string; tookMs?: number } | undefined;
+    const hits = d?.hits ?? [];
+    if (hits.length === 0) {
+      push('assistant', `没有命中「${query}」${d?.note ? `：${d.note}` : ''}`);
+      return;
+    }
+    push('assistant', `命中 ${hits.length} 条（${d?.tookMs ?? 0}ms）`);
+    for (const h of hits.slice(0, 8)) {
+      push('tool', `${h.snippet}\n为什么：${h.why}`, { path: h.path, meta: h.citation.locator });
+    }
+  } catch (err) {
+    push('error', `命令执行失败：${(err as Error).message}`);
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function sendInstruction(text: string, pickedPath?: string): Promise<void> {

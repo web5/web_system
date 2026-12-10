@@ -1,4 +1,6 @@
 export * from './tools'
 export * from './pack'
+export * from './chunk'
+export * from './searchTokens'
 export * from './openaiSse'
 export * from './target'

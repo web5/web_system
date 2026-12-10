@@ -1,7 +1,9 @@
 import { open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import path from 'node:path';
 import { nowIso, type ToolContext, type ToolResult, type ToolSpec } from '@scenario/core';
+import { isInsideRoots, isSensitivePath, normalizePath } from '../safety/paths';
+
+export { expandHome, isInsideRoots, isSensitivePath } from '../safety/paths';
 
 export interface FileReadInput {
   path: string;
@@ -19,40 +21,6 @@ export interface FileReadOutput {
 
 const DEFAULT_MAX_BYTES = 64 * 1024;
 const HARD_MAX_BYTES = 512 * 1024;
-
-/** 敏感目录：与 D-17「索引时自动排除」同一口径，读文件时同样排除（凭证/私钥/浏览器凭据） */
-const SENSITIVE_DIRS = ['/.ssh', '/.aws', '/.gnupg', '/.config/gh', '/Library/Keychains', '/.docker'];
-const SENSITIVE_NAMES = new Set([
-  '.env',
-  '.env.local',
-  '.env.production',
-  '.netrc',
-  '.git-credentials',
-  'id_rsa',
-  'id_ed25519',
-  'credentials',
-  'credentials.json',
-]);
-
-export function expandHome(p: string): string {
-  if (p === '~') return homedir();
-  if (p.startsWith('~/')) return path.join(homedir(), p.slice(2));
-  return p;
-}
-
-export function isSensitivePath(absPath: string): boolean {
-  const normalized = absPath.replace(/\\/g, '/');
-  if (SENSITIVE_DIRS.some((dir) => normalized.includes(`${dir}/`) || normalized.endsWith(dir))) return true;
-  return SENSITIVE_NAMES.has(path.basename(normalized).toLowerCase());
-}
-
-export function isInsideRoots(absPath: string, roots: string[]): boolean {
-  const target = path.resolve(absPath);
-  return roots.some((root) => {
-    const base = path.resolve(expandHome(root));
-    return target === base || target.startsWith(base + path.sep);
-  });
-}
 
 function parseInput(input: unknown): { path: string; maxBytes: number } | { error: string } {
   if (typeof input !== 'object' || input === null) return { error: '输入必须是 { path, maxBytes? }' };
@@ -73,7 +41,7 @@ export async function readTextFile(input: unknown, ctx: ToolContext): Promise<To
   const parsed = parseInput(input);
   if ('error' in parsed) return { ok: false, error: parsed.error, as_of: asOf };
 
-  const abs = path.resolve(expandHome(parsed.path));
+  const abs = normalizePath(parsed.path);
   if (isSensitivePath(abs)) {
     return { ok: false, error: `拒绝读取：路径命中敏感清单（凭证/私钥）→ ${abs}`, as_of: asOf };
   }

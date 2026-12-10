@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgent } from './aiBridge';
+import { openIndexDb } from './indexer/db';
 
 /**
  * 无头冒烟（`SCENARIO_SMOKE=1 pnpm dev`）：用真实的窗口 + 真实 preload + 真实事件流跑一遍 S1 验收，
@@ -224,6 +225,63 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
           ? `失败=${String(errEvent['message']).slice(0, 120)}`
           : `答案=${answer.trim().slice(0, 30)} · 思考 ${reasoningChars} 字 · usage=${JSON.stringify(usage ?? {})}`,
       );
+    }
+
+    // ⑦ 本地索引（node:sqlite + FTS5）：建索引 → 中文检索 → 引用坐标可回读
+    const kbDir = await mkdtemp(path.join(os.homedir(), '.scenariodesk-smoke-idx-'));
+    const kbFile = path.join(kbDir, '研报.md');
+    await writeFile(kbFile, '# 研报\n\n## 摘要\n\n净息差 1.83%，同比下降 12bp。\n', 'utf-8');
+    const kbIndex = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.tool.run({ name: 'kb.index', input: { path: ${JSON.stringify(kbDir)} } })`,
+    )) as { ok: boolean; error?: string; data?: Record<string, unknown> };
+    const kbStats = kbIndex.data ?? {};
+    record(
+      '本地索引建库（FTS5）',
+      kbIndex.ok === true && Number(kbStats['indexed']) >= 1 && Number(kbStats['chunks']) >= 1,
+      kbIndex.ok
+        ? `文件=${String(kbStats['indexed'])} 块=${String(kbStats['chunks'])} 耗时=${String(kbStats['durationMs'])}ms`
+        : String(kbIndex.error ?? '-').slice(0, 80),
+    );
+
+    const kbHit = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.tool.run({ name: 'kb.search', input: { query: '息差' } })",
+    )) as { ok: boolean; data?: { hits?: Array<Record<string, unknown>>; note?: string } };
+    const hit = kbHit.data?.hits?.[0];
+    const citation = hit?.['citation'] as Record<string, unknown> | undefined;
+    record(
+      '中文 2 字词检索命中 + 引用坐标',
+      kbHit.ok === true &&
+        hit?.['path'] === kbFile &&
+        typeof citation?.['locator'] === 'string' &&
+        Number(citation?.['lineStart']) === 5,
+      hit
+        ? `${String(citation?.['locator']).slice(-40)} · 命中词=${JSON.stringify(hit['matched'])}`
+        : `无命中（${String(kbHit.data?.note ?? '-')}）`,
+    );
+
+    // 索引对账：删掉源文件后重扫，索引里的条目必须消失（不留指向空气的引用）
+    await rm(kbDir, { recursive: true, force: true });
+    const kbRescan = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.tool.run({ name: 'kb.index', input: { path: ${JSON.stringify(kbDir)} } })`,
+    )) as { ok: boolean; error?: string };
+    record(
+      '索引：目录不存在时明确报错（不假装成功）',
+      kbRescan.ok === false,
+      String(kbRescan.error ?? '-').slice(0, 60),
+    );
+
+    // 清掉冒烟写进真实索引库的测试数据（否则用户会搜到已经不存在的路径）
+    const idxDb = openIndexDb();
+    try {
+      idxDb
+        .prepare(
+          'DELETE FROM chunks_fts WHERE chunk_id IN (SELECT c.id FROM chunks c JOIN files f ON f.id = c.file_id WHERE f.path LIKE ?)',
+        )
+        .run(`${kbDir}%`);
+      idxDb.prepare('DELETE FROM files WHERE path LIKE ?').run(`${kbDir}%`);
+      idxDb.prepare('DELETE FROM workspaces WHERE root_path LIKE ?').run(`${kbDir}%`);
+    } finally {
+      idxDb.close();
     }
 
     await rm(dir, { recursive: true, force: true }); // 样例文件用完再清（含 ③c 的空格文件名）
