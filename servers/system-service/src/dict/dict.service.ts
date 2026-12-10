@@ -106,6 +106,38 @@ const BUILTIN_DICTS: readonly BuiltinDict[] = [
       { value: 'user_password_reset', label: '重置密码', sort: 60 },
     ],
   },
+  {
+    // L-2-B / 305 §4.1 §5.3：分类维表复用 admin 字典三表，零新建表 / 零新接口。
+    // code 字面严格对齐现盘 `ai-service/ledger/ledger-normalize.ts:19-31` 的 CATEGORY_CODES
+    // （fun/edu，非 304 旧稿的 entertainment/education）；salary 仅 income，其余 9 个 expense。
+    // C 端读 `GET /api/dict/ledger_category`（仅启用项），失败回落代码常量 CATEGORY_CODES。
+    code: 'ledger_category',
+    name: '记账分类',
+    description: '语音记账 10 个分类 code（9 支出 + 1 收入），对齐 CATEGORY_CODES；direction 写 attrs.direction',
+    sort: 50,
+    fields: [
+      {
+        name: 'direction',
+        label: '收支方向',
+        type: 'enum',
+        options: ['expense', 'income'],
+        required: true,
+        sort: 10,
+      },
+    ],
+    seedItems: [
+      { value: 'food', label: '餐饮', attrs: { direction: 'expense' }, sort: 10 },
+      { value: 'transport', label: '交通', attrs: { direction: 'expense' }, sort: 20 },
+      { value: 'shopping', label: '购物', attrs: { direction: 'expense' }, sort: 30 },
+      { value: 'home', label: '居家', attrs: { direction: 'expense' }, sort: 40 },
+      { value: 'fun', label: '娱乐', attrs: { direction: 'expense' }, sort: 50 },
+      { value: 'medical', label: '医疗', attrs: { direction: 'expense' }, sort: 60 },
+      { value: 'edu', label: '教育', attrs: { direction: 'expense' }, sort: 70 },
+      { value: 'social', label: '人情', attrs: { direction: 'expense' }, sort: 80 },
+      { value: 'other', label: '其他', attrs: { direction: 'expense' }, sort: 90 },
+      { value: 'salary', label: '工资', attrs: { direction: 'income' }, sort: 100 },
+    ],
+  },
 ];
 
 export interface DictTypeWithCount extends DictType {
