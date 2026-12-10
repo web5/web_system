@@ -3,8 +3,12 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-/** 单次 CLI 调用的硬上限：行情/资金流都是「查一下」，8 秒足够，超时就该报错而不是挂着 */
-export const WESTOK_TIMEOUT_MS = 8000;
+/**
+ * 单次 CLI 调用的硬上限。
+ * 12 秒：行情/资金流通常 1–2 秒，但 `notice list` 冷启动偶尔 8 秒以上（实测踩到），
+ * 8 秒会把「慢」误判成「失败」，UI 上表现为「点了没反应」。
+ */
+export const WESTOK_TIMEOUT_MS = 12000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 
 /**

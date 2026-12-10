@@ -1,6 +1,7 @@
 import { createToolRegistry, type ToolResult } from '@scenario/core';
 import { appendAudit } from '../audit';
 import type { RiskLevel, ToolRunResponse } from '../../shared/types';
+import { dataAnnouncementTool } from './dataAnnouncement';
 import { dataFundFlowTool } from './dataFundFlow';
 import { dataQuoteTool } from './dataQuote';
 import { fileReadTool } from './fileRead';
@@ -14,6 +15,7 @@ export const tools = createToolRegistry([
   kbStatsTool,
   dataQuoteTool,
   dataFundFlowTool,
+  dataAnnouncementTool,
 ]);
 
 export interface PendingApproval {

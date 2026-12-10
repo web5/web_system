@@ -47,6 +47,8 @@ export interface FundFlowOutput {
   recent: Array<{ date: string; mainNetFlowYi: number; close: number | null }>;
   warnings: string[];
   summary: string;
+  /** 固定免责口径：规则算出来的结论，不是投资建议 */
+  disclaimer: string;
 }
 
 export async function runDataFundFlow(input: unknown): Promise<ToolResult<FundFlowOutput>> {
@@ -115,6 +117,7 @@ export async function runDataFundFlow(input: unknown): Promise<ToolResult<FundFl
         recent,
         warnings,
         summary: `${formatFundFlowSummary(code, null, evaluated)}\n来源：腾讯自选股(westock) · 数据日 ${dataEnd ?? '未知'} · as_of ${asOf}`,
+        disclaimer: '以上是 13 关卡规则的计算结果（口径见 skill 橙子量化/13），不构成投资建议。',
       },
     };
   } catch (err) {

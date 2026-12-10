@@ -36,8 +36,8 @@ pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
 SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（24 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流真实取数（28 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（30 项，TokenHub）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告真实取数（32 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（34 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 ```
@@ -149,7 +149,8 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | `/index <目录>` | 扫描该目录建 FTS5 索引（只读文件、只写应用私有库）；不带目录用 `config.json` 的 `indexRoots[0]` |
 | `/search <关键词>` | BM25 检索已索引目录；每条结果给片段 + 完整路径（可复制）+ 引用坐标 `path#L5-L9` + 「为什么命中」；并标索引 `as_of` |
 | `/quote <代码>` | 行情快照：`/quote 600309`、`/quote sh000001`（指数必须带前缀）、可逗号批量；结果带**来源 / 数据日 / as_of**，非今日会显式提示 |
-| `/flow <代码>` | 主力资金 13 关卡：算 S3/S5/S10/S20（亿元）与 Acc=A3/A20，给一票否决理由与 A/B/C/D 分级；C 只观察、D 不推荐 |
+| `/flow <代码>` | 主力资金 13 关卡：算 S3/S5/S10/S20（亿元）与 Acc=A3/A20，给一票否决理由与 A/B/C/D 分级；C 只观察、D 不推荐；固定附「不构成投资建议」 |
+| `/notice <代码>` | 公司公告列表（按**发布时间**倒序）；`/notice nos1225686083` 拉全文（默认截断 8000 字） |
 | 保存产物被拒 | 越界写回 `path_denied`、敏感路径回 `sensitive_path`，状态栏与对话流都会显示原因（不静默） |
 
 ## 配置
@@ -211,6 +212,16 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 
 🔴 这是**按文档规则算出来的口径**，不是投资建议；UI 必须把否决理由逐条展示（当前实测万华 600309 就是 2 条否决：S5<0 与 S20<0 且 S3>0）。
 
+### 公告（`data.announcement`）
+
+| 层 | 口径 |
+|---|---|
+| 取数 | `westock notice list <code> --limit N [--type T]` / `notice detail <id>` |
+| 时间 | **只用发布时间**（`time`），`update_time`（抓取/修订）单独保留 —— 混用会把事后解读当发布时点 |
+| 排序 | 按发布时间倒序（不依赖上游顺序）；列表缺条会 warning |
+| 全文 | 按公告 ID 拉全文，默认截断 **8000 字**并标 `truncated`（原文不出本机的下限保护） |
+| 局限 | 上游 `url` 常为空；公告类型码是数字（0=全部），语义映射未做（等场景需要再补） |
+
 ## S1 已通 / 未通（诚实清单）
 
 | 项 | 状态 |
@@ -229,7 +240,8 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | **F4 IPC sender + zod** | ✅ 所有通道走 `ipc/guard`；非法参数/伪造字段被拒并写审计 `ipc.rejected` |
 | **F5 写路径白名单** | ✅ 越界 `path_denied`、软链逃逸拦截、目录对话框视为显式授权并留审计 |
 | **行情快照 `data.quote`**（腾讯双通道 + 数据时效 + 出网白名单） | ✅ 已跑：冒烟真实取数（`westock-cli` 通道，上证指数/万华） |
-| **主力资金 `data.fundflow`**（13 关卡 + 多周期 + 分级） | ✅ 已跑：冒烟真实取数（600309，20 日，2 条否决），`/flow` 端到端 |
+| **主力资金 `data.fundflow`**（13 关卡 + 多周期 + 分级） | ✅ 已跑：冒烟真实取数（600309，20 日，2 条否决），`/flow` 端到端；固定免责声明 |
+| **公告 `data.announcement`**（发布时间口径 + 全文回读） | ✅ 已跑：冒烟 3 条（列表倒序、按 ID 拉全文、`/notice` UI） |
 | **gateway 通道实测** | ✅ 已跑：201 + SSE 三帧，桌面端在 gateway 模式下冒烟 **28/28**（答案「收到」、usage 912/28）；协议差异已用 `gatewayProtocol.ts` 适配 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |

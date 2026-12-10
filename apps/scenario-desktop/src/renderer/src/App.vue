@@ -61,6 +61,12 @@ const COMMANDS: SlashCommand[] = [
     hint: '格式：/flow 600309；算 3/5/10/20 日累计 + Acc，给否决理由与 A/B/C/D 分级',
     insert: '/flow ',
   },
+  {
+    cmd: '/notice',
+    title: '公司公告',
+    hint: '格式：/notice 600309（列表）或 /notice nos1225686083（全文）；时间按发布时间口径',
+    insert: '/notice ',
+  },
 ];
 
 const paletteIndex = ref(0);
@@ -319,7 +325,7 @@ async function send(): Promise<void> {
   }
 
   // 工具类命令直接打工具（kb.index / kb.search / data.quote），不走模型回合
-  if (/^\/(index|search|quote|flow)\b/.test(text)) {
+  if (/^\/(index|search|quote|flow|notice)\b/.test(text)) {
     instruction.value = '';
     await runToolCommand(text);
     return;
@@ -345,6 +351,16 @@ interface FundFlowView {
   summary?: string;
   warnings?: string[];
   gate?: { passed?: boolean; veto?: string[]; grade?: string | null; gradeLabel?: string | null; conclusion?: string };
+  disclaimer?: string;
+}
+
+interface AnnouncementView {
+  mode?: 'list' | 'detail';
+  asOf?: string;
+  count?: number;
+  items?: Array<{ id: string; publishedAt: string; title: string }>;
+  summary?: string;
+  warnings?: string[];
 }
 
 interface QuoteOutputView {
@@ -394,6 +410,35 @@ async function runToolCommand(text: string): Promise<void> {
       return;
     }
 
+    if (text.startsWith('/notice')) {
+      const arg = text.replace(/^\/notice\s*/, '').trim();
+      if (!arg) {
+        push('system', '用法：/notice 600309（列表）｜/notice nos1225686083（全文）');
+        return;
+      }
+      const isId = /^nos\d+$/i.test(arg);
+      push('tool', `→ 调用工具 data.announcement：${arg}`);
+      const res = await window.desktopAPI.tool.run({
+        name: 'data.announcement',
+        input: isId ? { id: arg } : { code: arg },
+      });
+      if (!res.ok) {
+        push('error', `公告查询失败：${res.error ?? '未知原因'}`);
+        return;
+      }
+      const d = res.data as AnnouncementView | undefined;
+      if (!d?.summary) {
+        push('error', '公告返回空结果');
+        return;
+      }
+      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}` });
+      if (d.mode === 'list' && d.items?.length) {
+        for (const it of d.items.slice(0, 8)) push('tool', `${it.publishedAt} · ${it.title}`, { meta: `id ${it.id}` });
+      }
+      if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
+      return;
+    }
+
     if (text.startsWith('/flow')) {
       const code = text.replace(/^\/flow\s*/, '').trim();
       if (!code) {
@@ -416,6 +461,7 @@ async function runToolCommand(text: string): Promise<void> {
         for (const v of d.gate.veto) push('system', `⛔ ${v}`);
       }
       if (d.gate?.grade === 'C' || d.gate?.grade === 'D') push('system', `⚠️ 等级 ${d.gate.gradeLabel ?? d.gate.grade}：只观察，不构成推荐`);
+      push('system', d.disclaimer ?? '以上是规则计算结果，不构成投资建议。');
       if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
       return;
     }
@@ -560,7 +606,7 @@ async function saveDoc(): Promise<void> {
             <pre v-if="m.meta" class="meta">{{ m.meta }}</pre>
           </div>
         </div>
-        <div class="composer">
+        <div class="composer" :data-busy="busy ? '1' : '0'">
           <div v-if="paletteVisible" class="palette">
             <div class="palette-group">命令</div>
             <button

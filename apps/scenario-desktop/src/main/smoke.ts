@@ -408,6 +408,12 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
       // `/quote` 命令端到端：输入框 → Enter → 工具 → 消息流里能看到「数据日」与来源
       const quoteUi = (await win.webContents.executeJavaScript(`(async () => {
+        // 等上一回合结束（busy 时 send() 会静默丢弃输入，别让 UI 断言互相踩）
+        for (let w = 0; w < 60; w += 1) {
+          const c = document.querySelector('.composer');
+          if (!c || c.getAttribute('data-busy') !== '1') break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
         const ta = document.querySelector('.composer textarea');
         if (!ta) return '(no-textarea)';
         ta.focus();
@@ -442,6 +448,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
           gate?: { passed?: boolean; gradeLabel?: string | null; conclusion?: string };
           recent?: Array<{ date: string; mainNetFlowYi: number }>;
           summary?: string;
+          disclaimer?: string;
         };
       };
       const fd = flowRes.data;
@@ -458,8 +465,85 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
           : String(flowRes.error ?? '-').slice(0, 80),
       );
 
+      // 资金流免责声明：规则结论必须自带「不构成投资建议」
+      record(
+        '资金流：口径与免责声明',
+        (String(fd?.summary ?? '').includes('13 关卡') || String(fd?.disclaimer ?? '').length > 0) &&
+          String(fd?.disclaimer ?? '').includes('不构成投资建议'),
+        String(fd?.disclaimer ?? '-').slice(0, 60),
+      );
+
+      // 公告：列表按发布时间倒序 + 可拉全文
+      const noticeRes = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'data.announcement', input: { code: '600309', limit: 3 } })",
+      )) as {
+        ok?: boolean;
+        error?: string;
+        data?: { count?: number; items?: Array<{ id?: string; publishedAt?: string; title?: string }>; summary?: string };
+      };
+      const firstNotice = noticeRes.data?.items?.[0];
+      record(
+        '公告列表（发布时间口径 + 倒序）',
+        noticeRes.ok === true &&
+          Number(noticeRes.data?.count ?? 0) > 0 &&
+          /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(firstNotice?.publishedAt ?? '')) &&
+          String(firstNotice?.title ?? '').length > 0,
+        noticeRes.ok
+          ? `${String(noticeRes.data?.count)} 条 · 最新 ${String(firstNotice?.publishedAt)}`
+          : String(noticeRes.error ?? '-').slice(0, 80),
+      );
+
+      if (firstNotice?.id) {
+        const detailRes = (await win.webContents.executeJavaScript(
+          `window.desktopAPI.tool.run({ name: 'data.announcement', input: { id: ${JSON.stringify(firstNotice.id)} } })`,
+        )) as { ok?: boolean; error?: string; data?: { title?: string; bodyChars?: number; truncated?: boolean } };
+        record(
+          '公告全文（按 ID 回读）',
+          detailRes.ok === true && String(detailRes.data?.title ?? '').length > 0 && Number(detailRes.data?.bodyChars ?? 0) > 0,
+          detailRes.ok ? `${String(detailRes.data?.title).slice(0, 30)} · ${String(detailRes.data?.bodyChars)} 字` : String(detailRes.error ?? '-').slice(0, 60),
+        );
+      }
+
+      // `/notice` 命令端到端：消息流里出现「公告」+ 带时分秒的发布时间
+      const noticeUi = (await win.webContents.executeJavaScript(`(async () => {
+        // 等上一回合结束（busy 时 send() 会静默丢弃输入，别让 UI 断言互相踩）
+        for (let w = 0; w < 60; w += 1) {
+          const c = document.querySelector('.composer');
+          if (!c || c.getAttribute('data-busy') !== '1') break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const ta = document.querySelector('.composer textarea');
+        if (!ta) return '(no-textarea)';
+        ta.focus();
+        ta.value = '/notice 600309';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 80));
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        let last = '';
+        for (let i = 0; i < 160; i += 1) {
+          await new Promise((r) => setTimeout(r, 100));
+          last = document.querySelector('.messages')?.textContent || '';
+          if (/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(last)) return last;
+        }
+        return '(timeout) ' + last;
+      })()`)) as string;
+      const noticeTitleProbe = String(firstNotice?.title ?? '').slice(0, 12);
+      record(
+        '/notice 命令端到端（公告标题 + 发布时间）',
+        noticeUi.includes('公告') &&
+          (noticeTitleProbe.length >= 6 ? noticeUi.includes(noticeTitleProbe) : true) &&
+          /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(noticeUi),
+        (noticeUi.match(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/) ?? ['(无)'])[0],
+      );
+
       // `/flow` 命令端到端：消息流里要出现四周期与等级/结论
       const flowUi = (await win.webContents.executeJavaScript(`(async () => {
+        // 等上一回合结束（busy 时 send() 会静默丢弃输入，别让 UI 断言互相踩）
+        for (let w = 0; w < 60; w += 1) {
+          const c = document.querySelector('.composer');
+          if (!c || c.getAttribute('data-busy') !== '1') break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
         const ta = document.querySelector('.composer textarea');
         if (!ta) return '(no-textarea)';
         ta.focus();
@@ -470,14 +554,17 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         for (let i = 0; i < 80; i += 1) {
           await new Promise((r) => setTimeout(r, 100));
           const text = document.querySelector('.messages')?.textContent || '';
-          if (text.includes('S20')) return text.slice(-260);
+          if (text.includes('S20')) return text;
         }
         return '(timeout)';
       })()`)) as string;
       record(
-        '/flow 命令端到端（四周期 + 结论）',
-        flowUi.includes('S3') && flowUi.includes('S20') && (flowUi.includes('Acc') || flowUi.includes('等级')),
-        flowUi.replace(/\s+/g, ' ').slice(-90),
+        '/flow 命令端到端（四周期 + 免责声明）',
+        flowUi.includes('S3 ') &&
+          flowUi.includes('S20 ') &&
+          flowUi.includes('Acc') &&
+          flowUi.includes('不构成投资建议'),
+        flowUi.replace(/\s+/g, ' ').slice(-110),
       );
     }
 
