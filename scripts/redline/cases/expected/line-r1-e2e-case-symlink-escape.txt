@@ -1,0 +1,9 @@
+exit=1
+errors=1
+warnings=0
+--- stdout ---
+══ 红线违规（error）══
+  [R1] 调试残留(console.log/debug/debugger)
+       apps/kedou-ai-minigram/tests/e2e/cases/r1-symlink.js:1
+       console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');
+✗ 红线扫描未通过（1 error / 0 warning）

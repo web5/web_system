@@ -680,19 +680,28 @@ TestScope: docs/test-scope/blocked.md" $t; t=$((t + 60))
   # 背景：E2E 用例卡（如 apps/kedou-ai-minigram/tests/e2e/cases/B-ledger-e6.js）里的 console.log
   #   是「不可判定」证据注记与汇总输出，属**产品行为**；与 packages/mp-e2e/src/runner.js 白名单同源口径。
   #   行级门没有内联/Micro-exempt 豁免机制，故经拍板走「R1 追加路径白名单」。
-  # 🔴 收窄：白名单由 `apps/*/tests/e2e/cases/*.js` 改为两条显式路径（真实 app 全集）。
-  #   故 ① 的夹具从 apps/admin（仓库中**不存在**的 app）迁到 apps/kedou-ai-minigram（真实 app），
-  #   断言语义不变；apps/admin 这类「不在白名单的 app」改由 ④ 反证（期望 1 error）。
-  # 五条互为正反，缺一不可：
+  # 🔴 收窄：白名单由 `apps/*/tests/e2e/cases/*.js` 改为两条显式路径（`ls -d apps/*/tests/e2e/cases`
+  #   的实际全集 = dachengzi-minigram / kedou-ai-minigram）。
+  #   ⚠️ 判据是「路径是否在两条显式白名单里」，**与 app 是否存在无关**：
+  #      apps/admin 是真实存在的 app（src/ package.json vite.config.ts …），但它**没有**
+  #      tests/e2e/cases 目录，所以它的 e2e 卡路径不在白名单里 → 收窄后要被拦。
+  #      故 ① 的夹具从 apps/admin 迁到 apps/kedou-ai-minigram（后者才是真实 e2e 面），
+  #      断言语义不变；apps/admin 这条旧路径由 ④ 反证钉住（期望 1 error）。
+  # 六条互为正反，缺一不可：
   #   ① 白名单路径 apps/kedou-ai-minigram/tests/e2e/cases/r1-dbg.js → 期望 0 error（白名单真的命中）
   #   ② 只差一层目录 apps/admin/tests/e2e/r1-near-miss.js → 期望 1 error
   #      （最强防漂移：白名单若被写宽成 apps/*/tests/e2e/* 或 apps/*/* 或 *.js，这条立刻翻绿 → 红）
   #   ③ 普通源码 packages/fixture-core/src/r1-dbg.js → 期望 1 error
   #      （证明没有把门整体放宽：非 E2E 用例卡目录的面照样拦）
-  #   ④ 不在白名单的 app：apps/phantom-e2e/tests/e2e/cases/probe.js → 期望 1 error
-  #      （收窄反证：apps/* 通配面已消失，新 app 不再自动继承豁免）
+  #   ④a 真实存在但不在白名单的 app：apps/admin/tests/e2e/cases/r1-dbg.js → 期望 1 error
+  #      （与「被迁走的旧路径」直接对偶：同一路径收窄前 0 error、收窄后 1 error；
+  #        同时钉住「判据是白名单成员资格，不是 app 存在性」这个口径）
+  #   ④b 仓库里不存在的 app 名：apps/phantom-e2e/tests/e2e/cases/probe.js → 期望 1 error
+  #      （新增 app 不再自动继承豁免 —— apps/* 通配面已消失）
   #   ⑤ 路径穿越：归一后 = apps/kedou-ai-minigram/src/audit-evil.js → 期望 1 error
   #      （归一没做时这条会整体命中 cases/*.js 白名单 → 0 error，即 C2 反证要钉住的回归）
+  #   ⑥ 软链穿越（P1）：cases/r1-symlink.js → ../../../../../servers/audit-evil-target.js
+  #      路径字符串在白名单内、真实文件在外 → 期望 1 error（realpath 之前是 0 error）
   # 与 r2fx / ledger timing 同理：写而不提交（files 模式只看工作区文件），
   #   否则既有 commit sha 与全部 diff 场景基线都要跟着变。
   _fx_write apps/kedou-ai-minigram/tests/e2e/cases/r1-dbg.js \
@@ -701,12 +710,26 @@ TestScope: docs/test-scope/blocked.md" $t; t=$((t + 60))
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
   _fx_write packages/fixture-core/src/r1-dbg.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
-  # ④ 收窄反证：app 名不在两条显式白名单里（真实仓库同样没有 apps/phantom-e2e）
+  # ④a 收窄反证（真实存在但不在白名单）：apps/admin 有 app 目录但没有 tests/e2e/cases，
+  #    这条路径在收窄前（apps/*）被豁免、收窄后应被拦 —— 直接对偶被迁走的旧路径
+  _fx_write apps/admin/tests/e2e/cases/r1-dbg.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  # ④b 收窄反证（app 名不存在于仓库）：真实仓库同样没有 apps/phantom-e2e
   _fx_write apps/phantom-e2e/tests/e2e/cases/probe.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
   # ⑤ 穿越反证的目标文件：C2 用 `cases/../../../src/audit-evil.js` 访问它
   _fx_write apps/kedou-ai-minigram/src/audit-evil.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  # ⑥ 软链穿越反证（P1）：白名单目录里的**软链**指向仓内含 console.log 的文件。
+  #    判据比对若只看路径字符串（不 realpath），该软链整体命中 cases/*.js 白名单 → 0 error；
+  #    realpath 归一后落到 servers/audit-evil-target.js（不在白名单）→ 1 error。
+  #    ⚠️ 只对 files / tree 口径成立：diff 模式下软链自身的新增行是「指向目标的路径文本」，
+  #       不含 console.log，本来就没有可判的行（见产物 §P1 的口径澄清）。
+  _fx_write servers/audit-evil-target.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  mkdir -p apps/kedou-ai-minigram/tests/e2e/cases
+  ln -sfn ../../../../../servers/audit-evil-target.js \
+    apps/kedou-ai-minigram/tests/e2e/cases/r1-symlink.js
   # C3 正向对照：两条显式白名单各自有证据，防拼写漏（第 2 条路径 = dachengzi）
   _fx_write apps/kedou-ai-minigram/tests/e2e/cases/probe.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
