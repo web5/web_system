@@ -64,6 +64,22 @@ export const bundleOpenSchema = z
   })
   .strict();
 
+/** 另存新稿：只允许在 bundle 目录里 +1 版；正文由渲染层给（编辑器真源） */
+export const draftNewSchema = z
+  .object({
+    dir: z.string().min(1).max(4096),
+    content: z.string().max(5_000_000, '正文过长（上限 5MB）').optional(),
+    /** 从哪一版复制的（相对路径），用于 manifest 留痕 */
+    seededFrom: z.string().max(200).optional(),
+  })
+  .strict();
+
+export const draftListSchema = z
+  .object({
+    dir: z.string().min(1).max(4096),
+  })
+  .strict();
+
 /** 把 zod 错误压成一行人话（审计与回执都要短） */
 export function describeIssues(error: z.ZodError, max = 3): string {
   return error.issues

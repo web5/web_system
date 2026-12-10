@@ -39,6 +39,8 @@ export function attachCspProbe(win: BrowserWindow): void {
 
 export async function runSmoke(win: BrowserWindow): Promise<void> {
   const checks: Array<{ name: string; ok: boolean; note: string }> = [];
+  /** ①e3 写作链 UI 探针新建的 bundle，最后统一删（自动保存是防抖的，早删会被定时器重建） */
+  let uiProbeDir = '';
   const record = (name: string, ok: boolean, note: string): void => {
     checks.push({ name, ok, note });
     out(`[smoke] ${ok ? 'PASS' : 'FAIL'} ${name} — ${note}`);
@@ -188,6 +190,100 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       bundleEscape.ok === false && bundleEscape.code === 'path_denied',
       `code=${String(bundleEscape.code)}`,
     );
+
+    // ①e2 多稿（写作链增强，离线可验）：另存新稿只加版本、不覆盖旧稿，manifest 记来源
+    const bundleDir = String(bundleNew.dir ?? '');
+    const draftRes = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.draftNew({ dir: ${JSON.stringify(bundleDir)}, content: '# 第二稿\\n\\n净息差 1.83%，同比 -12bp。', seededFrom: '04-article/draft-v1.md' })`,
+    )) as { ok?: boolean; path?: string; version?: number; error?: string };
+    record(
+      '多稿：另存新稿（v1→v2，不覆盖旧稿）',
+      draftRes.ok === true && draftRes.version === 2 && String(draftRes.path ?? '').endsWith('/04-article/draft-v2.md'),
+      draftRes.ok ? `v${String(draftRes.version)} · ${String(draftRes.path).slice(-42)}` : String(draftRes.error ?? '-').slice(0, 60),
+    );
+
+    const draftsRes = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.draftList({ dir: ${JSON.stringify(bundleDir)} })`,
+    )) as { ok?: boolean; drafts?: Array<{ version: number; name: string }> };
+    const draftVersions = (draftsRes.drafts ?? []).map((d) => d.version);
+    record(
+      '多稿：稿列表升序且含 v1/v2',
+      draftsRes.ok === true && draftVersions.join(',') === '1,2',
+      (draftsRes.drafts ?? []).map((d) => d.name).join(' / ') || '(空)',
+    );
+
+    let manifestOk = false;
+    let manifestNote = '';
+    try {
+      const manifest = JSON.parse(await readFile(path.join(bundleDir, 'manifest.json'), 'utf-8')) as {
+        files?: string[];
+        revisions?: Array<{ file: string; seeded_from?: string }>;
+      };
+      manifestOk =
+        (manifest.files ?? []).includes('04-article/draft-v2.md') &&
+        (manifest.revisions ?? []).some(
+          (r) => r.file === '04-article/draft-v2.md' && r.seeded_from === '04-article/draft-v1.md',
+        );
+      manifestNote = `files=${(manifest.files ?? []).length} · revisions=${(manifest.revisions ?? []).length}`;
+    } catch (err) {
+      manifestNote = (err as Error).message;
+    }
+    record('多稿：manifest 登记新稿并记下来源稿', manifestOk, manifestNote);
+
+    const draftEscape = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.doc.draftNew({ dir: ${JSON.stringify('/tmp/scenario-draft-escape')}, content: 'x' })`,
+    )) as { ok?: boolean; code?: string };
+    record(
+      '多稿：越界目录被拒（path_denied）',
+      draftEscape.ok === false && draftEscape.code === 'path_denied',
+      `code=${String(draftEscape.code)}`,
+    );
+
+    // ①e3 写作链按钮端到端（离线）：新建文章 → 事实核查 → 插入核查 → 文风画像
+    const uiProbe = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const ta = document.querySelector('.composer textarea');
+      if (!ta) return { ok: false, why: 'no-textarea' };
+      ta.focus();
+      ta.value = '冒烟核查文章';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(60);
+      document.querySelector('[data-action="new-article"]')?.click();
+      let path = '';
+      for (let i = 0; i < 80; i += 1) {
+        await sleep(100);
+        path = document.querySelector('.pane-head .filepath')?.textContent?.trim() || '';
+        if (path) break;
+      }
+      if (!path) return { ok: false, why: 'no-bundle-path' };
+      document.querySelector('[data-action="factcheck"]')?.click();
+      await sleep(120);
+      const fc = document.querySelector('.factcheck-bar .fc-summary')?.textContent || '';
+      document.querySelector('[data-action="insert-factcheck"]')?.click();
+      await sleep(250);
+      const editorText = document.querySelector('.ProseMirror')?.textContent || '';
+      document.querySelector('[data-action="style"]')?.click();
+      await sleep(120);
+      const msgs = document.querySelector('.messages')?.textContent || '';
+      return {
+        ok: true,
+        path,
+        fc,
+        inserted: editorText.includes('事实核查（自动生成）'),
+        styleHint: msgs.includes('样本不足'),
+      };
+    })()`)) as { ok?: boolean; path?: string; fc?: string; inserted?: boolean; styleHint?: boolean; why?: string };
+    record(
+      '写作链按钮端到端（新建 → 事实核查 → 插入 → 文风画像）',
+      uiProbe.ok === true &&
+        String(uiProbe.fc ?? '').includes('没有可核查的论断') &&
+        uiProbe.inserted === true &&
+        uiProbe.styleHint === true,
+      uiProbe.ok
+        ? `核查=${String(uiProbe.fc).slice(0, 34)} · 插入=${String(uiProbe.inserted)} · 文风提示=${String(uiProbe.styleHint)}`
+        : String(uiProbe.why),
+    );
+    if (uiProbe.path) uiProbeDir = uiProbe.path.split('/04-article/')[0] ?? '';
 
     // 清理冒烟产物（保留用户自己的产物）
     if (bundleNew.dir) await rm(String(bundleNew.dir), { recursive: true, force: true });
@@ -650,6 +746,82 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
           flowUi.includes('不构成投资建议'),
         flowUi.replace(/\s+/g, ' ').slice(-110),
       );
+
+      // 龙虎榜：002268 近期上过榜（12-08/09），但换成其它时点可能未上榜 —— 断言只认口径，不赌具体榜单
+      const dragonRes = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'data.dragon', input: { code: '002268' } })",
+      )) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          listed?: boolean;
+          recordCount?: number;
+          records?: Array<{ date?: string; netBuyYi?: number; reason?: string }>;
+          warnings?: string[];
+          disclaimer?: string;
+        };
+      };
+      const dragon = dragonRes.data;
+      const firstDragon = dragon?.records?.[0];
+      const dragonDates = new Map<string, number>();
+      for (const r of dragon?.records ?? []) {
+        const d = String(r.date ?? '');
+        if (d) dragonDates.set(d, (dragonDates.get(d) ?? 0) + 1);
+      }
+      const dragonMultiReason = [...dragonDates.values()].some((n) => n > 1);
+      record(
+        '龙虎榜（真实取数 + 未上榜也是正常结果）',
+        dragonRes.ok === true &&
+          typeof dragon?.listed === 'boolean' &&
+          typeof dragon?.recordCount === 'number' &&
+          (dragon?.listed === false ||
+            (typeof firstDragon?.netBuyYi === 'number' && /^\d{4}-\d{2}-\d{2}$/.test(String(firstDragon?.date ?? '')))),
+        dragonRes.ok
+          ? `${dragon?.listed ? `${String(dragon.recordCount)} 条` : '未上榜'} · ${String(firstDragon?.netBuyYi ?? '-')} 亿 · ${String(firstDragon?.reason ?? '-').slice(0, 20)}`
+          : String(dragonRes.error ?? '-').slice(0, 80),
+      );
+      record(
+        '龙虎榜：同日多原因显式标注「不可相加」',
+        !dragonMultiReason || (dragon?.warnings ?? []).some((w) => w.includes('不可相加')),
+        dragonMultiReason ? (dragon?.warnings ?? []).join('；').slice(0, 50) : '本次无同日多记录（规则不适用）',
+      );
+      record(
+        '龙虎榜：免责声明（席位≠特定主体）',
+        String(dragon?.disclaimer ?? '').includes('不构成投资建议'),
+        String(dragon?.disclaimer ?? '-').slice(0, 40),
+      );
+
+      // 研报：600519 是常年有研报的标的，断言结构（机构/日期/标题）而不是具体篇数
+      const researchRes = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'data.research', input: { code: '600519', limit: 3 } })",
+      )) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          count?: number;
+          items?: Array<{ id?: string; title?: string; institution?: string; publishedAt?: string; rating?: string }>;
+          warnings?: string[];
+          disclaimer?: string;
+        };
+      };
+      const res0 = researchRes.data?.items?.[0];
+      record(
+        '研报列表（机构/日期/评级 + 按请求条数裁剪）',
+        researchRes.ok === true &&
+          Number(researchRes.data?.count ?? 0) > 0 &&
+          Number(researchRes.data?.count ?? 0) <= 3 &&
+          String(res0?.title ?? '').length > 0 &&
+          /^\d{4}-\d{2}-\d{2}$/.test(String(res0?.publishedAt ?? '')) &&
+          String(res0?.institution ?? '').length > 0,
+        researchRes.ok
+          ? `${String(researchRes.data?.count)} 篇 · ${String(res0?.institution)} · ${String(res0?.publishedAt)} · ${String(res0?.title ?? '').slice(0, 24)}`
+          : String(researchRes.error ?? '-').slice(0, 80),
+      );
+      record(
+        '研报：评级是卖方观点的免责声明',
+        String(researchRes.data?.disclaimer ?? '').includes('不构成投资建议'),
+        String(researchRes.data?.disclaimer ?? '-').slice(0, 40),
+      );
     }
 
     // ⑧ CSP（F2）：先看加载期有没有违规，再做「策略真的在拦」的探针
@@ -697,6 +869,11 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       typeof live.sandboxed === 'boolean' && groups.length >= 8,
       `sandbox=${live.sandboxed} · provider=${live.provider}${live.model ? '/' + live.model : ''}`,
     );
+    // 冒烟产物最后统一清理：等自动保存（800ms 防抖）先落一次盘，再删
+    if (uiProbeDir) {
+      await new Promise((r) => setTimeout(r, 1200));
+      if (uiProbeDir.startsWith(artifactsDir())) await rm(uiProbeDir, { recursive: true, force: true });
+    }
   } catch (err) {
     record('冒烟执行异常', false, (err as Error).message);
   }

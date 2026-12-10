@@ -2,12 +2,14 @@ import { createToolRegistry, type ToolResult } from '@scenario/core';
 import { appendAudit } from '../audit';
 import type { RiskLevel, ToolRunResponse } from '../../shared/types';
 import { dataAnnouncementTool } from './dataAnnouncement';
+import { dataDragonTool } from './dataDragon';
 import { dataFundFlowTool } from './dataFundFlow';
 import { dataQuoteTool } from './dataQuote';
+import { dataResearchTool } from './dataResearch';
 import { fileReadTool } from './fileRead';
 import { kbIndexTool, kbSearchTool, kbStatsTool } from './kb';
 
-/** 已注册的本地工具。M1 追加：data.fundflow / office.parse_docx / pdf.extract */
+/** 已注册的本地工具。M1 追加：office.parse_docx / pdf.extract */
 export const tools = createToolRegistry([
   fileReadTool,
   kbIndexTool,
@@ -16,6 +18,8 @@ export const tools = createToolRegistry([
   dataQuoteTool,
   dataFundFlowTool,
   dataAnnouncementTool,
+  dataDragonTool,
+  dataResearchTool,
 ]);
 
 export interface PendingApproval {

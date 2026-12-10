@@ -1,4 +1,4 @@
-# 场景舱 ScenarioDesk · 桌面端（S1 收尾：壳 + 模型通道 + 本地索引 + 安全基线）
+# 场景舱 ScenarioDesk · 桌面端（S2：数据 / 通道 / 写作链）
 
 > 迁移来源：`~/workspace/artifact-collab-desktop`（12 文件映射见任务目录 `06-M0-能力盘点与迁移映射.md` §5）
 > 分支：`feat/scenario-desk-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
@@ -13,11 +13,11 @@ apps/scenario-desktop/
 │   ├── aiBridge.ts             # 模型 SSE 通道 + 本地工具回合
 │   ├── config.ts               # ~/.scenariodesk/config.json + env（含 indexRoots / writeRoots）
 │   ├── audit.ts                # 只 append 的审计流水（无哈希链）
-│   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1，当前 23 项）
+│   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1，离线 34 项 / +网络 48 / +真模型 50）
 │   ├── ipc/                    # F4：senderPolicy（来源）+ schemas（zod）+ guard（唯一入口）
 │   ├── safety/                 # paths（敏感/排除）+ writeGuard（F5 写白名单）+ netGuard（出网白名单）
 │   ├── indexer/                # 本地索引：db（node:sqlite + FTS5）/ scan / search
-│   └── tools/                  # 工具注册 + 风险门禁 + file.read / kb.* / data.quote
+│   └── tools/                  # 工具注册 + 风险门禁 + file.read / kb.* / data.{quote,fundflow,announcement,dragon,research}
 ├── src/preload/index.ts        # contextBridge 白名单方法组
 ├── src/shared/types.ts         # 三进程共享契约
 └── src/renderer/               # 场景工作区（对话流 + 产物区）
@@ -35,9 +35,9 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（28 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告真实取数（37 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（39 项，TokenHub）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（34 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（48 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（50 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 ```
@@ -137,7 +137,7 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 
 | 动作 | 行为 |
 |---|---|
-| 输入框打 `/` | 弹出命令面板：**命令**（`/read` `/index` `/search`）+ **已注册工具**（`file.read` / `kb.*` · risk）。↑↓ 选择、Enter/**空格** 采纳、Esc 清空 |
+| 输入框打 `/` | 弹出命令面板：**命令**（`/read` `/index` `/search` `/quote` `/flow` `/notice` `/dragon` `/report`）+ **已注册工具**（`file.read` / `kb.*` / `data.*` · risk）。↑↓ 选择、Enter/**空格** 采纳、Esc 清空 |
 | 采纳 `/read` | 直接弹系统文件选择（不再让你多按一次回车）；取消会明确回一句「已取消选择文件」 |
 | `打开文本` | 选文件 → 全文进产物区；**完整路径显示在产物区标题栏，带「复制路径」按钮** |
 | `/read`（不带路径） | 弹系统文件选择，选完自动发起一次读取回合 |
@@ -151,6 +151,8 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | `/quote <代码>` | 行情快照：`/quote 600309`、`/quote sh000001`（指数必须带前缀）、可逗号批量；结果带**来源 / 数据日 / as_of**，非今日会显式提示 |
 | `/flow <代码>` | 主力资金 13 关卡：算 S3/S5/S10/S20（亿元）与 Acc=A3/A20，给一票否决理由与 A/B/C/D 分级；C 只观察、D 不推荐；固定附「不构成投资建议」 |
 | `/notice <代码>` | 公司公告列表（按**发布时间**倒序）；`/notice nos1225686083` 拉全文（默认截断 8000 字） |
+| `/dragon <代码>` | 个股龙虎榜（`/dragon 002268`，可加 `--date 2026-12-09`）：上榜日/原因/单条净买额 + 营业部明细聚合；**未上榜是正常结果** |
+| `/report <代码｜ID>` | 研报列表（`/report 600519`）或研报全文（`/report res849297670589`）；机构从标题【】前缀抽出，评级是卖方观点 |
 | 保存产物被拒 | 越界写回 `path_denied`、敏感路径回 `sensitive_path`，状态栏与对话流都会显示原因（不静默） |
 
 ## 配置
@@ -222,14 +224,36 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | 全文 | 按公告 ID 拉全文，默认截断 **8000 字**并标 `truncated`（原文不出本机的下限保护） |
 | 局限 | 上游 `url` 常为空；公告类型码是数字（0=全部），语义映射未做（等场景需要再补） |
 
+### 龙虎榜（`data.dragon`）
+
+| 层 | 口径 |
+|---|---|
+| 取数 | `westock fund lhb <code> [--date D ｜ --start … --end …]`（腾讯自选股，单位**元**） |
+| 不可相加 | 同一天可能因「日涨幅偏离 7%」「连续三日累计偏离 20%」各出一条记录 —— **每条独立展示，不求和**，UI/warnings 明说 |
+| 席位 | 明细先去重（同一席位在买入榜/卖出榜各出现一次），再按席位聚合买/卖；「机构专用」「深股通专用」是**通道席位名**，不等于某家机构 |
+| 空结果 | 区间内未上榜 → `listed=false` 的正常结果，不是取数失败 |
+| 免责 | 交易所盘后披露口径；席位≠特定主体，不构成投资建议 |
+
+### 研报（`data.research`）
+
+| 层 | 口径 |
+|---|---|
+| 取数 | `westock report list <code> --limit N` / `report detail <id>` |
+| 上游坑 | 「共 9999 条」是占位值、返回条数比 `--limit` 多 1 → 对外只报**收到的条数**，多出的裁剪并 warning |
+| 机构 | 标题的【机构】前缀抽成 `institution`，**原标题保留**（可搜原文）；评级 `tzpj` 原样透出 |
+| 全文 | 按 ID 拉正文，默认截断 8000 字（与公告同口径） |
+| 免责 | 评级是卖方机构观点，不代表本产品判断 |
+
 ### 写作链：产物 bundle + 文章模板 + 引用回填（S2）
 
 产物区不再是占位文档。点「新建文章」会在**可写白名单目录**里落一个 bundle：
 
 ```
 ~/.scenariodesk/artifacts/<YYYY-MM-DD>-<任务slug>-<HHmm>/
-├── manifest.json                 # bundle_id / task / created_at / model / files / sources / compliance
-└── 04-article/draft-v1.md        # 文章骨架（可编辑，保存回到这里）
+├── manifest.json                 # bundle_id / task / created_at / model / files / sources / revisions / compliance
+└── 04-article/
+    ├── draft-v1.md               # 文章骨架（可编辑，保存回到这里）
+    └── draft-v2.md               # 「另存新稿」= 稿号 +1，旧稿保留（manifest.revisions 记 seeded_from）
 ```
 
 模板照着 `12` 七步循环的「判断 → 交付」段生成，五节固定：
@@ -248,11 +272,24 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 
 安全：bundle 建在 F5 写白名单内（`writeRoots`）；`doc:bundleOpen` 只允许读该目录内的 `.md`（越界回 `path_denied`）。
 
+**多稿**（`packages/scenario-core/src/drafts.ts`）：顶栏「另存新稿」只做 +1 版、永不覆盖；
+产物下拉始终打开**最新一稿**，旁边的稿下拉可切回任意历史版本。稿号不补空号（v1/v3 → 下一版是 v4），
+manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「重写」还是「续写」。
+
+**事实核查**（`factcheck.ts`）：点「事实核查」把正文里的**论断句**逐条映射回产物区里的证据块
+（`插入到文章` 落的 blockquote 自带来源/as_of/引用坐标）。判定只看机械证据：
+数字对得上（含 %/bp/亿/万/元 单位换算与 2% 舍入容差）或关键词重叠达标 → `有来源/弱支撑/无来源`。
+结果可一键「插入核查结果」写成一节。🔴 覆盖率低是提醒补证据，不是判文章错；「有来源」不等于论断正确。
+
+**文风画像**（`style.ts`）：点「文风画像」从当前正文量出句均长度/短句占比/人称/数字密度/高频词/段首习惯，
+生成一组**可注入的写作约束**（明确写「不许照抄原句」）；开启后下一条 AI 指令自动带上（工具命令不受影响）。
+样本 < 120 字或全是模板占位行时不给画像。
+
 ## S1 已通 / 未通（诚实清单）
 
 | 项 | 状态 |
 |---|---|
-| 三进程起窗 + contextBridge 方法组 | ✅ 已跑：preview 与 dev 两种模式，冒烟 23/23（含真模型时 25/25） |
+| 三进程起窗 + contextBridge 方法组 | ✅ 已跑：preview 与 dev 两种模式，冒烟离线 **34/34**、带真模型 **50/50** |
 | `sandbox:true` | ✅ 实测可开（07 §3.2），前提是 preload 编译为 CJS |
 | 本地工具 `file.read`（敏感/越界/二进制/截断四道闸） | ✅ 已跑 |
 | 「一句话 → 一次工具 → 一条回复」 | ✅ 规则触发的本地回合（模型 tool_call 在 M1） |
@@ -269,6 +306,10 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | **主力资金 `data.fundflow`**（13 关卡 + 多周期 + 分级） | ✅ 已跑：冒烟真实取数（600309，20 日，2 条否决），`/flow` 端到端；固定免责声明 |
 | **公告 `data.announcement`**（发布时间口径 + 全文回读） | ✅ 已跑：冒烟 3 条（列表倒序、按 ID 拉全文、`/notice` UI） |
 | **写作链：产物 bundle + 文章模板 + 引用回填** | ✅ 已跑：冒烟 5 条（新建模板/manifest、列表、保存走 F5、越界读拒绝、证据插入带来源与 as_of） |
+| **多稿（draft-v2/v3…）** | ✅ 已跑：冒烟 4 条（另存 +1 版不覆盖、稿列表升序、manifest 记来源稿、越界目录拒绝） |
+| **事实核查 + 文风画像** | ✅ 已跑：单测 24 条 + 冒烟 1 条 UI 端到端（新建 → 核查 → 插入 → 文风） |
+| **龙虎榜 `data.dragon`** | ✅ 已跑：冒烟 3 条（真实取数、同日多原因「不可相加」、免责）；`/dragon` 命令 |
+| **研报 `data.research`** | ✅ 已跑：冒烟 2 条（列表机构/日期/评级、卖方观点免责）；`/report` 命令 |
 | **gateway 通道实测** | ✅ 已跑：201 + SSE 三帧，桌面端在 gateway 模式下冒烟 **28/28**（答案「收到」、usage 912/28）；协议差异已用 `gatewayProtocol.ts` 适配 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |

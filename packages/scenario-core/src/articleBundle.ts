@@ -10,7 +10,7 @@
 
 export interface EvidenceInput {
   /** 数据类别：行情 / 资金流 / 公告 / 检索 */
-  kind: 'quote' | 'fundflow' | 'announcement' | 'search' | 'note';
+  kind: 'quote' | 'fundflow' | 'announcement' | 'dragon' | 'research' | 'search' | 'note';
   /** 一行摘要（工具返回的 summary 首行） */
   summary: string;
   /** 数据来源（人话，如「腾讯自选股(westock)」） */
@@ -58,6 +58,8 @@ const KIND_LABEL: Record<EvidenceInput['kind'], string> = {
   quote: '行情',
   fundflow: '主力资金',
   announcement: '公告',
+  dragon: '龙虎榜',
+  research: '研报',
   search: '检索',
   note: '笔记',
 };
@@ -212,6 +214,32 @@ export function evidenceFromToolResult(
       source: String(d['sourceLabel'] ?? '腾讯自选股'),
       asOf: String(d['asOf'] ?? asOf),
       ...(typeof first?.['publishedAt'] === 'string' ? { dataTime: first['publishedAt'] } : {}),
+    };
+  }
+  if (name === 'data.dragon') {
+    const records = Array.isArray(d['records']) ? (d['records'] as Array<Record<string, unknown>>) : [];
+    const first = records[0];
+    return {
+      kind: 'dragon',
+      summary: d['listed'] === false ? `${summary}（未上榜）` : summary,
+      source: String(d['sourceLabel'] ?? '腾讯自选股'),
+      asOf: String(d['asOf'] ?? asOf),
+      ...(typeof first?.['date'] === 'string' ? { dataTime: first['date'] } : {}),
+    };
+  }
+  if (name === 'data.research') {
+    const dataTime =
+      typeof d['latestPublishedAt'] === 'string'
+        ? d['latestPublishedAt']
+        : typeof d['publishedAt'] === 'string'
+          ? d['publishedAt']
+          : undefined;
+    return {
+      kind: 'research',
+      summary,
+      source: String(d['sourceLabel'] ?? '腾讯自选股'),
+      asOf: String(d['asOf'] ?? asOf),
+      ...(dataTime ? { dataTime } : {}),
     };
   }
   if (name === 'kb.search') {

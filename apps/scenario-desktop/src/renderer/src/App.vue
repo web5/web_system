@@ -5,7 +5,20 @@ import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
 import * as Y from 'yjs';
 import { AgentState, reducer, type AgentEvent } from '@collab/core';
-import { docJsonToMarkdown, evidenceFromToolResult, evidenceToHtml, type EvidenceInput } from '@scenario/core';
+import {
+  analyzeStyle,
+  composeWithStyle,
+  docJsonToMarkdown,
+  evidenceFromToolResult,
+  evidenceToHtml,
+  factcheckMarkdown,
+  formatDraftLine,
+  formatFactcheckMarkdown,
+  formatStyleSummary,
+  type EvidenceInput,
+  type FactcheckResult,
+  type StyleProfile,
+} from '@scenario/core';
 import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
 
 interface ChatMessage {
@@ -69,6 +82,18 @@ const COMMANDS: SlashCommand[] = [
     title: '公司公告',
     hint: '格式：/notice 600309（列表）或 /notice nos1225686083（全文）；时间按发布时间口径',
     insert: '/notice ',
+  },
+  {
+    cmd: '/dragon',
+    title: '龙虎榜',
+    hint: '格式：/dragon 002268；可加 --date 2026-12-09。同日多原因不可相加，未上榜是正常结果',
+    insert: '/dragon ',
+  },
+  {
+    cmd: '/report',
+    title: '研报列表 / 全文',
+    hint: '格式：/report 600519（列表）或 /report res849297670589（全文）；评级是卖方观点',
+    insert: '/report ',
   },
 ];
 
@@ -171,6 +196,13 @@ const currentFilePath = ref<string | null>(null);
 /** 产物 bundle 列表（写作链） */
 const bundles = ref<Array<{ name: string; dir: string; path: string; mtime: string; size: number }>>([]);
 const currentBundle = ref<string | null>(null);
+/** 当前 bundle 的所有稿（升序）；多稿是写作链「可回退」的最小实现 */
+const currentDrafts = ref<Array<{ name: string; version: number; path: string; mtime: string; size: number }>>([]);
+const currentDraftVersion = ref<number | null>(null);
+/** 最近一次事实核查结果（面板展示 + 可插入文章） */
+const factcheckResult = ref<FactcheckResult | null>(null);
+/** 文风画像（有值时，AI 回合会注入文风约束） */
+const styleProfile = ref<StyleProfile | null>(null);
 /** 自动保存状态（标题栏可见，别让人猜内容有没有落盘） */
 const autosaveAt = ref<string | null>(null);
 const autosaveError = ref<string | null>(null);
@@ -185,6 +217,8 @@ let assistantId: number | null = null;
 let reasoningId: number | null = null;
 
 const currentPack = computed(() => packs.value.find((p) => p.active));
+/** 产物下拉的选中值按 bundle 目录匹配（当前可能停在 v2，而下拉选项是 v1 的路径） */
+const currentBundleSelectValue = computed(() => bundles.value.find((b) => b.dir === currentBundle.value)?.path ?? '');
 
 function push(role: ChatMessage['role'], text: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   const msg: ChatMessage = { id: ++seq, role, text, ...extra };
@@ -347,8 +381,8 @@ async function send(): Promise<void> {
     return;
   }
 
-  // 工具类命令直接打工具（kb.index / kb.search / data.quote），不走模型回合
-  if (/^\/(index|search|quote|flow|notice)\b/.test(text)) {
+  // 工具类命令直接打工具（kb.index / kb.search / data.*），不走模型回合
+  if (/^\/(index|search|quote|flow|notice|dragon|report)\b/.test(text)) {
     instruction.value = '';
     await runToolCommand(text);
     return;
@@ -394,6 +428,33 @@ interface QuoteOutputView {
   summary?: string;
   warnings?: string[];
   quotes?: Array<{ code: string; name: string; price: number | null; changePct: number | null }>;
+}
+
+interface DragonView {
+  asOf?: string;
+  listed?: boolean;
+  recordCount?: number;
+  records?: Array<{ date: string; netBuyYi: number; reason: string; close?: number | null }>;
+  seats?: Array<{ name: string; buyYi: number; sellYi: number; appearances: number }>;
+  warnings?: string[];
+  summary?: string;
+  disclaimer?: string;
+}
+
+interface ResearchView {
+  mode?: 'list' | 'detail';
+  asOf?: string;
+  count?: number;
+  totalReported?: number | null;
+  items?: Array<{ id: string; title: string; institution: string; publishedAt: string; rating: string; typeStr: string }>;
+  title?: string;
+  publishedAt?: string | null;
+  institution?: string;
+  bodyChars?: number;
+  truncated?: boolean;
+  warnings?: string[];
+  summary?: string;
+  disclaimer?: string;
 }
 
 /** `/index` `/search` `/quote`：直接调用已注册工具，结果按可复制路径 / 引用坐标 / 数据时效渲染 */
@@ -459,6 +520,81 @@ async function runToolCommand(text: string): Promise<void> {
       if (d.mode === 'list' && d.items?.length) {
         for (const it of d.items.slice(0, 8)) push('tool', `${it.publishedAt} · ${it.title}`, { meta: `id ${it.id}` });
       }
+      if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
+      return;
+    }
+
+    if (text.startsWith('/dragon')) {
+      const arg = text.replace(/^\/dragon\s*/, '').trim();
+      if (!arg) {
+        push('system', '用法：/dragon 002268（可加 --date 2026-12-09）');
+        return;
+      }
+      const parts = arg.split(/\s+/);
+      const code = parts[0] ?? '';
+      const dateIdx = parts.indexOf('--date');
+      const date = dateIdx >= 0 ? parts[dateIdx + 1] : undefined;
+      push('tool', `→ 调用工具 data.dragon：${code}${date ? ` @ ${date}` : ''}`);
+      const res = await window.desktopAPI.tool.run({
+        name: 'data.dragon',
+        input: { code, ...(date ? { date } : {}) },
+      });
+      if (!res.ok) {
+        push('error', `龙虎榜失败：${res.error ?? '未知原因'}`);
+        return;
+      }
+      const d = res.data as DragonView | undefined;
+      if (!d?.summary) {
+        push('error', '龙虎榜返回空结果');
+        return;
+      }
+      const dragonEv = evidenceFromToolResult('data.dragon', res.data, res.as_of ?? '');
+      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}`, ...(dragonEv ? { evidence: dragonEv } : {}) });
+      if (d.listed === false) push('system', '区间内未上龙虎榜：这是正常结果（没触发上榜条件），不是取数失败');
+      for (const s of (d.seats ?? []).slice(0, 5)) {
+        push('tool', `${s.name}：买 ${s.buyYi} 亿 / 卖 ${s.sellYi} 亿（上榜 ${s.appearances} 次）`);
+      }
+      push('system', d.disclaimer ?? '龙虎榜为交易所披露口径，不构成投资建议。');
+      if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
+      return;
+    }
+
+    if (text.startsWith('/report')) {
+      const arg = text.replace(/^\/report\s*/, '').trim();
+      if (!arg) {
+        push('system', '用法：/report 600519（列表）｜/report res849297670589（全文）');
+        return;
+      }
+      const isId = /^res\d+$/i.test(arg);
+      push('tool', `→ 调用工具 data.research：${arg}`);
+      const res = await window.desktopAPI.tool.run({
+        name: 'data.research',
+        input: isId ? { id: arg } : { code: arg },
+      });
+      if (!res.ok) {
+        push('error', `研报查询失败：${res.error ?? '未知原因'}`);
+        return;
+      }
+      const d = res.data as ResearchView | undefined;
+      if (!d?.summary) {
+        push('error', '研报返回空结果');
+        return;
+      }
+      const researchEv = evidenceFromToolResult('data.research', res.data, res.as_of ?? '');
+      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}`, ...(researchEv ? { evidence: researchEv } : {}) });
+      if (d.mode === 'list') {
+        for (const it of (d.items ?? []).slice(0, 8)) {
+          push('tool', `${it.publishedAt || '未知日期'} · ${it.institution || '机构未知'}${it.rating ? ` · ${it.rating}` : ''}\n${it.title}`, {
+            meta: `id ${it.id}`,
+          });
+        }
+      } else {
+        push(
+          'system',
+          `正文 ${d.bodyChars ?? 0} 字${d.truncated ? `（已截断到 ${(d.summary ?? '').length} 字级别，需要完整段落可以按 ID 再取）` : ''}`,
+        );
+      }
+      push('system', d.disclaimer ?? '研报评级是卖方观点，不构成投资建议。');
       if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
       return;
     }
@@ -557,8 +693,11 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
   reasoningId = null;
   busy.value = true;
   dispatch({ type: 'AI_SUBMIT' });
+  // 文风注入：只在 AI 回合加约束；工具命令走 runToolCommand，不经过这里
+  const instruction = styleProfile.value ? composeWithStyle(text, styleProfile.value) : text;
+  if (styleProfile.value) push('system', `文风注入：开（${styleProfile.value.avgSentenceChars} 字/句为基准）`);
   await window.desktopAPI.ai.run({
-    instruction: text,
+    instruction,
     docSnapshot: editor.value?.getText() ?? '',
     ...(currentPack.value ? { packId: currentPack.value.id } : {}),
   });
@@ -640,13 +779,15 @@ async function newArticle(): Promise<void> {
   }, 0);
   currentFilePath.value = res.path;
   currentBundle.value = res.dir ?? null;
+  currentDraftVersion.value = versionOfPath(res.path);
+  await refreshDrafts();
   status.value = `新建产物：${res.dir ?? res.path}`;
   push('system', `已新建产物 bundle：${res.dir ?? ''}（草稿 ${res.path}）`);
   await refreshBundles();
 }
 
-/** 打开已有 bundle 的草稿 */
-async function openBundle(path: string): Promise<void> {
+/** 打开某稿；preferLatest=true 时若该 bundle 有更新版本则自动跳到最新（点「产物」下拉时的默认行为） */
+async function openBundle(path: string, preferLatest = true): Promise<void> {
   const res = await window.desktopAPI.doc.bundleOpen({ path });
   if (!res.ok || res.content === undefined) {
     push('error', `打开产物失败：${res.error ?? '未知原因'}`);
@@ -659,7 +800,110 @@ async function openBundle(path: string): Promise<void> {
   }, 0);
   currentFilePath.value = res.path ?? null;
   currentBundle.value = res.path ? res.path.split('/04-article/')[0] : null;
-  status.value = `已载入产物：${res.path ?? ''}`;
+  currentDraftVersion.value = versionOfPath(res.path ?? null);
+  await refreshDrafts();
+  const latest = currentDrafts.value[currentDrafts.value.length - 1];
+  if (preferLatest && latest && latest.path !== res.path) {
+    await openBundle(latest.path, false);
+    return;
+  }
+  status.value = `已载入产物：${res.path ?? ''}${currentDraftVersion.value ? `（v${currentDraftVersion.value}）` : ''}`;
+}
+
+/** `…/04-article/draft-v2.md` → 2 */
+function versionOfPath(p: string | null): number | null {
+  const m = /draft-v(\d+)\.md$/i.exec(p ?? '');
+  return m ? Number(m[1]) : null;
+}
+
+/** 刷新当前 bundle 的稿列表（没有 bundle 就清空，不显示上一篇文章的稿） */
+async function refreshDrafts(dir = currentBundle.value): Promise<void> {
+  if (!dir) {
+    currentDrafts.value = [];
+    return;
+  }
+  try {
+    const res = await window.desktopAPI.doc.draftList({ dir });
+    currentDrafts.value = res.ok && res.drafts ? res.drafts : [];
+  } catch {
+    currentDrafts.value = [];
+  }
+}
+
+/**
+ * 另存新稿：先把当前编辑内容落盘（否则新稿会拿到上一次自动保存的旧内容），
+ * 再让主进程 +1 版。稿号只增，旧稿不动。
+ */
+async function newDraftVersion(): Promise<void> {
+  const dir = currentBundle.value;
+  if (!dir) {
+    push('system', '当前内容还不是产物 bundle：先点「新建文章」，再从那里另存新稿');
+    return;
+  }
+  await autosaveNow();
+  const seeded = currentFilePath.value?.includes('/04-article/')
+    ? currentFilePath.value.split('/04-article/')[1]
+    : undefined;
+  const res = await window.desktopAPI.doc.draftNew({
+    dir,
+    content: currentMarkdown(),
+    ...(seeded ? { seededFrom: `04-article/${seeded}` } : {}),
+  });
+  if (!res.ok || !res.path) {
+    push('error', `另存新稿失败：${res.error ?? '未知原因'}`);
+    return;
+  }
+  currentFilePath.value = res.path;
+  currentDraftVersion.value = res.version ?? versionOfPath(res.path);
+  await refreshDrafts();
+  await refreshBundles();
+  status.value = `新稿 v${res.version ?? '?'}：${res.path}`;
+  push('system', `已另存为新稿 v${res.version ?? '?'}（旧稿保留，可在产物下拉里切回）：${res.path}`);
+}
+
+async function switchDraft(path: string): Promise<void> {
+  if (!path || path === currentFilePath.value) return;
+  await openBundle(path, false);
+}
+
+/** 事实核查：论断 → 证据块映射（纯本地，不调模型、不出网） */
+function runFactcheck(): void {
+  const result = factcheckMarkdown(currentMarkdown());
+  factcheckResult.value = result;
+  push('system', result.summary);
+  for (const c of result.checks.filter((x) => x.status === 'unsupported').slice(0, 5)) {
+    push('system', `❌ 无来源：${c.claim.text}\n   ${c.why}`);
+  }
+  if (result.total === 0) {
+    push('system', '提示：正文里没有带单位的数字，也没有判据句 → 核查不到东西（这不是通过）。');
+  }
+}
+
+/** 把核查结果作为一节插到文章末尾（随自动保存落盘） */
+function insertFactcheck(): void {
+  const result = factcheckResult.value;
+  if (!result || !editor.value) return;
+  const end = editor.value.state.doc.content.size;
+  editor.value.chain().focus().insertContentAt(end, mdToHtml(formatFactcheckMarkdown(result))).run();
+  push('system', '已把事实核查结果插入文章末尾（会随自动保存落盘）');
+}
+
+/** 文风画像：样本不足时不当作有画像（避免注入一堆 0 指标） */
+function captureStyle(): void {
+  const profile = analyzeStyle(currentMarkdown());
+  push('system', formatStyleSummary(profile));
+  if (profile.chars < 120) {
+    styleProfile.value = null;
+    push('system', '样本不足 120 字：先写够一段，再点「文风画像」。');
+    return;
+  }
+  styleProfile.value = profile;
+  push('system', '文风注入已开：下一条 AI 指令会带上这组写作约束（工具命令不受影响）。');
+}
+
+function clearStyle(): void {
+  styleProfile.value = null;
+  push('system', '文风注入已关闭');
 }
 
 /** 数据证据 → 插到产物区末尾（带来源与 as_of，不改写原文） */
@@ -727,12 +971,24 @@ async function saveDoc(): Promise<void> {
         <button data-action="new-article" @click="newArticle">新建文章</button>
         <select
           class="bundle-picker"
-          :value="currentFilePath ?? ''"
+          :value="currentBundleSelectValue"
           @change="openBundle(($event.target as HTMLSelectElement).value)"
         >
           <option value="">产物（{{ bundles.length }}）</option>
           <option v-for="b in bundles" :key="b.path" :value="b.path">{{ b.name }}</option>
         </select>
+        <select
+          v-if="currentDrafts.length > 0"
+          class="bundle-picker draft-picker"
+          data-action="draft-picker"
+          :value="currentFilePath ?? ''"
+          @change="switchDraft(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
+            v{{ d.version }}{{ d.version === currentDraftVersion ? '（当前）' : '' }}
+          </option>
+        </select>
+        <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
         <button @click="openDoc">打开文本</button>
         <button @click="saveDoc">保存产物</button>
         <button class="ghost" @click="abortTurn">取消回合</button>
@@ -795,12 +1051,21 @@ async function saveDoc(): Promise<void> {
       <section class="workspace">
         <div class="pane-head">
           <span class="pane-title">产物区（真源 · Y.Doc）</span>
+          <span v-if="currentDraftVersion" class="draft-tag">v{{ currentDraftVersion }}</span>
           <div v-if="currentFilePath" class="filebar">
             <code class="filepath">{{ currentFilePath }}</code>
             <button class="mini" @click="copyPath(currentFilePath, 'pane')">
               {{ copiedKey === 'pane' ? '已复制' : '复制路径' }}
             </button>
           </div>
+          <button class="mini" data-action="factcheck" @click="runFactcheck">事实核查</button>
+          <button class="mini" data-action="style" @click="captureStyle">文风画像</button>
+          <button v-if="styleProfile" class="mini warn" data-action="style-off" @click="clearStyle">文风注入：开 ×</button>
+        </div>
+        <div v-if="factcheckResult" class="factcheck-bar">
+          <span class="fc-summary">{{ factcheckResult.summary }}</span>
+          <button class="mini" data-action="insert-factcheck" @click="insertFactcheck">插入核查结果</button>
+          <button class="mini" @click="factcheckResult = null">关闭</button>
         </div>
         <EditorContent :editor="editor" class="editor" />
       </section>
@@ -987,6 +1252,41 @@ button.ghost {
   border-radius: 6px;
   background: #fff;
   font-size: 12px;
+}
+
+.draft-picker {
+  max-width: 110px;
+}
+
+.draft-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f0fbfa;
+  color: #0b6b6a;
+  font-size: 11px;
+}
+
+.factcheck-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  background: #fafafa;
+  font-size: 11px;
+  color: #374151;
+}
+
+.fc-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.mini.warn {
+  border-color: rgba(14, 165, 164, 0.5);
+  color: #0b6b6a;
+  background: #f0fbfa;
 }
 
 .evidence-row {

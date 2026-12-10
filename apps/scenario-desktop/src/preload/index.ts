@@ -53,6 +53,26 @@ const desktopAPI = {
         code?: string;
         error?: string;
       }>,
+    /** 另存新稿：稿号 +1，不覆盖既有稿 */
+    draftNew: (payload: { dir: string; content?: string; seededFrom?: string }) =>
+      ipcRenderer.invoke('doc:draftNew', payload) as Promise<{
+        ok: boolean;
+        dir?: string;
+        path?: string;
+        content?: string;
+        version?: number;
+        manifest?: unknown;
+        code?: string;
+        error?: string;
+      }>,
+    /** 列一个 bundle 的稿（升序） */
+    draftList: (payload: { dir: string }) =>
+      ipcRenderer.invoke('doc:draftList', payload) as Promise<{
+        ok: boolean;
+        drafts?: Array<{ name: string; version: number; path: string; mtime: string; size: number }>;
+        code?: string;
+        error?: string;
+      }>,
     /** 只选文件不读内容（/read 用）：返回完整路径 */
     pickFile: () =>
       ipcRenderer.invoke('dialog:pickFile') as Promise<{ ok: boolean; path?: string; canceled?: boolean }>,

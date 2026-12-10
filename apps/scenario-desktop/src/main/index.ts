@@ -1,7 +1,16 @@
 import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
 import path from 'node:path';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
-import { buildArticleBundle, BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
+import {
+  applyDraftToManifest,
+  buildArticleBundle,
+  BUILTIN_PACKS,
+  draftFileName,
+  draftRelativePath,
+  getBuiltinPack,
+  nextDraftVersion,
+  parseDraftVersion,
+} from '@scenario/core';
 import type {
   AppStatus,
   AuditEntry,
@@ -21,6 +30,8 @@ import {
   bundleOpenSchema,
   clipboardWriteSchema,
   docSaveSchema,
+  draftListSchema,
+  draftNewSchema,
   toolRunSchema,
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
@@ -199,8 +210,16 @@ handleVoid('doc:bundleList', async () => {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(root, entry.name);
-    const draft = path.join(dir, '04-article', 'draft-v1.md');
+    const articleDir = path.join(dir, '04-article');
     try {
+      // 取最新一稿（不是硬编码 draft-v1）：多稿后 v1 可能不是用户正在写的那版
+      const names = await readdir(articleDir);
+      const latest = names
+        .map((n) => parseDraftVersion(n))
+        .filter((v): v is number => v !== null)
+        .sort((a, b) => b - a)[0];
+      if (latest === undefined) continue;
+      const draft = path.join(articleDir, draftFileName(latest));
       const st = await stat(draft);
       out.push({ name: entry.name, dir, path: draft, mtime: st.mtime.toISOString(), size: st.size });
     } catch {
@@ -223,6 +242,100 @@ handle('doc:bundleOpen', bundleOpenSchema, async (payload) => {
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }
+});
+
+// ── IPC：多稿（写作链增强）──
+// 另存新稿只做「+1 版」：不覆盖、不删除既有稿，稿号只增（见 @scenario/core drafts.ts）。
+handle('doc:draftNew', draftNewSchema, async (payload) => {
+  const createdAt = new Date().toISOString();
+  const decision = await assertWritablePath(payload.dir, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+
+  const dir = decision.path;
+  const articleDir = path.join(dir, '04-article');
+  try {
+    await mkdir(articleDir, { recursive: true });
+  } catch (err) {
+    return { ok: false, error: `产物目录不可用：${(err as Error).message}` };
+  }
+
+  let existing: string[] = [];
+  try {
+    existing = await readdir(articleDir);
+  } catch {
+    existing = [];
+  }
+  const version = nextDraftVersion(existing);
+  const fileName = draftFileName(version);
+  const target = path.join(articleDir, fileName);
+
+  // 正文优先级：渲染层给的当前稿件 > 目录里最新一版（保证「另存」不产出空稿）
+  let content = payload.content;
+  if (typeof content !== 'string') {
+    const latest = existing
+      .map((n) => parseDraftVersion(n))
+      .filter((v): v is number => v !== null)
+      .sort((a, b) => b - a)[0];
+    if (latest !== undefined) {
+      try {
+        content = await readFile(path.join(articleDir, draftFileName(latest)), 'utf-8');
+      } catch {
+        content = '';
+      }
+    } else {
+      content = '';
+    }
+  }
+
+  await writeFile(target, content, 'utf-8');
+
+  // manifest 里登记新稿（files + revisions），让「这一稿从哪来」可追溯
+  let manifest: Record<string, unknown> | null = null;
+  const manifestPath = path.join(dir, 'manifest.json');
+  try {
+    const parsed = JSON.parse(await readFile(manifestPath, 'utf-8')) as Record<string, unknown>;
+    const files = Array.isArray(parsed['files']) ? (parsed['files'] as string[]) : [];
+    const next = applyDraftToManifest(
+      { ...parsed, files },
+      draftRelativePath(version),
+      createdAt,
+      payload.seededFrom,
+    );
+    manifest = next;
+    await writeFile(manifestPath, JSON.stringify(next, null, 2), 'utf-8');
+  } catch {
+    // 没有 manifest 的旧 bundle 照样能加稿：manifest 不是稿的前置条件
+    manifest = null;
+  }
+
+  await appendAudit({ actor: 'human', action: 'draft.new', detail: `${target} v${version}` });
+  return { ok: true, dir, path: target, content, version, manifest, as_of: createdAt };
+});
+
+handle('doc:draftList', draftListSchema, async (payload) => {
+  const decision = await assertWritablePath(payload.dir, [artifactsDir()]);
+  if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
+  const articleDir = path.join(decision.path, '04-article');
+  let names: string[] = [];
+  try {
+    names = await readdir(articleDir);
+  } catch {
+    return { ok: true, drafts: [] };
+  }
+  const drafts: Array<{ name: string; version: number; path: string; mtime: string; size: number }> = [];
+  for (const name of names) {
+    const version = parseDraftVersion(name);
+    if (version === null) continue;
+    const full = path.join(articleDir, name);
+    try {
+      const st = await stat(full);
+      drafts.push({ name, version, path: full, mtime: st.mtime.toISOString(), size: st.size });
+    } catch {
+      // 读不到就跳过，不因为一份坏文件让整张列表挂掉
+    }
+  }
+  drafts.sort((a, b) => a.version - b.version);
+  return { ok: true, drafts };
 });
 
 // `/read` 不带路径时弹系统文件选择（渲染层只拿到路径，不碰文件内容）

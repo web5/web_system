@@ -36,6 +36,22 @@ interface DesktopAPI {
       code?: string;
       error?: string;
     }>;
+    draftNew: (payload: { dir: string; content?: string; seededFrom?: string }) => Promise<{
+      ok: boolean;
+      dir?: string;
+      path?: string;
+      content?: string;
+      version?: number;
+      manifest?: unknown;
+      code?: string;
+      error?: string;
+    }>;
+    draftList: (payload: { dir: string }) => Promise<{
+      ok: boolean;
+      drafts?: Array<{ name: string; version: number; path: string; mtime: string; size: number }>;
+      code?: string;
+      error?: string;
+    }>;
     save: (payload: { path?: string; content: string }) => Promise<{
       ok: boolean;
       path?: string;
