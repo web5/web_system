@@ -427,6 +427,58 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         quoteUi.includes('数据日') && quoteUi.includes('腾讯'),
         quoteUi.replace(/\s+/g, ' ').slice(-90),
       );
+
+      // 主力资金 13 关卡：真实取数 + 多周期累计 + 分级
+      const flowRes = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'data.fundflow', input: { code: '600309' } })",
+      )) as {
+        ok?: boolean;
+        error?: string;
+        as_of?: string;
+        data?: {
+          days?: number;
+          acc?: number | null;
+          stats?: Array<{ window: number; sumYi: number }>;
+          gate?: { passed?: boolean; gradeLabel?: string | null; conclusion?: string };
+          recent?: Array<{ date: string; mainNetFlowYi: number }>;
+          summary?: string;
+        };
+      };
+      const fd = flowRes.data;
+      const statText = (fd?.stats ?? []).map((x) => `S${x.window} ${x.sumYi}`).join(' / ');
+      record(
+        '主力资金 13 关卡（真实取数 + 分级）',
+        flowRes.ok === true &&
+          Number(fd?.days ?? 0) >= 20 &&
+          (fd?.stats?.length ?? 0) === 4 &&
+          typeof fd?.gate?.conclusion === 'string' &&
+          (fd?.recent?.length ?? 0) > 0,
+        flowRes.ok
+          ? `${String(fd?.days)} 日 · ${statText} · Acc ${String(fd?.acc)} · ${fd?.gate?.gradeLabel ?? String(fd?.gate?.conclusion).slice(0, 40)}`
+          : String(flowRes.error ?? '-').slice(0, 80),
+      );
+
+      // `/flow` 命令端到端：消息流里要出现四周期与等级/结论
+      const flowUi = (await win.webContents.executeJavaScript(`(async () => {
+        const ta = document.querySelector('.composer textarea');
+        if (!ta) return '(no-textarea)';
+        ta.focus();
+        ta.value = '/flow 600309';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 80));
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        for (let i = 0; i < 80; i += 1) {
+          await new Promise((r) => setTimeout(r, 100));
+          const text = document.querySelector('.messages')?.textContent || '';
+          if (text.includes('S20')) return text.slice(-260);
+        }
+        return '(timeout)';
+      })()`)) as string;
+      record(
+        '/flow 命令端到端（四周期 + 结论）',
+        flowUi.includes('S3') && flowUi.includes('S20') && (flowUi.includes('Acc') || flowUi.includes('等级')),
+        flowUi.replace(/\s+/g, ' ').slice(-90),
+      );
     }
 
     // ⑧ CSP（F2）：先看加载期有没有违规，再做「策略真的在拦」的探针

@@ -35,9 +35,9 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev   # 无头冒烟（26 项，含行情非法代码）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev  # + 行情真实取数（26 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke  # 带真模型 + 行情的冒烟（28 项）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（24 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流真实取数（28 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（30 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 ```
@@ -149,6 +149,7 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | `/index <目录>` | 扫描该目录建 FTS5 索引（只读文件、只写应用私有库）；不带目录用 `config.json` 的 `indexRoots[0]` |
 | `/search <关键词>` | BM25 检索已索引目录；每条结果给片段 + 完整路径（可复制）+ 引用坐标 `path#L5-L9` + 「为什么命中」；并标索引 `as_of` |
 | `/quote <代码>` | 行情快照：`/quote 600309`、`/quote sh000001`（指数必须带前缀）、可逗号批量；结果带**来源 / 数据日 / as_of**，非今日会显式提示 |
+| `/flow <代码>` | 主力资金 13 关卡：算 S3/S5/S10/S20（亿元）与 Acc=A3/A20，给一票否决理由与 A/B/C/D 分级；C 只观察、D 不推荐 |
 | 保存产物被拒 | 越界写回 `path_denied`、敏感路径回 `sensitive_path`，状态栏与对话流都会显示原因（不静默） |
 
 ## 配置
@@ -196,6 +197,20 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，评审可见）。
 **不含**任何 web_system 服务端密钥 —— 桌面端不持有 `CONTENT_HUB_SERVICE_KEY` 之类的东西。
 
+### 主力资金 13 关卡（`data.fundflow`）
+
+口径来自 skill `橙子量化` / `13-main-capital-flow.md`，实现钉在 `packages/scenario-core/src/fundflow.ts`（13 条单测）：
+
+| 层 | 规则 |
+|---|---|
+| 取数 | `westock fund flow <code> --start … --end …`（腾讯自选股，单位**元**） |
+| 累计 | S3/S5/S10/S20 = 最近 N 个交易日主力净流入之和，统一换算**亿元**；日均 A3/A5/A10/A20；Acc = A3/A20 |
+| 一票否决 | `S3<0`（资金撤离）/ `S5<0`（非短期扰动）/ `S20<0 且 S3>0`（反弹非反转） |
+| 分级 | 四周期全正：Acc≥1.5 → **A 强势吸筹**；0.5≤Acc<1.5 → **B 温和吸筹**；Acc<0.5 → **C 减速流入**（只观察）；S3/S5 正但 S10/S20 负 → **D 长短背离**（不推荐） |
+| 数据不足 | 不足 20 个交易日 → 直接标「关卡无法判定」，不拿更早的数据凑 |
+
+🔴 这是**按文档规则算出来的口径**，不是投资建议；UI 必须把否决理由逐条展示（当前实测万华 600309 就是 2 条否决：S5<0 与 S20<0 且 S3>0）。
+
 ## S1 已通 / 未通（诚实清单）
 
 | 项 | 状态 |
@@ -213,7 +228,8 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | **F2 CSP** | ✅ dev/prod 两套策略，冒烟断言 eval 与内联脚本被拦、加载期零违规 |
 | **F4 IPC sender + zod** | ✅ 所有通道走 `ipc/guard`；非法参数/伪造字段被拒并写审计 `ipc.rejected` |
 | **F5 写路径白名单** | ✅ 越界 `path_denied`、软链逃逸拦截、目录对话框视为显式授权并留审计 |
-| **行情快照 `data.quote`**（腾讯双通道 + 数据时效 + 出网白名单） | ✅ 已跑：冒烟真实取数（`westock-cli` 通道，上证指数/万华），26/26 |
+| **行情快照 `data.quote`**（腾讯双通道 + 数据时效 + 出网白名单） | ✅ 已跑：冒烟真实取数（`westock-cli` 通道，上证指数/万华） |
+| **主力资金 `data.fundflow`**（13 关卡 + 多周期 + 分级） | ✅ 已跑：冒烟真实取数（600309，20 日，2 条否决），`/flow` 端到端 |
 | **gateway 通道实测** | ✅ 已跑：201 + SSE 三帧，桌面端在 gateway 模式下冒烟 **28/28**（答案「收到」、usage 912/28）；协议差异已用 `gatewayProtocol.ts` 适配 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |

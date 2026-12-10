@@ -1,6 +1,4 @@
-import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
-import { promisify } from 'node:util';
 import {
   formatQuoteLine,
   isQuoteStale,
@@ -16,8 +14,7 @@ import {
 } from '@scenario/core';
 import { loadConfig, type QuoteProvider } from '../config';
 import { assertAllowedHttpUrl } from '../safety/netGuard';
-
-const execFileAsync = promisify(execFile);
+import { assertWestockCode, runWestock, WESTOK_TIMEOUT_MS } from '../westock';
 
 /**
  * data.quote —— 行情快照（S2 第一块数据）。
@@ -34,8 +31,7 @@ const execFileAsync = promisify(execFile);
  *   - 缺失不估算：没拿到的代码进 `missing`，不用 0 或上次值填。
  */
 
-export const QUOTE_TIMEOUT_MS = 8000;
-const MAX_OUTPUT_BYTES = 1024 * 1024;
+export const QUOTE_TIMEOUT_MS = WESTOK_TIMEOUT_MS;
 
 export interface DataQuoteOutput {
   asOf: string;
@@ -67,22 +63,10 @@ async function fileExists(p: string): Promise<boolean> {
   }
 }
 
-/** westock 只能收「归一化后的代码」；任何非 sh/sz/bj+6 位的参数都不许进子进程 */
-function assertQuoteCodes(codes: string[]): void {
-  for (const c of codes) {
-    if (!/^(sh|sz|bj)\d{6}$/.test(c)) throw new Error(`非法代码进入子进程：${c}`);
-  }
-}
-
 /** 调本机 westock CLI（固定二进制、无 shell、参数白名单、超时、输出上限） */
 async function fetchFromWestock(bin: string, codes: string[]): Promise<QuoteSnapshot[]> {
-  assertQuoteCodes(codes);
-  const { stdout } = await execFileAsync(bin, ['quote', codes.join(',')], {
-    timeout: QUOTE_TIMEOUT_MS,
-    maxBuffer: MAX_OUTPUT_BYTES,
-    encoding: 'utf-8',
-  });
-  return parseWestockTable(String(stdout ?? ''));
+  for (const c of codes) assertWestockCode(c);
+  return parseWestockTable(await runWestock(bin, ['quote', codes.join(',')]));
 }
 
 /** 直连 qt.gtimg.cn（GBK，`~` 分隔）—— 域名经白名单校验 */

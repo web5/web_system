@@ -55,6 +55,12 @@ const COMMANDS: SlashCommand[] = [
     hint: '格式：/quote 600309（或 sh600309,sz000001）；结果带来源 / 数据日 / as_of',
     insert: '/quote ',
   },
+  {
+    cmd: '/flow',
+    title: '主力资金 13 关卡',
+    hint: '格式：/flow 600309；算 3/5/10/20 日累计 + Acc，给否决理由与 A/B/C/D 分级',
+    insert: '/flow ',
+  },
 ];
 
 const paletteIndex = ref(0);
@@ -313,7 +319,7 @@ async function send(): Promise<void> {
   }
 
   // 工具类命令直接打工具（kb.index / kb.search / data.quote），不走模型回合
-  if (/^\/(index|search|quote)\b/.test(text)) {
+  if (/^\/(index|search|quote|flow)\b/.test(text)) {
     instruction.value = '';
     await runToolCommand(text);
     return;
@@ -328,6 +334,17 @@ interface SearchHitView {
   snippet: string;
   why: string;
   citation: { locator: string };
+}
+
+interface FundFlowView {
+  asOf?: string;
+  dataEnd?: string | null;
+  stale?: boolean;
+  days?: number;
+  acc?: number | null;
+  summary?: string;
+  warnings?: string[];
+  gate?: { passed?: boolean; veto?: string[]; grade?: string | null; gradeLabel?: string | null; conclusion?: string };
 }
 
 interface QuoteOutputView {
@@ -374,6 +391,32 @@ async function runToolCommand(text: string): Promise<void> {
       if (Number(d['unsupported']) > 0) {
         push('system', `docx/pdf/xlsx 共 ${String(d['unsupported'])} 个只记了元数据（正文抽取在 M1）`);
       }
+      return;
+    }
+
+    if (text.startsWith('/flow')) {
+      const code = text.replace(/^\/flow\s*/, '').trim();
+      if (!code) {
+        push('system', '用法：/flow 600309');
+        return;
+      }
+      push('tool', `→ 调用工具 data.fundflow：${code}`);
+      const res = await window.desktopAPI.tool.run({ name: 'data.fundflow', input: { code } });
+      if (!res.ok) {
+        push('error', `资金流失败：${res.error ?? '未知原因'}`);
+        return;
+      }
+      const d = res.data as FundFlowView | undefined;
+      if (!d?.summary) {
+        push('error', '资金流返回空结果');
+        return;
+      }
+      push('assistant', d.summary, { meta: `as_of ${d.asOf ?? '-'}` });
+      if (d.gate && d.gate.passed === false && d.gate.veto?.length) {
+        for (const v of d.gate.veto) push('system', `⛔ ${v}`);
+      }
+      if (d.gate?.grade === 'C' || d.gate?.grade === 'D') push('system', `⚠️ 等级 ${d.gate.gradeLabel ?? d.gate.grade}：只观察，不构成推荐`);
+      if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
       return;
     }
 
