@@ -416,6 +416,24 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     await rm(dir, { recursive: true, force: true }); // 样例文件用完再清（含 ③c 的空格文件名）
     (dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = originalOpenDialog; // 还原真对话框
 
+    // ①d2 产物区内容进模型：带 docSnapshot 时必须先发 model-context（离线可验，不需要 token）
+    const ctxEvents: Array<Record<string, unknown>> = [];
+    wc.send = (channel: string, ...args: unknown[]) => {
+      if (channel === 'ai:event') ctxEvents.push(args[0] as Record<string, unknown>);
+      return original(channel, ...args);
+    };
+    await runAgent(win, {
+      instruction: '把这篇按 markdown 格式化',
+      docSnapshot: '# 标题\n' + '甲'.repeat(80),
+    });
+    wc.send = original;
+    const ctxNote = ctxEvents.find((e) => e['type'] === 'info' && e['kind'] === 'model-context');
+    record(
+      '产物区上下文进模型（不再答「没提供内容」）',
+      Boolean(ctxNote) && String((ctxNote?.['data'] as Record<string, unknown> | undefined)?.['note'] ?? '').includes('产物区'),
+      String((ctxNote?.['data'] as Record<string, unknown> | undefined)?.['note'] ?? '(无 model-context 事件)').slice(0, 70),
+    );
+
     // ⑨ 行情真实取数（需要网络 + 本机 CLI/HTTPS，`SCENARIO_QUOTE_SMOKE=1` 才跑）
     if (process.env['SCENARIO_QUOTE_SMOKE'] === '1') {
       const quoteRes = (await win.webContents.executeJavaScript(

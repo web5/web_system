@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { streamSse } from '@collab/core';
-import { mapGatewayFrame, streamOpenAi } from '@scenario/core';
+import { composeUserPrompt, mapGatewayFrame, streamOpenAi } from '@scenario/core';
 import { postSse } from './gatewayTransport';
 import type { AiEvent, AiRunRequest } from '../shared/types';
 import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
@@ -59,7 +59,18 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       await runLocalTurn(send, local, abort);
       return;
     }
-    await runModelPrompt(send, req.instruction, abort);
+    // 🔴 产物区内容必须进模型：此前只发 instruction，用户「把这篇格式化一下」会被答「没提供内容」。
+    const composed = composeUserPrompt({ instruction: req.instruction, docSnapshot: req.docSnapshot });
+    if (composed.docChars > 0) {
+      send({
+        type: 'info',
+        kind: 'model-context',
+        data: {
+          note: `已把产物区 ${composed.docChars} 字带进模型${composed.truncated ? '（超长已截断）' : ''}`,
+        },
+      });
+    }
+    await runModelPrompt(send, composed.prompt, abort);
   } catch (err) {
     if ((err as Error).name === 'AbortError') return; // 主动取消不报错
     send({ type: 'error', message: (err as Error).message });
