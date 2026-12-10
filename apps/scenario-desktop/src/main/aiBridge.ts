@@ -1,7 +1,8 @@
 import { BrowserWindow } from 'electron';
 import { streamSse } from '@collab/core';
+import { streamOpenAi } from '@scenario/core';
 import type { AiEvent, AiRunRequest } from '../shared/types';
-import { agentRunUrl, configPath, loadConfig } from './config';
+import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
 import type { FileReadOutput } from './tools/fileRead';
 import { runTool } from './tools';
 
@@ -150,7 +151,23 @@ function chunkify(text: string, size = 48): string[] {
   return out;
 }
 
-/** 模型回合：主进程持 SSE + 解析，渲染进程只订阅事件（原型 D2 的延伸） */
+/** 把 fetch 的 ReadableStream 解码成逐块文本（{ stream: true } 处理多字节字符跨块截断） */
+function sseChunks(res: Response): AsyncGenerator<string> {
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  return (async function* gen(): AsyncGenerator<string> {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      yield decoder.decode(value, { stream: true });
+    }
+  })();
+}
+
+/**
+ * 模型回合：主进程持 SSE + 解析，渲染进程只订阅事件（原型 D2 的延伸）。
+ * 通道由 config.provider 决定，渲染层无感。
+ */
 async function runModelTurn(
   send: (e: AiEvent) => void,
   req: AiRunRequest,
@@ -160,13 +177,72 @@ async function runModelTurn(
   if (!cfg.token) {
     send({
       type: 'error',
-      message: `模型通道未配置 token（${configPath()} 里的 token 或环境变量 AI_AGENT_TOKEN）。S1 可先用「/read <路径>」走本地工具回合。`,
+      message: `模型通道未配置 token（${configPath()} 里的 token，或环境变量 AI_AGENT_TOKEN）。S1 可先用「/read <路径>」走本地工具回合。`,
     });
     send({ type: 'done' });
     return;
   }
+  if (cfg.provider === 'openai') await runOpenAiTurn(send, req, abort, cfg);
+  else await runGatewayTurn(send, req, abort, cfg);
+}
 
-  send({ type: 'intent', via: 'model' });
+/** OpenAI 兼容通道（TokenHub / DeepSeek / 通义 / GLM…）：chunk 格式是 choices[0].delta */
+async function runOpenAiTurn(
+  send: (e: AiEvent) => void,
+  req: AiRunRequest,
+  abort: AbortController,
+  cfg: AppConfig,
+): Promise<void> {
+  if (!cfg.model) {
+    send({ type: 'error', message: 'openai 通道未配置模型名（环境变量 AI_MODEL 或 config.json 的 model）' });
+    send({ type: 'done' });
+    return;
+  }
+
+  send({ type: 'intent', via: `model:${cfg.provider}/${cfg.model}` });
+  const res = await fetch(chatCompletionsUrl(cfg), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.token}`,
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      stream: true,
+      messages: [{ role: 'user', content: req.instruction }],
+    }),
+    signal: abort.signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const detail = (await res.text().catch(() => '')).slice(0, 300);
+    send({ type: 'error', message: `模型端点返回 HTTP ${res.status}${detail ? `：${detail}` : ''}` });
+    send({ type: 'done' });
+    return;
+  }
+
+  for await (const d of streamOpenAi(sseChunks(res))) {
+    if (abort.signal.aborted) return;
+    if (d.type === 'token') send({ type: 'token', text: d.text });
+    else if (d.type === 'reasoning') send({ type: 'reasoning', text: d.text });
+    else if (d.type === 'usage') {
+      send({ type: 'usage', promptTokens: d.promptTokens, completionTokens: d.completionTokens });
+    } else if (d.type === 'done') {
+      send({ type: 'done' });
+      return;
+    }
+  }
+  send({ type: 'done' });
+}
+
+/** gateway 通道（web_system /api/ai-agent/agent/run，自家事件协议） */
+async function runGatewayTurn(
+  send: (e: AiEvent) => void,
+  req: AiRunRequest,
+  abort: AbortController,
+  cfg: AppConfig,
+): Promise<void> {
+  send({ type: 'intent', via: 'model:gateway' });
   const res = await fetch(agentRunUrl(cfg), {
     method: 'POST',
     headers: {
@@ -187,18 +263,7 @@ async function runModelTurn(
     return;
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  const chunkStream = (async function* (): AsyncGenerator<string> {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      // { stream: true } 处理多字节字符跨块截断
-      yield decoder.decode(value, { stream: true });
-    }
-  })();
-
-  for await (const e of streamSse(chunkStream)) {
+  for await (const e of streamSse(sseChunks(res))) {
     if (abort.signal.aborted) return;
     if (e.type === 'token') send({ type: 'token', text: e.text });
     else if (e.type === 'info') send({ type: 'info', kind: e.kind, data: e.data });

@@ -109,11 +109,43 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       String(outsideResult?.['error'] ?? '-').slice(0, 60),
     );
 
-    // 沙箱模式实测结论（07 §3.2 待验项）
+    // ⑥ 真实模型通道（默认不跑：要网络 + 凭证；`SCENARIO_MODEL_SMOKE=1` 才启用）
+    if (process.env['SCENARIO_MODEL_SMOKE'] === '1') {
+      const modelEvents: Array<Record<string, unknown>> = [];
+      wc.send = (channel: string, ...args: unknown[]) => {
+        if (channel === 'ai:event') modelEvents.push(args[0] as Record<string, unknown>);
+        return original(channel, ...args);
+      };
+      await runAgent(win, { instruction: '只回复两个字：收到' });
+      wc.send = original;
+
+      const answer = modelEvents
+        .filter((e) => e['type'] === 'token')
+        .map((e) => String(e['text'] ?? ''))
+        .join('');
+      const reasoningChars = modelEvents
+        .filter((e) => e['type'] === 'reasoning')
+        .map((e) => String(e['text'] ?? ''))
+        .join('').length;
+      const usage = modelEvents.find((e) => e['type'] === 'usage');
+      const errEvent = modelEvents.find((e) => e['type'] === 'error');
+      record(
+        '模型通道真实流式',
+        answer.length > 0 && !errEvent,
+        errEvent
+          ? `失败=${String(errEvent['message']).slice(0, 120)}`
+          : `答案=${answer.trim().slice(0, 30)} · 思考 ${reasoningChars} 字 · usage=${JSON.stringify(usage ?? {})}`,
+      );
+    }
+
+    // 沙箱模式：读真实窗口状态（app:status 走的就是 webPreferences 里那个 SANDBOXED），不看环境变量
+    const live = (await win.webContents.executeJavaScript(
+      'window.desktopAPI.app.status()',
+    )) as { sandboxed: boolean; provider: string; model?: string };
     record(
-      'sandbox 模式',
-      true,
-      `SANDBOXED=${process.env['SCENARIO_SANDBOX'] === '1'} · preload 桥接${groups.length >= 8 ? '正常' : '异常'}`,
+      '窗口实际 sandbox + 模型通道',
+      typeof live.sandboxed === 'boolean' && groups.length >= 8,
+      `sandbox=${live.sandboxed} · provider=${live.provider}${live.model ? '/' + live.model : ''}`,
     );
   } catch (err) {
     record('冒烟执行异常', false, (err as Error).message);

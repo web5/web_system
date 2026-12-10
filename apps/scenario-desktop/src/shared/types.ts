@@ -25,6 +25,8 @@ export interface Citation {
 export type AiEvent =
   | { type: 'intent'; agentId?: string; confidence?: number; via?: string }
   | { type: 'token'; text: string }
+  /** 推理模型的思考流（与答案分开，UI 单独着色，不进产物） */
+  | { type: 'reasoning'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown }
   | { type: 'tool_result'; callId: string; name: string; ok: boolean; data?: unknown; error?: string; as_of: string }
   | { type: 'approval_required'; callId: string; name: string; input: unknown; risk: RiskLevel; approvalId: string }
@@ -70,6 +72,9 @@ export interface AppStatus {
   tokenPresent: boolean
   packId: string
   sandboxed: boolean
+  /** 模型通道：gateway | openai */
+  provider: string
+  model?: string
 }
 
 export interface ToolRunResponse {

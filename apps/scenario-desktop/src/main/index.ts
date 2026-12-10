@@ -25,8 +25,11 @@ import { decideApproval, listApprovals, runTool, tools } from './tools';
 //    userData 与单实例锁，第二个实例会静默退出。
 app.setName('ScenarioDesk');
 
-/** 沙箱开关：默认沿用原型基线 false；`SCENARIO_SANDBOX=1` 用于实测 sandbox:true（07 §3.2 待验项） */
-const SANDBOXED = process.env['SCENARIO_SANDBOX'] === '1';
+/**
+ * 沙箱开关：**默认开**（07 §3.2 已实测 8/8，前提是 preload 编译为 CJS）。
+ * 需要回退到无沙箱时用 `SCENARIO_SANDBOX=0`（排障用，不是常态）。
+ */
+const SANDBOXED = process.env['SCENARIO_SANDBOX'] !== '0';
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -51,6 +54,14 @@ function createWindow(): void {
     void win.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
+  // 导航守卫（07 §3.1）：离开本应用文档一律拦下；新窗口一律不开（外链将来走 shell.openExternal 白名单）
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isAllowedNavigation(url)) return;
+    event.preventDefault();
+    void appendAudit({ actor: 'system', action: 'nav.blocked', detail: url.slice(0, 300) });
+  });
+
   // 无头冒烟：`SCENARIO_SMOKE=1 pnpm dev` 时在页面加载完成后跑验收脚本并退出
   if (process.env['SCENARIO_SMOKE'] === '1') {
     win.webContents.once('did-finish-load', () => {
@@ -59,6 +70,13 @@ function createWindow(): void {
       }, 800);
     });
   }
+}
+
+/** 只允许 dev server（HMR 重载）与打包后的 renderer 文档 */
+function isAllowedNavigation(rawUrl: string): boolean {
+  const devUrl = process.env['ELECTRON_RENDERER_URL'];
+  if (devUrl && rawUrl.startsWith(devUrl)) return true;
+  return rawUrl.startsWith('file://') && rawUrl.includes('/out/renderer/');
 }
 
 // ── IPC：AI 回合 ──
@@ -159,6 +177,8 @@ ipcMain.handle('app:status', (): AppStatus => {
     tokenPresent: Boolean(cfg.token),
     packId: cfg.packId,
     sandboxed: SANDBOXED,
+    provider: cfg.provider,
+    ...(cfg.model ? { model: cfg.model } : {}),
   };
 });
 

@@ -40,6 +40,24 @@ SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07
 起窗前必须 `env -u ELECTRON_RUN_AS_NODE`，否则 Electron 二进制会退化成纯 Node 执行 main，
 报 `SyntaxError: The requested module 'electron' does not provide an export named 'BrowserWindow'`。
 
+## 模型通道（两条，都是配置项不是代码分支）
+
+| provider | 端点 | 用途 |
+|---|---|---|
+| `gateway`（默认） | `POST <base>/api/ai-agent/agent/run` | 走 web_system 控制面，自家事件协议 |
+| `openai` | `POST <base>/chat/completions` | 直连 OpenAI 兼容端点（TokenHub / DeepSeek / 通义 / GLM…），流式 `choices[0].delta` |
+
+一键接真模型（**凭证只从 `~/env_config/llm.env` 读进进程环境，不落盘、不入库**）：
+
+```bash
+bash apps/scenario-desktop/scripts/dev-with-llm.sh          # 起窗，模型通道=TokenHub
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke  # 无头冒烟 + 一次真实模型回合
+SCENARIO_MODEL=deepseek-v4-flash bash apps/scenario-desktop/scripts/dev-with-llm.sh
+```
+
+推理模型会先吐 `reasoning_content`（思考）再吐 `content`（答案）：UI 里思考单独着灰斜体，
+不进产物区。解析器在 `packages/scenario-core/src/openaiSse.ts`，7 条契约测试钉住半包/`[DONE]`/错误帧。
+
 ## 配置
 
 `~/.scenariodesk/config.json`（缺省也能起窗）：
@@ -60,6 +78,9 @@ SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07
 | 本地工具 `file.read`（敏感/越界/二进制/截断四道闸） | ✅ 已跑 |
 | 「一句话 → 一次工具 → 一条回复」 | ✅ 规则触发的本地回合（模型 tool_call 在 M1） |
 | 场景包 schema 校验 + 工具注册表 | ✅ 单测覆盖 |
-| 模型 SSE 通道 | ⚠️ 代码已接，未配 token 未实测 |
+| 模型 SSE 通道（openai 兼容） | ✅ 已接 TokenHub 实测出流（答案 + 思考分离 + usage） |
+| 模型 SSE 通道（gateway） | ⚠️ 代码已接，需 web_system 用户 token，未实测 |
+| 导航守卫（will-navigate / 新窗口 deny） | ✅ 已接；拦截写审计 |
+| `sandbox` | ✅ **默认已翻成 true**（`SCENARIO_SANDBOX=0` 可回退排障） |
 | 本地索引 indexer（SQLite FTS5） | ❌ 未做（M1；better-sqlite3 原生构建被 .npmrc 的 ignore-dep-scripts 跳过，需单独处理） |
 | 审批中心 UI / 哈希链审计 / 自动更新 / Keychain | ❌ 未做（M1/M2） |

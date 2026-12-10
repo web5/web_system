@@ -2,11 +2,21 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
+/**
+ * 模型通道提供方：
+ *   gateway —— 走 web_system 的 /api/ai-agent/agent/run（SSE，自家事件协议）
+ *   openai  —— 直连 OpenAI 兼容端点（TokenHub / DeepSeek / 通义 / GLM 等），`${base}/chat/completions`
+ * 桌面产品要「模型无关」，所以通道是配置项，不是代码分支。
+ */
+export type ModelProvider = 'gateway' | 'openai';
+
 /** 应用私有目录：配置 / 审计 / 索引都在这下面（与原型 ~/.agentartifact 区分开） */
 export const APP_DIR_NAME = '.scenariodesk';
 
 export interface AppConfig {
-  /** ai-agent 网关基址（U3：运行时注入，不硬编码进包） */
+  /** 通道提供方 */
+  provider: ModelProvider;
+  /** 基址（gateway = 网关根；openai = 形如 https://xxx/v1） */
   baseUrl: string;
   /** 模型通道 token（U4：运行期读，不入库、不写进代码） */
   token: string;
@@ -49,16 +59,27 @@ export function loadConfig(): AppConfig {
 
   const roots = Array.isArray(fileCfg.allowedRoots) ? fileCfg.allowedRoots.filter((r) => typeof r === 'string') : [];
 
+  const providerRaw = process.env['AI_MODEL_PROVIDER'] ?? fileCfg.provider ?? 'gateway';
+  const provider: ModelProvider = providerRaw === 'openai' ? 'openai' : 'gateway';
+
   return {
+    provider,
     baseUrl: envBase ?? fileCfg.baseUrl ?? 'http://localhost:6010',
     token: envToken ?? fileCfg.token ?? '',
-    ...(fileCfg.model ? { model: fileCfg.model } : {}),
+    ...(process.env['AI_MODEL'] ?? fileCfg.model
+      ? { model: process.env['AI_MODEL'] ?? fileCfg.model }
+      : {}),
     packId: fileCfg.packId ?? 'stock-research',
     allowedRoots: roots.length > 0 ? roots : [homedir()],
   };
 }
 
-/** ai-agent 运行地址 = 基址 + /api/ai-agent/agent/run（与 web_system 网关一致） */
+/** gateway 通道运行地址 = 基址 + /api/ai-agent/agent/run（与 web_system 网关一致） */
 export function agentRunUrl(cfg: AppConfig): string {
   return `${cfg.baseUrl.replace(/\/$/, '')}/api/ai-agent/agent/run`;
+}
+
+/** openai 兼容通道地址 = 基址 + /chat/completions（基址已含 /v1） */
+export function chatCompletionsUrl(cfg: AppConfig): string {
+  return `${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`;
 }

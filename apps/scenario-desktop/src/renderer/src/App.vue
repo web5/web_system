@@ -9,7 +9,7 @@ import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/typ
 
 interface ChatMessage {
   id: number;
-  role: 'user' | 'assistant' | 'system' | 'tool' | 'error';
+  role: 'user' | 'assistant' | 'reasoning' | 'system' | 'tool' | 'error';
   text: string;
   meta?: string;
   callId?: string;
@@ -31,6 +31,7 @@ const chatEl = ref<HTMLElement | null>(null);
 let seq = 0;
 let unsub: (() => void) | null = null;
 let assistantId: number | null = null;
+let reasoningId: number | null = null;
 
 const currentPack = computed(() => packs.value.find((p) => p.active));
 
@@ -39,6 +40,13 @@ function push(role: ChatMessage['role'], text: string, extra: Partial<ChatMessag
   messages.value.push(msg);
   void scrollChat();
   return msg;
+}
+
+function appendReasoning(text: string): void {
+  if (reasoningId === null) reasoningId = push('reasoning', '').id;
+  const msg = messages.value.find((m) => m.id === reasoningId);
+  if (msg) msg.text += text;
+  void scrollChat();
 }
 
 function appendToken(text: string): void {
@@ -75,6 +83,9 @@ function handleEvent(ev: AiEvent): void {
       break;
     case 'token':
       appendToken(ev.text);
+      break;
+    case 'reasoning':
+      appendReasoning(ev.text);
       break;
     case 'tool_call':
       push('tool', `→ 调用工具 ${ev.name}`, { callId: ev.callId, meta: JSON.stringify(ev.input) });
@@ -140,7 +151,8 @@ onMounted(async () => {
   packs.value = await window.desktopAPI.pack.list();
   appStatus.value = await window.desktopAPI.app.status();
   const tokenText = appStatus.value.tokenPresent ? '已配置' : '未配置（可用 /read 走本地回合）';
-  status.value = `AI 源 ${appStatus.value.aiSource} · token ${tokenText} · 沙箱 ${appStatus.value.sandboxed ? '开' : '关'} · 工具 ${toolList.value.length}`;
+  const modelText = `${appStatus.value.provider}${appStatus.value.model ? `/${appStatus.value.model}` : ''}`;
+  status.value = `${appStatus.value.aiSource} · 模型通道 ${modelText} · token ${tokenText} · 沙箱 ${appStatus.value.sandboxed ? '开' : '关'} · 工具 ${toolList.value.length}`;
   push('system', 'S1 空壳就位：输入「/read <文件路径>」可跑通「一句话 → 一次工具 → 一条回复」。');
 });
 
@@ -155,6 +167,7 @@ async function send(): Promise<void> {
   push('user', text);
   instruction.value = '';
   assistantId = null;
+  reasoningId = null;
   busy.value = true;
   dispatch({ type: 'AI_SUBMIT' });
   await window.desktopAPI.ai.run({
@@ -375,6 +388,11 @@ button.ghost {
 .msg.error .text {
   color: #dc2626;
   font-size: 12px;
+}
+.msg.reasoning .text {
+  color: #9ca3af;
+  font-size: 12px;
+  font-style: italic;
 }
 .meta {
   margin: 4px 0 0;
