@@ -28,7 +28,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml, YamlError } from "./lib/yaml-mini.ts";
@@ -227,17 +227,39 @@ function buildObs(range: string): string {
  * 换成归一后路径在其他 cwd 下反而可能读不到）。
  */
 const normPathCache = new Map<string, string>();
+let topRealCache: string | null = null;
+function topReal(): string {
+  if (topRealCache !== null) return topRealCache;
+  try {
+    topRealCache = realpathSync(TOP).replace(/\\/g, "/");
+  } catch {
+    topRealCache = TOP.replace(/\\/g, "/");
+  }
+  return topRealCache;
+}
+
 function normMatchPath(file: string): string {
   const cached = normPathCache.get(file);
   if (cached !== undefined) return cached;
   let p = file.replace(/\\/g, "/");
-  if (p.startsWith("/")) {
-    const top = TOP.replace(/\\/g, "/");
-    if (p === top) p = "";
-    else if (p.startsWith(top + "/")) p = p.slice(top.length + 1);
+  let real = "";
+  try {
+    real = realpathSync(p.startsWith("/") ? p : join(TOP, p)).replace(/\\/g, "/");
+  } catch {
+    real = "";
   }
-  if (p.startsWith("./")) p = p.slice(2);
-  // posix.normalize 对空串返回 "."，故空串直接透传，保持「仓库根本身」的语义
+  const top = topReal();
+  if (real !== "") {
+    if (real === top) p = "";
+    else if (real.startsWith(top + "/")) p = real.slice(top.length + 1);
+    else p = real;
+  } else {
+    for (const t of [TOP.replace(/\\/g, "/"), top]) {
+      if (p === t) { p = ""; break; }
+      if (p.startsWith(t + "/")) { p = p.slice(t.length + 1); break; }
+    }
+    if (p.startsWith("./")) p = p.slice(2);
+  }
   const out = p === "" ? "" : posix.normalize(p);
   normPathCache.set(file, out);
   return out;

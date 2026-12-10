@@ -179,7 +179,7 @@ gates:
     owner: 研发部
     validity:
       status: unmeasured
-    evidence: ["line-r1-console-log", "line-r1-script-whitelist", "line-r1-console-log-js", "line-r1-mp-ledger-timing-whitelist", "line-r1-mp-ledger-timing-outside-whitelist", "line-r1-e2e-case-whitelist", "line-r1-e2e-case-near-miss", "line-r1-e2e-case-plain-source", "line-r1-e2e-case-not-whitelisted-app", "line-r1-e2e-case-not-whitelisted-new-app", "line-r1-e2e-case-traversal", "line-r1-e2e-case-whitelist-real-app", "line-r1-e2e-case-whitelist-dachengzi"]
+    evidence: ["line-r1-console-log", "line-r1-script-whitelist", "line-r1-console-log-js", "line-r1-mp-ledger-timing-whitelist", "line-r1-mp-ledger-timing-outside-whitelist", "line-r1-e2e-case-whitelist", "line-r1-e2e-case-near-miss", "line-r1-e2e-case-plain-source", "line-r1-e2e-case-not-whitelisted-app", "line-r1-e2e-case-not-whitelisted-new-app", "line-r1-e2e-case-traversal", "line-r1-e2e-case-whitelist-real-app", "line-r1-e2e-case-whitelist-dachengzi", "line-r1-e2e-case-symlink-escape"]
 
   - id: R2
     sub: R2.secret-file

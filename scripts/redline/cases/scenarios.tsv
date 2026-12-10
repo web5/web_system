@@ -109,3 +109,4 @@ line-r1-e2e-case-not-whitelisted-new-app	files	apps/phantom-e2e/tests/e2e/cases/
 line-r1-e2e-case-traversal	files	apps/kedou-ai-minigram/tests/e2e/cases/../../../src/audit-evil.js	C2 穿越反证：归一后落到 apps/kedou-ai-minigram/src/audit-evil.js → 不命中 cases/*.js 白名单，报 1 error（直写同文件同样 1 error）
 line-r1-e2e-case-whitelist-real-app	files	apps/kedou-ai-minigram/tests/e2e/cases/probe.js	C3 正向对照：收窄后真实 app 的 e2e 卡仍免检 → 0 error（证明收窄没有误伤合法路径）
 line-r1-e2e-case-whitelist-dachengzi	files	apps/dachengzi-minigram/tests/e2e/cases/probe.js	C3 对照（第 2 条显式路径）：apps/dachengzi-minigram 的 e2e 卡同样 0 error（两条显式白名单各自有证据，防拼写漏）
+line-r1-e2e-case-symlink-escape	files	apps/kedou-ai-minigram/tests/e2e/cases/r1-symlink.js	P1 软链反证：白名单目录内的软链指向仓内含 console.log 的文件 → realpath 归一后落到 servers/audit-evil-target.js 不再命中白名单，报 1 error（不做 realpath 时会整体命中 cases/*.js 白名单 → 0 error）

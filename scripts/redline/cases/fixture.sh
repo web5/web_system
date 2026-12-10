@@ -700,6 +700,8 @@ TestScope: docs/test-scope/blocked.md" $t; t=$((t + 60))
   #      （新增 app 不再自动继承豁免 —— apps/* 通配面已消失）
   #   ⑤ 路径穿越：归一后 = apps/kedou-ai-minigram/src/audit-evil.js → 期望 1 error
   #      （归一没做时这条会整体命中 cases/*.js 白名单 → 0 error，即 C2 反证要钉住的回归）
+  #   ⑥ 软链穿越（P1）：cases/r1-symlink.js → ../../../../../servers/audit-evil-target.js
+  #      路径字符串在白名单内、真实文件在外 → 期望 1 error（realpath 之前是 0 error）
   # 与 r2fx / ledger timing 同理：写而不提交（files 模式只看工作区文件），
   #   否则既有 commit sha 与全部 diff 场景基线都要跟着变。
   _fx_write apps/kedou-ai-minigram/tests/e2e/cases/r1-dbg.js \
@@ -718,6 +720,16 @@ TestScope: docs/test-scope/blocked.md" $t; t=$((t + 60))
   # ⑤ 穿越反证的目标文件：C2 用 `cases/../../../src/audit-evil.js` 访问它
   _fx_write apps/kedou-ai-minigram/src/audit-evil.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  # ⑥ 软链穿越反证（P1）：白名单目录里的**软链**指向仓内含 console.log 的文件。
+  #    判据比对若只看路径字符串（不 realpath），该软链整体命中 cases/*.js 白名单 → 0 error；
+  #    realpath 归一后落到 servers/audit-evil-target.js（不在白名单）→ 1 error。
+  #    ⚠️ 只对 files / tree 口径成立：diff 模式下软链自身的新增行是「指向目标的路径文本」，
+  #       不含 console.log，本来就没有可判的行（见产物 §P1 的口径澄清）。
+  _fx_write servers/audit-evil-target.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  mkdir -p apps/kedou-ai-minigram/tests/e2e/cases
+  ln -sfn ../../../../../servers/audit-evil-target.js \
+    apps/kedou-ai-minigram/tests/e2e/cases/r1-symlink.js
   # C3 正向对照：两条显式白名单各自有证据，防拼写漏（第 2 条路径 = dachengzi）
   _fx_write apps/kedou-ai-minigram/tests/e2e/cases/probe.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
