@@ -4,7 +4,7 @@ import { appDir } from './config';
 import { addUsage, emptyLedger, type UsageDelta, type UsageLedger } from './usage';
 
 /**
- * 计量落盘：`~/.scenariodesk/usage.json`（权限 600）。
+ * 计量落盘：`~/.fangcun/usage.json`（权限 600）。
  * 与 config/audit 分开：重置计量不能碰配置，删配置也不该把用量清零。
  */
 

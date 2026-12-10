@@ -1,4 +1,4 @@
-# 场景舱 ScenarioDesk · 桌面端（S2：数据 / 通道 / 写作链）
+# 方寸 Fangcun · 桌面端（空间 / 数据 / 写作链）
 
 > 迁移来源：`~/workspace/artifact-collab-desktop`（12 文件映射见任务目录 `06-M0-能力盘点与迁移映射.md` §5）
 > 分支：`feat/scenario-desk-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
@@ -11,7 +11,7 @@ apps/scenario-desktop/
 ├── src/main/                   # 主进程：窗口 / SSE / 工具执行 / 审计 / 索引
 │   ├── index.ts                # IPC 通道注册 + 生命周期
 │   ├── aiBridge.ts             # 模型 SSE 通道 + 本地工具回合
-│   ├── config.ts               # ~/.scenariodesk/config.json + env（含 indexRoots / writeRoots）
+│   ├── config.ts               # ~/.fangcun/config.json + env（含 indexRoots / writeRoots）
 │   ├── audit.ts                # 只 append 的审计流水（无哈希链）
 │   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1，离线 34 项 / +网络 48 / +真模型 50）
 │   ├── ipc/                    # F4：senderPolicy（来源）+ schemas（zod）+ guard（唯一入口）
@@ -24,6 +24,33 @@ apps/scenario-desktop/
 packages/scenario-core/         # 场景包校验 + 工具注册表 + 分块 + 中文分词
 packages/collab-core/           # 协作内核（原样迁入，含 4 组契约测试）
 ```
+
+## 首次启动：选择语言与空间
+
+新装第一次打开会走三步（`App.vue` 的 onboarding）：
+
+1. **选语言**：中文 / English。目录名按它生成（`00-中枢` vs `00-Hub`），之后切界面语言不改目录名。
+2. **选目录**：系统目录选择器；方寸会在里面创建 `方寸空间/`。
+3. **空间已就绪**：逐行展示每个目录/文件的**用途 · AI 读 · AI 写 · 人可改**，点「开始使用」进入主界面。
+
+空间结构（zh）：
+
+```
+方寸空间/
+├── 使用说明.md
+├── 00-中枢/（收件箱、记忆.md、说明.md）
+├── 10-工作与办公/
+├── 20-知识资产/模板与规范/
+├── 30-创作与产物/      ← AI 可直接写；bundle 落这里
+├── 40-阅读与娱乐/
+└── .fangcun/           ← workspace.json / scaffold.json（固定英文）
+```
+
+权限：只有 `30-创作与产物/` 是 AI 直接可写；记忆走「提议→确认」；模板/收件箱/娱乐只读。
+初始化是**幂等**的：只补缺失项，不覆盖、不删除已有文件（单测 `workspace.test.ts` 覆盖）。
+
+数据目录：`~/.fangcun`（旧 `~/.scenariodesk` 首次启动自动**复制**迁移，旧目录保留）。
+从旧版升级后首次选空间时，旧产物会复制进 `30-创作与产物/`。
 
 ## SDD（规格驱动开发）
 
@@ -57,7 +84,7 @@ SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # +
 bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（61 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
-pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/ScenarioDesk.app + .dmg（零新依赖）
+pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/Fangcun.app + .dmg（零新依赖）
 ```
 
 > `pnpm --filter` 在 PATH 里没有 pnpm 时可换成 `node <dsh>/pnpm/bin/pnpm.mjs --filter scenario-desktop <script>`，
@@ -134,7 +161,7 @@ SCENARIO_MODEL=deepseek-v4-flash bash apps/scenario-desktop/scripts/dev-with-llm
 |---|---|---|
 | ① | 进程环境 | `AI_AGENT_TOKEN` / `AI_AGENT_BASE_URL` / `AI_MODEL` / `AI_MODEL_PROVIDER`（临时覆盖/排障） |
 | ② | `~/env_config/llm.env` | **唯一凭证来源**；`TOKENHUB_*` 优先、`TOKENPLAN_*` 兜底；`SCENARIO_LLM_ENV` 可换路径 |
-| ③ | `~/.scenariodesk/config.json` | 旧路径，不建议写 token |
+| ③ | `~/.fangcun/config.json` | 旧路径，不建议写 token |
 
 `provider` 不显式配置时：llm.env 里有 key + baseUrl → `openai`，否则 `gateway`；
 config.json 显式写了 `provider` 就尊重它。状态栏只显示 token 的**来源**
@@ -145,7 +172,7 @@ config.json 显式写了 `provider` 就尊重它。状态栏只显示 token 的*
 ```bash
 env -u ELECTRON_RUN_AS_NODE -u AI_AGENT_TOKEN -u AI_AGENT_BASE_URL -u AI_MODEL -u AI_MODEL_PROVIDER \
   SCENARIO_SMOKE=1 SCENARIO_MODEL_SMOKE=1 \
-  "/Applications/ScenarioDesk.app/Contents/MacOS/Electron"
+  "/Applications/Fangcun.app/Contents/MacOS/Electron"
 # 期望：窗口实际 sandbox + 模型通道 — provider=openai/deepseek-v4-pro · token=llm-env
 ```
 
@@ -192,10 +219,10 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 
 🔴 三个边界（刻意这么定）：
 1. **不自动塞 Keychain**（A1）：先让用户自己选「用平台体验」还是「开通自己的账户」；Keychain 等 F6。
-2. **own 模式的 Key 明文存 `~/.scenariodesk/config.json`（权限 600）**，设置页明确提示；**永不回传**
+2. **own 模式的 Key 明文存 `~/.fangcun/config.json`（权限 600）**，设置页明确提示；**永不回传**
    到渲染层（`settings:get` 只给 `hasToken`，冒烟有断言 `!('token' in settings)`）。
 3. **额度超限只拦平台模式**：`credentialMode=platform` 且已用 ≥ 额度 → 回合直接拒绝并引导去设置；
-   own 模式不设限（用户自己付费）。计量写 `~/.scenariodesk/usage.json`（600），与 config/audit 分开。
+   own 模式不设限（用户自己付费）。计量写 `~/.fangcun/usage.json`（600），与 config/audit 分开。
 
 token 计量来源：兼容端点返回 `usage` 就用服务端的；没返回（实测 TokenHub 流式常不给）就按
 `字符数 / 1.6` 估算并在界面标「（估算）」——**宁可高估，不把额度用穿**。
@@ -241,7 +268,7 @@ token 计量来源：兼容端点返回 `usage` 就用服务端的；没返回�
 
 ## 配置
 
-`~/.scenariodesk/config.json`（缺省也能起窗）：
+`~/.fangcun/config.json`（缺省也能起窗）：
 
 ```json
 {
@@ -250,7 +277,7 @@ token 计量来源：兼容端点返回 `usage` 就用服务端的；没返回�
   "packId": "stock-research",
   "allowedRoots": ["/Users/you"],
   "indexRoots": ["/Users/you/Documents/研报"],
-  "writeRoots": ["/Users/you/Documents/场景舱产物"]
+  "writeRoots": ["/Users/you/Documents/研究/方寸空间/30-创作与产物"]
 }
 ```
 
@@ -258,12 +285,16 @@ token 计量来源：兼容端点返回 `usage` 就用服务端的；没返回�
 |---|---|---|
 | `allowedRoots` | 读文件 / 建索引的允许范围（D-17，敏感目录另有一层排除） | `[home]` |
 | `indexRoots` | `/index` 不带参数时要索引的目录（V1 不自动猜目录） | `[]` |
-| `writeRoots` | **F5 写白名单**：脚本/模型给的路径只能落这些目录 | `[~/.scenariodesk/artifacts]`（不可移除，配置只做追加） |
+| `writeRoots` | **F5 写白名单**：脚本/模型给的路径只能落这些目录 | `[~/.fangcun/artifacts]`（不可移除，配置只做追加） |
 | `quoteProvider` | 行情通道：`auto`（有 westock CLI 就用）/ `gtimg`（只用 HTTPS）/ `westock`（只用 CLI） | `auto` |
 | `quoteBin` | westock CLI 路径 | `~/.local/bin/westock` |
 
 环境变量优先：`AI_AGENT_BASE_URL` / `AI_AGENT_TOKEN`。
 🔴 token 目前走配置文件（Keychain 在 M1 接），因此该文件权限应为 600，**不得入库**。
+
+> 改名迁移（2026-12-10）：数据目录从 `~/.scenariodesk` 改为 `~/.fangcun`。
+> 首次启动会把旧目录**复制**过来（旧目录保留，可回退）；选工作区后产物还会复制进
+> `<空间>/30-创作与产物/`。
 
 ## S2 数据接入 · 行情（`data.quote`）
 
@@ -333,7 +364,7 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 产物区不再是占位文档。点「新建文章」会在**可写白名单目录**里落一个 bundle：
 
 ```
-~/.scenariodesk/artifacts/<YYYY-MM-DD>-<任务slug>-<HHmm>/
+~/.fangcun/artifacts/<YYYY-MM-DD>-<任务slug>-<HHmm>/
 ├── manifest.json                 # bundle_id / task / created_at / model / files / sources / revisions / compliance
 └── 04-article/
     ├── draft-v1.md               # 文章骨架（可编辑，保存回到这里）
@@ -425,20 +456,20 @@ node scripts/package-mac.mjs --no-dmg     # 只出 .app
 
 | 路径 | 说明 |
 |---|---|
-| `dist/ScenarioDesk.app` | 可双击；`Contents/Resources/app` 里是 `out/` + `resources/` + `node_modules/zod` |
-| `dist/ScenarioDesk-<ver>-<arch>.dmg` | 拖进 Applications 即可（ad-hoc 签名，未公证） |
+| `dist/Fangcun.app` | 可双击；`Contents/Resources/app` 里是 `out/` + `resources/` + `node_modules/zod` |
+| `dist/Fangcun-<ver>-<arch>.dmg` | 拖进 Applications 即可（ad-hoc 签名，未公证） |
 
 🔴 **本机双击秒退的根因与修法**：launchd 环境里若带 `ELECTRON_RUN_AS_NODE=1`，双击启动会继承它 →
 Electron 退化成 Node，进程 250ms 内 `exit(0)`，看起来「打不开」。脚本在 Info.plist 里写
 `LSEnvironment.ELECTRON_RUN_AS_NODE=""`（应用级环境变量，只影响本 app），实测：
 launchd 里设 1、Finder 双击仍能正常起窗。从**已污染的终端**里 `open` 启动仍会继承终端环境，
-这时用 `env -u ELECTRON_RUN_AS_NODE open dist/ScenarioDesk.app` 或直接双击。
+这时用 `env -u ELECTRON_RUN_AS_NODE open dist/Fangcun.app` 或直接双击。
 
 冒烟验证出包（不开 dev server、走生产 CSP）：
 
 ```bash
 env -u ELECTRON_RUN_AS_NODE SCENARIO_SMOKE=1 \
-  "dist/ScenarioDesk.app/Contents/MacOS/Electron"
+  "dist/Fangcun.app/Contents/MacOS/Electron"
 ```
 
 本脚本**不做**：公证（notarization）、自动更新源、DMG 背景图、arm64/x64 双架构打包。
@@ -459,5 +490,5 @@ Electron 45 的 Node 24（ABI 150）与系统 Node 22 的 ABI 不同，装出来
 | 检索 | `src/main/indexer/search.ts` | bm25 排序 + 每文件最多 3 块 + 摘要 + 「为什么命中」+ 引用坐标；单字 CJK（「房」）走 LIKE 兜底 |
 | 工具 | `src/main/tools/kb.ts` | `kb.index`（medium）/ `kb.search`（low）/ `kb.stats`（low），走既有 risk 门禁与审计 |
 
-索引库在 `~/.scenariodesk/index/scenariodesk.db`；删除索引不影响审计流水。
+索引库在 `~/.fangcun/index/scenariodesk.db`；删除索引不影响审计流水。
 `kb.index` 是**同步等待**的（V1）：大目录会占住主进程到扫完，进度回调已就位但 UI 还没接 —— 文件监听与后台队列排 M1。

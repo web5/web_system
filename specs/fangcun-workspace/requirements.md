@@ -101,3 +101,9 @@
 - 2026-12-10 建立 spec；目录/权限/语言方案见 20 号设计 v0.3（已冻结）。
 - 2026-12-10 P1/P2 落地：`workspaceScaffold.ts`（13 单测）+ `workspace.ts` 幂等初始化（10 单测）。
   余下 P3（IPC + 首启引导 UI + 冒烟）与 P4（改名迁移）。
+- 2026-12-10 P3/P4 落地：
+  - IPC：`workspace:get` / `workspace:init` / `dialog:pickDirectory`；活动空间写入 config；
+  - 首启引导三步 UI（语言 → 目录 → 权限表 → 开始使用）；冒烟模式跳过引导；
+  - R1 改名：显示名「方寸 Fangcun」、Bundle ID `com.fangcun.app`、数据目录 `~/.fangcun`
+    （启动复制迁移，旧目录保留）；产物目录改为 `<空间>/30-创作与产物`（未选空间时回落客户端目录）；
+  - 复测：单测 308/308 · 冒烟 43/43（打包版同样）。

@@ -102,6 +102,15 @@ export const recoverPathSchema = z
   })
   .strict();
 
+/** 首次选工作区：只接受一个绝对目录 + 语言，其余由初始化清单决定 */
+export const workspaceInitSchema = z
+  .object({
+    root: z.string().min(1).max(4096),
+    locale: z.enum(['zh-CN', 'en-US']),
+    name: z.string().min(1).max(120).optional(),
+  })
+  .strict();
+
 /** 设置页保存：只接受白名单字段（writeRoots / allowedRoots 这类安全边界不在这里改） */
 export const settingsSaveSchema = z
   .object({

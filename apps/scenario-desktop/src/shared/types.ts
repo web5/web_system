@@ -79,6 +79,14 @@ export interface AppStatus {
   tokenSource?: 'env' | 'llm-env' | 'config' | 'none'
   /** 凭证文件路径（默认 ~/env_config/llm.env） */
   credentialPath?: string
+  /** 空间/界面语言（首次安装选择） */
+  locale?: 'zh-CN' | 'en-US'
+  /** 是否已选工作区（未选则进首启引导；冒烟模式下跳过） */
+  workspaceConfigured?: boolean
+  workspaceRoot?: string
+  workspaceName?: string
+  /** 冒烟模式：跳过首启引导，避免阻塞 UI 断言 */
+  smoke?: boolean
 }
 
 export interface ToolRunResponse {

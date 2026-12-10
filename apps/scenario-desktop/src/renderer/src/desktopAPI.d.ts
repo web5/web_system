@@ -103,6 +103,20 @@ interface DesktopAPI {
   app: {
     status: () => Promise<AppStatus>;
   };
+  workspace: {
+    get: () => Promise<{ ok: boolean; workspace?: unknown; locale: 'zh-CN' | 'en-US'; scaffold: unknown[] }>;
+    init: (payload: { root: string; locale: 'zh-CN' | 'en-US'; name?: string }) => Promise<{
+      ok: boolean;
+      workspace?: unknown;
+      scaffold?: unknown[];
+      created?: string[];
+      readmePath?: string;
+      migrated?: { copied: string[]; skipped: string[] };
+      error?: string;
+      code?: string;
+    }>;
+    pickDirectory: () => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+  };
   settings: {
     get: () => Promise<{
       ok: boolean;

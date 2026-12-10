@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -11,7 +11,9 @@ import path from 'node:path';
 export type ModelProvider = 'gateway' | 'openai';
 
 /** 应用私有目录：配置 / 审计 / 索引都在这下面（与原型 ~/.agentartifact 区分开） */
-export const APP_DIR_NAME = '.scenariodesk';
+export const APP_DIR_NAME = '.fangcun';
+/** 旧数据目录（改名前的 .scenariodesk）；启动时一次性复制到新目录，旧目录保留 */
+export const LEGACY_APP_DIR_NAME = '.scenariodesk';
 
 export interface AppConfig {
   /** 通道提供方 */
@@ -52,10 +54,17 @@ export interface AppConfig {
   credentialMode: CredentialMode;
   /** 平台体验额度（token 数，本机计量；仅 platform 模式生效） */
   trialQuotaTokens: number;
+  /** 用户选的工作区根目录（方寸空间 的上一级）；未选时为 undefined */
+  workspaceRoot?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  /** 界面/空间语言（首次安装选择；目录名按它生成） */
+  locale: WorkspaceLocale;
 }
 
 export type TokenSource = 'env' | 'llm-env' | 'config' | 'none';
 export type CredentialMode = 'platform' | 'own';
+export type WorkspaceLocale = 'zh-CN' | 'en-US';
 
 /** 默认体验额度：20 万 tokens —— 够写十几篇文章，用完后引导用户换成自己的 Key */
 export const DEFAULT_TRIAL_QUOTA = 200_000;
@@ -195,6 +204,56 @@ export function appDir(): string {
   return path.join(homedir(), APP_DIR_NAME);
 }
 
+/**
+ * 改名迁移（R1）：`~/.scenariodesk` → `~/.fangcun`。
+ * 🔴 复制而不是移动：旧目录保留一个版本周期，出问题可回退。
+ * 只在启动时调一次；已存在新目录则跳过。
+ */
+export function migrateLegacyAppDir(): { migrated: boolean; from: string; to: string } {
+  const override = process.env['SCENARIO_APP_DIR'];
+  if (typeof override === 'string' && override.trim().length > 0) {
+    return { migrated: false, from: '', to: override.trim() };
+  }
+  const from = path.join(homedir(), LEGACY_APP_DIR_NAME);
+  const to = path.join(homedir(), APP_DIR_NAME);
+  if (existsSync(to) || !existsSync(from)) return { migrated: false, from, to };
+  try {
+    cpSync(from, to, { recursive: true, force: false, errorOnExist: false });
+    writeFileSync(path.join(to, '.migrated-from'), `${from}\n${new Date().toISOString()}\n`, 'utf-8');
+    return { migrated: true, from, to };
+  } catch {
+    return { migrated: false, from, to };
+  }
+}
+
+/** 读配置里的工作区根 + 其 manifest 的产物目录（同步，供 artifactsDir 用） */
+function workspaceArtifactsDir(): string | null {
+  const root = readConfigFileLike()['workspaceRoot'];
+  if (typeof root !== 'string' || root.trim().length === 0) return null;
+  for (const spaceName of ['方寸空间', 'Fangcun Space']) {
+    const manifestFile = path.join(root, spaceName, '.fangcun', 'workspace.json');
+    try {
+      const manifest = JSON.parse(readFileSync(manifestFile, 'utf-8')) as { spaceRoot?: unknown; paths?: Record<string, unknown> };
+      const creations = manifest.paths?.['creations'];
+      if (typeof manifest.spaceRoot === 'string' && typeof creations === 'string') {
+        return path.join(manifest.spaceRoot, creations);
+      }
+    } catch {
+      // 继续试另一种语言的目录名
+    }
+  }
+  return null;
+}
+
+function readConfigFileLike(): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(readFileSync(configPath(), 'utf-8')) as unknown;
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function configPath(): string {
   return path.join(appDir(), 'config.json');
 }
@@ -208,9 +267,9 @@ export function indexPath(): string {
   return path.join(appDir(), 'index', 'scenariodesk.db');
 }
 
-/** 产物目录（V1 唯一默认可写目录，F5 写白名单的基线） */
+/** 产物目录：有工作区时是 `<space>/30-创作与产物`，否则回落到客户端私有目录（首启未选空间） */
 export function artifactsDir(): string {
-  return path.join(appDir(), 'artifacts');
+  return workspaceArtifactsDir() ?? path.join(appDir(), 'artifacts');
 }
 
 export function defaultQuoteBin(): string {
@@ -265,6 +324,11 @@ export function loadConfig(): AppConfig {
     },
   });
 
+  const workspaceRoot = typeof fileCfg.workspaceRoot === 'string' && fileCfg.workspaceRoot.trim() ? fileCfg.workspaceRoot : undefined;
+  const workspaceName = typeof fileCfg.workspaceName === 'string' ? fileCfg.workspaceName : undefined;
+  const workspaceId = typeof fileCfg.workspaceId === 'string' ? fileCfg.workspaceId : undefined;
+  const locale: WorkspaceLocale = fileCfg.locale === 'en-US' ? 'en-US' : 'zh-CN';
+
   const quoteRaw = process.env['SCENARIO_QUOTE_PROVIDER'] ?? fileCfg.quoteProvider ?? 'auto';
   const quoteProvider: QuoteProvider =
     quoteRaw === 'gtimg' || quoteRaw === 'westock' ? quoteRaw : 'auto';
@@ -281,7 +345,12 @@ export function loadConfig(): AppConfig {
     trialQuotaTokens,
     packId: fileCfg.packId ?? 'stock-research',
     allowedRoots: roots.length > 0 ? roots : [homedir()],
-    indexRoots,
+    // 未显式配索引目录时，默认索引工作区（空间信息处理的锚）
+    indexRoots: indexRoots.length > 0 ? indexRoots : workspaceRoot ? [workspaceRoot] : [],
+    ...(workspaceRoot ? { workspaceRoot } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(workspaceName ? { workspaceName } : {}),
+    locale,
     // 可写目录永远是「artifact 目录 + 用户显式加白」，配置文件不能把 artifact 目录删掉
     writeRoots: [...new Set([artifactsDir(), ...writeRoots])],
     quoteProvider,
@@ -298,6 +367,10 @@ export interface ConfigPatch {
   provider?: ModelProvider;
   trialQuotaTokens?: number;
   indexRoots?: string[];
+  workspaceRoot?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  locale?: WorkspaceLocale;
 }
 
 function readConfigFile(): Record<string, unknown> {
@@ -326,6 +399,10 @@ export function saveConfig(patch: ConfigPatch): { ok: true; path: string } {
   put('provider', patch.provider);
   put('trialQuotaTokens', patch.trialQuotaTokens);
   put('indexRoots', patch.indexRoots);
+  put('workspaceRoot', patch.workspaceRoot);
+  put('workspaceId', patch.workspaceId);
+  put('workspaceName', patch.workspaceName);
+  put('locale', patch.locale);
   if (patch.token !== undefined) {
     if (patch.token.trim().length > 0) next['token'] = patch.token.trim();
     else delete next['token'];

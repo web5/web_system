@@ -25,7 +25,7 @@ async function runKbIndex(input: unknown, ctx: ToolContext): Promise<ToolResult>
       ok: false,
       as_of: asOf,
       error:
-        '没有声明要索引的目录：在 ~/.scenariodesk/config.json 里加 indexRoots（字符串数组），或调用时传 path。V1 不自动猜目录（05 §5.1 的「只答是/否」在 M1）。',
+        '没有声明要索引的目录：在 ~/.fangcun/config.json 里加 indexRoots（字符串数组），或调用时传 path。V1 不自动猜目录（05 §5.1 的「只答是/否」在 M1）。',
     };
   }
 

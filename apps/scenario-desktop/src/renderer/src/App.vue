@@ -232,6 +232,34 @@ interface SettingsView {
   indexPath: string;
 }
 
+/** 工作区（方寸空间） */
+interface WorkspaceView {
+  id: string;
+  name: string;
+  root: string;
+  spaceRoot: string;
+  locale: 'zh-CN' | 'en-US';
+  paths: Record<string, string>;
+}
+interface ScaffoldView {
+  key: string;
+  kind: 'dir' | 'file';
+  path: string;
+  purpose: string;
+  ai: 'none' | 'read' | 'propose-write' | 'write';
+  userEditable: boolean;
+}
+
+const workspace = ref<WorkspaceView | null>(null);
+const workspaceScaffold = ref<ScaffoldView[]>([]);
+const onboarding = ref<'none' | 'language' | 'directory' | 'ready'>('none');
+const onboardingLocale = ref<'zh-CN' | 'en-US'>(
+  (navigator.language ?? '').toLowerCase().startsWith('en') ? 'en-US' : 'zh-CN',
+);
+const pickedDir = ref<string | null>(null);
+const onboardingBusy = ref(false);
+const onboardingError = ref<string | null>(null);
+
 const settingsOpen = ref(false);
 const settingsSaving = ref(false);
 const settingsMsg = ref<string | null>(null);
@@ -252,6 +280,65 @@ function formatTokens(n: number | null | undefined): string {
   if (v >= 10_000) return `${Math.round(v / 1000)}k`;
   if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
   return String(v);
+}
+
+function aiReadLabel(e: ScaffoldView): string {
+  return e.ai === 'none' ? '—' : '✓';
+}
+function aiWriteLabel(e: ScaffoldView): string {
+  return e.ai === 'write' ? '可直接写' : e.ai === 'propose-write' ? '提议→确认' : '—';
+}
+
+function chooseOnboardingLocale(locale: 'zh-CN' | 'en-US'): void {
+  onboardingLocale.value = locale;
+  onboarding.value = 'directory';
+}
+
+async function pickWorkspaceDir(): Promise<void> {
+  onboardingError.value = null;
+  try {
+    const res = await window.desktopAPI.workspace.pickDirectory();
+    if (!res.ok) {
+      if (!res.canceled) onboardingError.value = res.error ?? '没有选到目录';
+      return;
+    }
+    pickedDir.value = res.path ?? null;
+  } catch (err) {
+    onboardingError.value = (err as Error).message;
+  }
+}
+
+async function initWorkspaceNow(): Promise<void> {
+  if (!pickedDir.value || onboardingBusy.value) return;
+  onboardingBusy.value = true;
+  onboardingError.value = null;
+  try {
+    const res = await window.desktopAPI.workspace.init({
+      root: pickedDir.value,
+      locale: onboardingLocale.value,
+    });
+    if (!res.ok) {
+      onboardingError.value = res.error ?? '初始化失败';
+      return;
+    }
+    workspace.value = (res.workspace as WorkspaceView) ?? null;
+    workspaceScaffold.value = (res.scaffold as ScaffoldView[]) ?? [];
+    onboarding.value = 'ready';
+  } catch (err) {
+    onboardingError.value = (err as Error).message;
+  } finally {
+    onboardingBusy.value = false;
+  }
+}
+
+async function finishOnboarding(): Promise<void> {
+  onboarding.value = 'none';
+  appStatus.value = await window.desktopAPI.app.status();
+  await refreshBundles();
+  if (workspace.value) {
+    push('system', `空间已就绪：${workspace.value.spaceRoot}`);
+    status.value = `空间：${workspace.value.name}`;
+  }
 }
 
 async function refreshUsage(): Promise<void> {
@@ -639,6 +726,14 @@ onMounted(async () => {
   // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
   void refreshUsage();
+
+  // 方寸空间：没有工作区且非冒烟 → 进首启引导
+  const wsRes = await window.desktopAPI.workspace.get();
+  if (wsRes.ok) {
+    workspace.value = (wsRes.workspace as WorkspaceView | null) ?? null;
+    workspaceScaffold.value = (wsRes.scaffold as ScaffoldView[]) ?? [];
+    if (!workspace.value && !appStatus.value.smoke) onboarding.value = 'language';
+  }
 });
 
 onBeforeUnmount(() => {
@@ -1308,8 +1403,8 @@ async function saveDoc(): Promise<void> {
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <span class="logo">场景舱</span>
-        <span class="sub">ScenarioDesk</span>
+        <span class="logo">方寸</span>
+        <span class="sub">Fangcun</span>
       </div>
       <div class="topbar-center">
         <select class="pack-select" :value="currentPack?.id ?? ''" title="场景包">
@@ -1547,6 +1642,8 @@ async function saveDoc(): Promise<void> {
       <span>{{ agentState }}</span>
       <span v-if="usage" class="sep">|</span>
       <span v-if="usage" class="muted">用量 {{ formatTokens(usage.total) }}</span>
+      <span v-if="workspace" class="sep">|</span>
+      <span v-if="workspace" class="muted" :title="workspace.spaceRoot">空间 {{ workspace.name }}</span>
       <span class="spacer" />
       <span v-if="appStatus" class="muted">
         {{ appStatus.provider }}<template v-if="appStatus.model">/{{ appStatus.model }}</template> · token
@@ -1557,6 +1654,67 @@ async function saveDoc(): Promise<void> {
         config {{ appStatus?.configPath ? `…${appStatus.configPath.slice(-30)}` : '—' }}
       </span>
     </footer>
+
+    <div v-if="onboarding !== 'none'" class="onboarding">
+      <div class="ob-card">
+        <header class="ob-head">
+          <span class="ob-logo">方寸 <span>Fangcun</span></span>
+          <span class="ob-step">{{ onboarding === 'language' ? '1 / 3' : onboarding === 'directory' ? '2 / 3' : '3 / 3' }}</span>
+        </header>
+
+        <section v-if="onboarding === 'language'" class="ob-body">
+          <h2>选择语言</h2>
+          <p class="ob-note">目录名会按这个语言生成；之后切换界面语言不会改目录名。</p>
+          <div class="ob-langs">
+            <button class="ob-lang" :class="{ active: onboardingLocale === 'zh-CN' }" @click="chooseOnboardingLocale('zh-CN')">
+              <strong>中文</strong>
+              <span>00-中枢 / 10-工作与办公 / 20-知识资产 …</span>
+            </button>
+            <button class="ob-lang" :class="{ active: onboardingLocale === 'en-US' }" @click="chooseOnboardingLocale('en-US')">
+              <strong>English</strong>
+              <span>00-Hub / 10-Work / 20-Knowledge …</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-else-if="onboarding === 'directory'" class="ob-body">
+          <h2>选择你的空间目录</h2>
+          <p class="ob-note">方寸会在这个目录里创建「方寸空间」并读写文件。建议选一个长期沉淀资料的地方。</p>
+          <div class="ob-path"><code>{{ pickedDir ?? '还没有选择目录' }}</code></div>
+          <div class="ob-actions">
+            <button class="ghost" @click="pickWorkspaceDir">选择目录</button>
+            <button class="primary" :disabled="!pickedDir || onboardingBusy" @click="initWorkspaceNow">
+              {{ onboardingBusy ? '初始化中…' : '初始化空间' }}
+            </button>
+          </div>
+          <p v-if="onboardingError" class="ob-error">{{ onboardingError }}</p>
+        </section>
+
+        <section v-else class="ob-body">
+          <h2>空间已就绪</h2>
+          <p class="ob-note">{{ workspace?.spaceRoot }}</p>
+          <div class="ob-table">
+            <table>
+              <thead>
+                <tr><th>路径</th><th>用途</th><th>AI 读</th><th>AI 写</th><th>人可改</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="e in workspaceScaffold" :key="e.key">
+                  <td><code>{{ e.path }}</code></td>
+                  <td>{{ e.purpose }}</td>
+                  <td>{{ aiReadLabel(e) }}</td>
+                  <td>{{ aiWriteLabel(e) }}</td>
+                  <td>{{ e.userEditable ? '✓' : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="ob-actions">
+            <button class="primary" data-action="onboarding-done" @click="finishOnboarding">开始使用</button>
+          </div>
+        </section>
+      </div>
+    </div>
 
     <div v-if="settingsOpen" class="settings-overlay" @click.self="settingsOpen = false">
       <aside class="settings-panel" role="dialog" aria-label="设置">
@@ -1625,6 +1783,15 @@ async function saveDoc(): Promise<void> {
               rows="3"
               placeholder="一行一个目录；/index 不带参数时用第一个"
             />
+          </section>
+
+          <section class="sp-section">
+            <h3>空间</h3>
+            <p v-if="workspace" class="sp-note">
+              <strong>{{ workspace.name }}</strong><br />
+              <code>{{ workspace.spaceRoot }}</code>
+            </p>
+            <p v-else class="sp-note">还没有选择空间（重启后会进入引导）。</p>
           </section>
 
           <section class="sp-section sp-paths">
@@ -2546,6 +2713,146 @@ button.ghost:disabled {
 .setup-cta .mini {
   height: 24px;
   border-color: rgba(249, 115, 22, 0.5);
+}
+
+/* 首启引导 */
+.onboarding {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+}
+.ob-card {
+  width: 820px;
+  max-width: 94vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+.ob-head {
+  flex: 0 0 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+.ob-logo {
+  font-size: 15px;
+  font-weight: 700;
+}
+.ob-logo span {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #9ca3af;
+}
+.ob-step {
+  font-size: 11px;
+  color: #9ca3af;
+}
+.ob-body {
+  padding: 24px;
+  overflow: auto;
+}
+.ob-body h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+.ob-note {
+  margin: 0 0 16px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #6b7280;
+}
+.ob-langs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ob-lang {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px;
+  text-align: left;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+}
+.ob-lang:hover,
+.ob-lang.active {
+  border-color: var(--brand);
+  background: #fff7ed;
+}
+.ob-lang strong {
+  font-size: 15px;
+}
+.ob-lang span {
+  font-size: 11px;
+  color: #9ca3af;
+  line-height: 1.6;
+}
+.ob-path {
+  padding: 12px;
+  border-radius: 8px;
+  background: #f9fafb;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+.ob-path code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #374151;
+  word-break: break-all;
+}
+.ob-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+.ob-error {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #dc2626;
+}
+.ob-table {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 8px;
+}
+.ob-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.ob-table th,
+.ob-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  vertical-align: top;
+}
+.ob-table th {
+  position: sticky;
+  top: 0;
+  background: #fafafa;
+  color: #6b7280;
+  font-weight: 600;
+}
+.ob-table code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #374151;
 }
 
 /* 设置抽屉 */

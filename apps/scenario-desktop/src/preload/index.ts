@@ -134,6 +134,29 @@ const desktopAPI = {
   app: {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
   },
+  /** 方寸空间：首启选目录 → 初始化 → 权限表 */
+  workspace: {
+    get: () =>
+      ipcRenderer.invoke('workspace:get') as Promise<{
+        ok: boolean;
+        workspace?: unknown;
+        locale: 'zh-CN' | 'en-US';
+        scaffold: unknown[];
+      }>,
+    init: (payload: { root: string; locale: 'zh-CN' | 'en-US'; name?: string }) =>
+      ipcRenderer.invoke('workspace:init', payload) as Promise<{
+        ok: boolean;
+        workspace?: unknown;
+        scaffold?: unknown[];
+        created?: string[];
+        readmePath?: string;
+        migrated?: { copied: string[]; skipped: string[] };
+        error?: string;
+        code?: string;
+      }>,
+    pickDirectory: () =>
+      ipcRenderer.invoke('dialog:pickDirectory') as Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>,
+  },
   /** 设置页（A1：平台体验 / 自己的 Token 账户）—— token 只写不读，返回面里没有 token 值 */
   settings: {
     get: () =>

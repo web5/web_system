@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -37,6 +37,40 @@ export interface InitResult {
   created: string[];
   existing: string[];
   readmePath: string;
+}
+
+/**
+ * 把旧客户端产物复制进新空间（只复制，不移动；已存在同名 bundle 跳过）。
+ * 用于首次选工作区时把 `~/.fangcun/artifacts/*`（或迁移来的旧目录）搬进 `30-创作与产物/`。
+ */
+export async function migrateArtifacts(fromDir: string, toDir: string): Promise<{ copied: string[]; skipped: string[] }> {
+  const copied: string[] = [];
+  const skipped: string[] = [];
+  let entries: string[] = [];
+  try {
+    entries = await readdir(fromDir);
+  } catch {
+    return { copied, skipped };
+  }
+  await mkdir(toDir, { recursive: true });
+  for (const name of entries) {
+    const src = path.join(fromDir, name);
+    const dst = path.join(toDir, name);
+    try {
+      await lstat(dst);
+      skipped.push(name);
+      continue;
+    } catch {
+      // 目标不存在 → 复制
+    }
+    try {
+      await cp(src, dst, { recursive: true, force: false, errorOnExist: false });
+      copied.push(name);
+    } catch {
+      skipped.push(name);
+    }
+  }
+  return { copied, skipped };
 }
 
 export function metaDir(spaceRoot: string): string {

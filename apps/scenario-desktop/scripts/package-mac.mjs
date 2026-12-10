@@ -66,8 +66,9 @@ async function jsonToPlist(file, obj) {
 async function main() {
   const pkg = JSON.parse(await readFile(path.join(APP_DIR, 'package.json'), 'utf-8'));
   const version = String(pkg.version ?? '0.0.0');
-  const productName = 'ScenarioDesk';
-  const bundleId = 'com.scenariodesk.app';
+  const productName = 'Fangcun';
+  const displayName = '方寸';
+  const bundleId = 'com.fangcun.app';
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 
   const electronApp = path.join(APP_DIR, 'node_modules', 'electron', 'dist', 'Electron.app');
@@ -118,8 +119,8 @@ async function main() {
   // Info.plist：名字 / 版本 / bundle id / 图标
   const infoPlist = path.join(bundle, 'Contents', 'Info.plist');
   const plist = await plistToJson(infoPlist);
-  plist.CFBundleDisplayName = productName;
-  plist.CFBundleName = productName;
+  plist.CFBundleDisplayName = displayName;
+  plist.CFBundleName = displayName;
   plist.CFBundleIdentifier = bundleId;
   plist.CFBundleShortVersionString = version;
   plist.CFBundleVersion = version;

@@ -1,10 +1,12 @@
 import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import {
   applyDraftToManifest,
   buildArticleBundle,
   BUILTIN_PACKS,
+  resolveScaffold,
   draftFileName,
   draftRelativePath,
   getBuiltinPack,
@@ -20,7 +22,7 @@ import type {
 } from '../shared/types';
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
-import { artifactsDir, configPath, loadConfig, publicSettings, saveConfig } from './config';
+import { appDir, artifactsDir, configPath, loadConfig, migrateLegacyAppDir, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
 import {
   aiRunSchema,
@@ -37,12 +39,14 @@ import {
   recoverWriteSchema,
   settingsSaveSchema,
   toolRunSchema,
+  workspaceInitSchema,
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
 import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
+import { findWorkspace, initWorkspace, migrateArtifacts } from './workspace';
 import { remainingTokens, totalTokens } from './usage';
 import { readUsage, resetUsage, usagePath } from './usageStore';
 
@@ -53,7 +57,7 @@ import { readUsage, resetUsage, usagePath } from './usageStore';
 
 // 🔴 应用身份必须在 whenReady 之前设定：裸跑时 app.name 是 "Electron"，多 Electron 应用会共用
 //    userData 与单实例锁，第二个实例会静默退出。
-app.setName('ScenarioDesk');
+app.setName('方寸');
 
 /**
  * 沙箱开关：**默认开**（07 §3.2 已实测 8/8，前提是 preload 编译为 CJS）。
@@ -67,7 +71,7 @@ function createWindow(): void {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    title: '场景舱 ScenarioDesk',
+    title: '方寸 Fangcun',
     backgroundColor: '#FFFFFF',
     // Windows/Linux 用这个；macOS 走 app.dock.setIcon / 打包后的 .icns
     icon: path.join(app.getAppPath(), 'resources', 'icon.png'),
@@ -453,6 +457,62 @@ handleVoid('pack:current', () => {
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
 });
 
+// ── IPC：工作区（方寸空间）──
+handleVoid('dialog:pickDirectory', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
+  if (!win) return { ok: false, error: '找不到可用窗口' };
+  const res = await dialog.showOpenDialog(win, {
+    title: '选择你的空间目录',
+    message: '场景舱会在这个目录里创建「方寸空间」并读写文件',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (res.canceled || res.filePaths.length === 0) return { ok: false, canceled: true };
+  await appendAudit({ actor: 'human', action: 'workspace.pick', detail: res.filePaths[0] });
+  return { ok: true, path: res.filePaths[0] };
+});
+
+handleVoid('workspace:get', async () => {
+  const cfg = loadConfig();
+  const workspace = cfg.workspaceRoot ? await findWorkspace(cfg.workspaceRoot) : null;
+  const locale = workspace?.locale ?? cfg.locale;
+  return { ok: true, workspace, locale, scaffold: resolveScaffold(locale) };
+});
+
+handle('workspace:init', workspaceInitSchema, async (payload) => {
+  const res = await initWorkspace({
+    root: payload.root,
+    locale: payload.locale,
+    ...(payload.name ? { name: payload.name } : {}),
+  });
+  const manifest = res.manifest;
+  const creationsRel = manifest.paths['creations'] ?? '30-创作与产物';
+  const legacyArtifacts = path.join(appDir(), 'artifacts');
+  const target = path.join(manifest.spaceRoot, creationsRel);
+  let migrated = { copied: [] as string[], skipped: [] as string[] };
+  if (existsSync(legacyArtifacts) && path.resolve(legacyArtifacts) !== path.resolve(target)) {
+    migrated = await migrateArtifacts(legacyArtifacts, target);
+  }
+  saveConfig({
+    workspaceRoot: payload.root,
+    workspaceId: manifest.id,
+    workspaceName: manifest.name,
+    locale: manifest.locale,
+  });
+  await appendAudit({
+    actor: 'human',
+    action: 'workspace.init',
+    detail: `${manifest.spaceRoot} · ${manifest.locale} · created=${res.created.length} · moved=${migrated.copied.length}`,
+  });
+  return {
+    ok: true,
+    workspace: manifest,
+    scaffold: resolveScaffold(manifest.locale),
+    created: res.created,
+    readmePath: res.readmePath,
+    migrated,
+  };
+});
+
 // ── IPC：设置 / 用量（A1：平台体验 vs 自己的 Token 账户）──
 handleVoid('settings:get', () => ({ ok: true, settings: publicSettings(loadConfig()) }));
 
@@ -521,6 +581,11 @@ handleVoid('app:status', (): AppStatus => {
     ...(cfg.model ? { model: cfg.model } : {}),
     tokenSource: cfg.tokenSource,
     credentialPath: cfg.credentialPath,
+    locale: cfg.locale,
+    workspaceConfigured: Boolean(cfg.workspaceRoot),
+    ...(cfg.workspaceRoot ? { workspaceRoot: cfg.workspaceRoot } : {}),
+    ...(cfg.workspaceName ? { workspaceName: cfg.workspaceName } : {}),
+    smoke: process.env['SCENARIO_SMOKE'] === '1',
   };
 });
 
@@ -548,6 +613,10 @@ app.on('window-all-closed', () => {
 });
 
 void app.whenReady().then(() => {
+  // macOS 菜单栏/关于面板的品牌名（开发态下系统菜单仍显示 Electron，属 Electron 运行时限制）
+  app.setAboutPanelOptions({ applicationName: '方寸 Fangcun', applicationVersion: app.getVersion() });
+  // 改名迁移：~/.scenariodesk → ~/.fangcun（复制不移动，旧目录保留）
+  migrateLegacyAppDir();
   // 🔴 dev 模式下 macOS 会用 Electron 默认图标（不是我们的），必须显式设置一次；
   //    打包后由 build/icon.icns 接管（electron-builder 约定路径）。
   if (process.platform === 'darwin' && !app.isPackaged && app.dock) {

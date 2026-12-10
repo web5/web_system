@@ -48,7 +48,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
   try {
     // 样例文件必须落在 home 内：file.read 的白名单默认只有 home（/var/folders 下的 tmpdir 会被正确拒绝）
-    const dir = await mkdtemp(path.join(os.homedir(), '.scenariodesk-smoke-'));
+    const dir = await mkdtemp(path.join(os.homedir(), '.fangcun-smoke-'));
     const file = path.join(dir, 'sample.md');
     await writeFile(file, '# 冒烟样例\n第一行\n第二行\n第三行\n', 'utf-8');
 
@@ -415,7 +415,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     if (uiProbe.path) uiProbeDir = uiProbe.path.split('/04-article/')[0] ?? '';
 
     // ①e4 chat-v2：工具结果卡片（离线，用 /read 的本地回合触发 tool_call/tool_result）
-    const cardDir = await mkdtemp(path.join(os.homedir(), '.scenariodesk-smoke-card-'));
+    const cardDir = await mkdtemp(path.join(os.homedir(), '.fangcun-smoke-card-'));
     const cardFile = path.join(cardDir, 'card.md');
     await writeFile(cardFile, '# 卡片测试\n\n一句话。\n', 'utf-8');
     const cardUi = (await win.webContents.executeJavaScript(`(async () => {
@@ -456,7 +456,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const logo = (await win.webContents.executeJavaScript(
       'document.querySelector(".brand .logo")?.textContent ?? "(none)"',
     )) as string;
-    record('渲染进程挂载', logo.includes('场景舱'), `标题元素=${logo}`);
+    record('渲染进程挂载', logo.includes('方寸') || logo.includes('场景舱'), `标题元素=${logo}`);
 
     // ③ 本地工具回合事件流
     const events: Array<Record<string, unknown>> = [];
@@ -640,7 +640,7 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     );
 
     // ⑦ 本地索引（node:sqlite + FTS5）：建索引 → 中文检索 → 引用坐标可回读
-    const kbDir = await mkdtemp(path.join(os.homedir(), '.scenariodesk-smoke-idx-'));
+    const kbDir = await mkdtemp(path.join(os.homedir(), '.fangcun-smoke-idx-'));
     const kbFile = path.join(kbDir, '研报.md');
     await writeFile(kbFile, '# 研报\n\n## 摘要\n\n净息差 1.83%，同比下降 12bp。\n', 'utf-8');
     const kbIndex = (await win.webContents.executeJavaScript(

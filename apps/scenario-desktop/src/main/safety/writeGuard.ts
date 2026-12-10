@@ -7,7 +7,7 @@ import { isInsideRoots, isSensitivePath, normalizePath } from './paths';
  *
  * 判定顺序（任一步不过就拒，不"先写了再说"）：
  *   ① 敏感清单      —— ~/.ssh、.env、id_rsa 之类，写也不给写；
- *   ② 字面白名单    —— 归一化后的绝对路径必须落在 writeRoots（默认只有 ~/.scenariodesk/artifacts）；
+ *   ② 字面白名单    —— 归一化后的绝对路径必须落在 writeRoots（默认只有 ~/.fangcun/artifacts）；
  *   ③ 真实路径白名单 —— 把「最深的已存在祖先」realpath 一遍再拼回来，防 `artifacts/link/x.md`
  *                      这种「目录本身是软链、指到根外」的逃逸；
  *   ④ 目标本身是软链 —— 不写（避免顺着链接改到别处）。
