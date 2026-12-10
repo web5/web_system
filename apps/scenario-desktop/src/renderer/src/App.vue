@@ -2362,6 +2362,23 @@ button.ghost:disabled {
   border-top: 1px solid rgba(0, 0, 0, 0.1);
   margin: 10px 0;
 }
+.md-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12.5px;
+}
+.md-body th,
+.md-body td {
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.md-body th {
+  background: #f9fafb;
+  font-weight: 600;
+}
 
 /* 工具结果卡片（默认折叠） */
 .tool-card {

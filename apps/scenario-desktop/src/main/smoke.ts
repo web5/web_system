@@ -670,6 +670,16 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         toolAnswer.replace(/\s+/g, ' ').slice(0, 60),
       );
 
+      // 回合收口：工具循环结束后 busy 必须恢复，按钮不能卡在「生成中…」
+      const busyAfter = (await win.webContents.executeJavaScript(
+        `document.querySelector('.composer')?.getAttribute('data-busy')`,
+      )) as string | null;
+      record(
+        '回合收口：工具循环后 busy 复位',
+        busyAfter === '0',
+        `data-busy=${String(busyAfter)}`,
+      );
+
       const reasoningFold = (await win.webContents.executeJavaScript(
         `(() => { const d = document.querySelector('details.reasoning'); return { exists: Boolean(d), open: d ? d.open : null }; })()`,
       )) as { exists?: boolean; open?: boolean | null };

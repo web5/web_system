@@ -68,9 +68,18 @@ function renderInline(text: string, schemes: string[]): string {
 }
 
 interface Block {
-  type: 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'ul' | 'ol' | 'quote' | 'pre' | 'hr';
+  type: 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'ul' | 'ol' | 'quote' | 'pre' | 'hr' | 'table';
   lines: string[];
   lang?: string;
+  /** 表格行（含表头），已按 | 拆分 */
+  rows?: string[][];
+}
+
+function splitRow(line: string): string[] {
+  const trimmed = line.trim();
+  const inner = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed;
+  const body = inner.endsWith('|') ? inner.slice(0, -1) : inner;
+  return body.split('|').map((c) => c.trim());
 }
 
 function isBlockStart(line: string): boolean {
@@ -125,6 +134,18 @@ function parseBlocks(markdown: string): Block[] {
     if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
       blocks.push({ type: 'hr', lines: [] });
       i += 1;
+      continue;
+    }
+
+    // 管道表格：`| a | b |` + `| --- | --- |` + 数据行
+    if (/^\s*\|/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|?\s*$/.test(lines[i + 1] ?? '')) {
+      const rows: string[][] = [splitRow(line)];
+      i += 2;
+      while (i < lines.length && /^\s*\|/.test(lines[i] ?? '')) {
+        rows.push(splitRow(lines[i] ?? ''));
+        i += 1;
+      }
+      blocks.push({ type: 'table', lines: [], rows });
       continue;
     }
 
@@ -206,6 +227,17 @@ export function renderMarkdown(markdown: string, opts: RenderOptions = {}): Rend
       case 'ol':
         out.push(`<ol>${block.lines.map((l) => `<li>${renderInline(l, schemes)}</li>`).join('')}</ol>`);
         break;
+      case 'table': {
+        const rows = block.rows ?? [];
+        const head = rows[0] ?? [];
+        const body = rows.slice(1);
+        const th = head.map((c) => `<th>${renderInline(c, schemes)}</th>`).join('');
+        const tbody = body
+          .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c, schemes)}</td>`).join('')}</tr>`)
+          .join('');
+        out.push(`<table><thead><tr>${th}</tr></thead><tbody>${tbody}</tbody></table>`);
+        break;
+      }
       case 'p':
       default:
         out.push(`<p>${renderInline(block.lines.join('\n'), schemes).replace(/\n/g, '<br />')}</p>`);

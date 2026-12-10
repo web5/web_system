@@ -81,7 +81,7 @@ pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core
 pnpm --filter scenario-desktop build      # 产物 out/
 SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（44 项）
 SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（59 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（65 项，TokenHub）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（66 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/Fangcun.app + .dmg（零新依赖）

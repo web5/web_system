@@ -236,8 +236,10 @@ export function parseWestockTable(markdown: string): QuoteSnapshot[] {
       peTtm: num(get(row, 'pe_ratio')),
       peFwd: num(get(row, 'pe_fwd')),
       pb: num(get(row, 'pb_ratio')),
-      totalMarketCapYi: round2(num(get(row, 'total_market_cap'))),
-      floatMarketCapYi: round2(num(get(row, 'circulating_market_cap'))),
+      // 🔴 westock 的市值字段是**元**（实测 218819999999.99997），必须换算成亿元；
+      //    此前误按「已是亿元」处理，界面上会出现「2188200000000 亿」
+      totalMarketCapYi: yuanToYi(get(row, 'total_market_cap')),
+      floatMarketCapYi: yuanToYi(get(row, 'circulating_market_cap')),
       high52w: num(get(row, 'high_52week')),
       low52w: num(get(row, 'low_52week')),
       chg5d: num(get(row, 'chg_5d')),

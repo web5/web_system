@@ -392,7 +392,6 @@ async function streamChat(
   if (!res.ok || !res.body) {
     const detail = (await res.text().catch(() => '')).slice(0, 300);
     send({ type: 'error', message: `模型端点返回 HTTP ${res.status}${detail ? `：${detail}` : ''}` });
-    send({ type: 'done' });
     return { text: '', toolCalls: [] };
   }
 
@@ -451,7 +450,11 @@ async function runOpenAiPrompt(
     answer += text;
     if (abort.signal.aborted) return answer;
     if (toolCalls.length === 0 || round === 4) {
-      if (toolCalls.length > 0) send({ type: 'info', kind: 'tool-limit', data: { note: '已达 4 轮工具上限，基于已有结果作答' } });
+      if (toolCalls.length > 0) {
+        send({ type: 'info', kind: 'tool-limit', data: { note: '已达 4 轮工具上限，基于已有结果作答' } });
+      }
+      // 🔴 回合收口必须发 done：否则渲染层 busy 永远停在「生成中…」
+      send({ type: 'done' });
       return answer;
     }
 
@@ -514,6 +517,7 @@ async function runOpenAiPrompt(
     }
   }
 
+  send({ type: 'done' });
   return answer;
 }
 

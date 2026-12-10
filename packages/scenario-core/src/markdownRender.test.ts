@@ -19,6 +19,19 @@ describe('块级渲染', () => {
     expect(renderMarkdown('1. 一\n2. 二').html).toBe('<ol><li>一</li><li>二</li></ol>');
   });
 
+  it('管道表格渲染成 table（模型常输出行情表）', () => {
+    const html = renderMarkdown('| 指标 | 数值 |\n| --- | --- |\n| 现价 | 69.90 |\n| 涨跌 | -0.04 |').html;
+    expect(html).toContain('<table><thead><tr><th>指标</th><th>数值</th></tr></thead>');
+    expect(html).toContain('<td>现价</td><td>69.90</td>');
+    expect(html).not.toContain('| --- |');
+  });
+
+  it('表格单元格里的 HTML 仍然转义', () => {
+    const html = renderMarkdown('| A |\n| --- |\n| <script>x</script> |').html;
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+  });
+
   it('引用与分隔线', () => {
     const html = renderMarkdown('> 引用一行\n> 第二行\n\n---').html;
     expect(html).toContain('<blockquote>引用一行<br />第二行</blockquote>');
