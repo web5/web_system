@@ -68,7 +68,7 @@
 | [`release-platform`](./release-platform/) | 已实现 | requirements.md · design.md · page-spec-v5-nodes.md … +1 | 2026-11-06 |
 | [`remote-backend-release`](./remote-backend-release/) | 已实现 | design.md | 2026-11-06 |
 | [`remote-mf-pointer`](./remote-mf-pointer/) | 待评审 | design.md | 2026-11-06 |
-| [`scenario-desktop-chat-v2`](./scenario-desktop-chat-v2/) | 方案设计中 | requirements.md · design.md | 2026-12-10 |
+| [`scenario-desktop-chat-v2`](./scenario-desktop-chat-v2/) | 已实现 | requirements.md · design.md | 2026-12-10 |
 | [`service-config-delivery`](./service-config-delivery/) | 已实现 | design.md · tech-design-internal-key-delivery.md | 2026-11-06 |
 | [`static-cdn-phase2`](./static-cdn-phase2/) | 已实现 | design.md · tech-design-sync-boundary.md | 2026-11-06 |
 | [`tts-continuity`](./tts-continuity/) | 待评审 | design.md · page-spec-tts-disabled.md | 2026-11-06 |

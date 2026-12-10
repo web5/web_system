@@ -14,7 +14,7 @@
 | 写作链（bundle / 多稿 / 核查 / 文风 / 自动保存） | [`scenario-desktop-writing`](./../scenario-desktop-writing/requirements.md) | `packages/scenario-core/src/{articleBundle,drafts,markdown,factcheck,style,prompt}.ts` + `App.vue` | 已实现 | 单测 56 + 冒烟 9 |
 | 凭证与体验额度（平台 / 自己的 Key） | [`scenario-desktop-credentials`](./../scenario-desktop-credentials/requirements.md) | `src/main/{config,usage,usageStore,aiBridge}.ts` + 设置抽屉 | 已实现 | 单测 16 + 冒烟 3 |
 | macOS 出包（.app / dmg） | [`scenario-desktop-packaging`](./../scenario-desktop-packaging/requirements.md) | `scripts/package-mac.mjs` | 已实现 | 打包版冒烟 37/37 |
-| 对话体验 v2（Markdown / 工具卡 / 证据卡） | [`scenario-desktop-chat-v2`](./../scenario-desktop-chat-v2/requirements.md) · [design](./../scenario-desktop-chat-v2/design.md) | 待实现 | 方案设计中 | 验收判据见 spec |
+| 对话体验 v2（Markdown / 工具卡 / 证据卡） | [`scenario-desktop-chat-v2`](./../scenario-desktop-chat-v2/requirements.md) · [design](./../scenario-desktop-chat-v2/design.md) | 已实现 | 冒烟 3 条 + 单测 21 条 |
 | 写作不丢稿（.bak / 启动恢复） | [`scenario-desktop-draft-recovery`](./../scenario-desktop-draft-recovery/requirements.md) | 待实现 | 需求编写中 | 验收判据见 spec |
 
 ## 本产品的 SDD 流程（照做即可）

@@ -1,6 +1,6 @@
 # 设计方案 · scenario-desktop-chat-v2
 
-> 状态：方案设计中 ｜ 2026-12-10
+> 状态：已实现 ｜ 2026-12-10
 > 上游：[`requirements.md`](./requirements.md)（判据的单一事实源，本文件不复述）
 
 ## 0. 结论先行

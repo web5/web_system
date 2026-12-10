@@ -336,6 +336,41 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     );
     if (uiProbe.path) uiProbeDir = uiProbe.path.split('/04-article/')[0] ?? '';
 
+    // ①e4 chat-v2：工具结果卡片（离线，用 /read 的本地回合触发 tool_call/tool_result）
+    const cardDir = await mkdtemp(path.join(os.homedir(), '.scenariodesk-smoke-card-'));
+    const cardFile = path.join(cardDir, 'card.md');
+    await writeFile(cardFile, '# 卡片测试\n\n一句话。\n', 'utf-8');
+    const cardUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (let w = 0; w < 60; w += 1) {
+        const c = document.querySelector('.composer');
+        if (!c || c.getAttribute('data-busy') !== '1') break;
+        await sleep(100);
+      }
+      const ta = document.querySelector('.composer textarea');
+      if (!ta) return { found: false, closed: false, text: 'no-textarea' };
+      ta.focus();
+      ta.value = ${JSON.stringify(`/read ${cardFile}`)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(80);
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      for (let i = 0; i < 120; i += 1) {
+        await sleep(100);
+        const card = document.querySelector('.tool-card');
+        if (card) {
+          const details = card.querySelector('details');
+          return { found: true, closed: details ? !details.open : false, text: card.textContent || '' };
+        }
+      }
+      return { found: false, closed: false, text: 'timeout' };
+    })()`)) as { found?: boolean; closed?: boolean; text?: string };
+    record(
+      '聊天 v2：工具结果卡片（默认折叠）',
+      cardUi.found === true && cardUi.closed === true && String(cardUi.text ?? '').includes('file.read'),
+      cardUi.found ? `折叠=${String(cardUi.closed)} · ${String(cardUi.text).slice(0, 40)}` : String(cardUi.text).slice(0, 60),
+    );
+    await rm(cardDir, { recursive: true, force: true });
+
     // 清理冒烟产物（保留用户自己的产物）
     if (bundleNew.dir) await rm(String(bundleNew.dir), { recursive: true, force: true });
 
@@ -380,16 +415,20 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
     // ③b 渲染层真的把完整路径 + 复制按钮画出来了（用户明确要求的那条）
     await new Promise((resolve) => setTimeout(resolve, 400)); // 等 Vue 把事件渲染成 DOM
-    const renderedPath = (await win.webContents.executeJavaScript(
-      "document.querySelector('.pathrow .filepath')?.textContent ?? ''",
-    )) as string;
-    const copyLabel = (await win.webContents.executeJavaScript(
-      "document.querySelector('.pathrow .mini')?.textContent?.trim() ?? ''",
-    )) as string;
+    // 会话里可能已有多个 pathrow（例如卡片探针的临时文件），按目标路径找，不赌「第一个」
+    const pathInfo = (await win.webContents.executeJavaScript(`(() => {
+      const rows = Array.from(document.querySelectorAll('.pathrow'));
+      const target = rows.find((r) => (r.querySelector('.filepath')?.textContent || '') === ${JSON.stringify(file)});
+      if (!target) return { path: '', copy: '' };
+      return {
+        path: target.querySelector('.filepath')?.textContent || '',
+        copy: target.querySelector('.mini')?.textContent?.trim() || '',
+      };
+    })()`)) as { path: string; copy: string };
     record(
       '工具结果展示完整路径 + 复制按钮',
-      renderedPath === file && copyLabel.length > 0,
-      `DOM 路径=${renderedPath.slice(-42)} · 按钮=${copyLabel}`,
+      pathInfo.path === file && pathInfo.copy.length > 0,
+      `DOM 路径=${pathInfo.path.slice(-42)} · 按钮=${pathInfo.copy}`,
     );
 
     // ③d 输入 `/` 唤起命令面板（命令 + 已注册工具），Enter 采纳
@@ -494,6 +533,15 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         .join('').length;
       const usage = modelEvents.find((e) => e['type'] === 'usage');
       const errEvent = modelEvents.find((e) => e['type'] === 'error');
+      const reasoningFold = (await win.webContents.executeJavaScript(
+        `(() => { const d = document.querySelector('details.reasoning'); return { exists: Boolean(d), open: d ? d.open : null }; })()`,
+      )) as { exists?: boolean; open?: boolean | null };
+      record(
+        '聊天 v2：思考默认折叠',
+        reasoningFold.exists === true && reasoningFold.open === false,
+        `exists=${String(reasoningFold.exists)} · open=${String(reasoningFold.open)}`,
+      );
+
       record(
         '模型通道真实流式',
         answer.length > 0 && !errEvent,
@@ -796,6 +844,34 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
           flowUi.includes('Acc') &&
           flowUi.includes('不构成投资建议'),
         flowUi.replace(/\s+/g, ' ').slice(-110),
+      );
+
+      // 聊天 v2：assistant 的 Markdown 渲染（/report 摘要里有 `- ` 列表）
+      const mdUi = (await win.webContents.executeJavaScript(`(async () => {
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        for (let w = 0; w < 60; w += 1) {
+          const c = document.querySelector('.composer');
+          if (!c || c.getAttribute('data-busy') !== '1') break;
+          await sleep(100);
+        }
+        const ta = document.querySelector('.composer textarea');
+        if (!ta) return { lis: 0, why: 'no-textarea' };
+        ta.focus();
+        ta.value = '/report 600519';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(80);
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        for (let i = 0; i < 160; i += 1) {
+          await sleep(100);
+          const lis = document.querySelectorAll('.md-body li').length;
+          if (lis > 0) return { lis, why: '' };
+        }
+        return { lis: 0, why: (document.querySelector('.messages')?.textContent || '').slice(-120) };
+      })()`)) as { lis?: number; why?: string };
+      record(
+        '聊天 v2：assistant Markdown 渲染（列表 → <li>）',
+        Number(mdUi.lis ?? 0) >= 1,
+        mdUi.lis ? `li=${String(mdUi.lis)}` : String(mdUi.why ?? '').slice(0, 80),
       );
 
       // 龙虎榜：002268 近期上过榜（12-08/09），但换成其它时点可能未上榜 —— 断言只认口径，不赌具体榜单

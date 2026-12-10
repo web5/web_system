@@ -12,9 +12,11 @@ import {
   evidenceFromToolResult,
   evidenceToHtml,
   factcheckMarkdown,
+  foldMessages,
   formatDraftLine,
   formatFactcheckMarkdown,
   formatStyleSummary,
+  renderMarkdown,
   type EvidenceInput,
   type FactcheckResult,
   type StyleProfile,
@@ -31,6 +33,16 @@ interface ChatMessage {
   path?: string;
   /** 可作为文章证据的数据块（行情/资金流/公告/检索） */
   evidence?: EvidenceInput;
+  /** 工具结果卡片（v2：默认折叠，展开看输入/输出） */
+  card?: {
+    title: string;
+    status: 'running' | 'ok' | 'fail';
+    input?: string;
+    output?: string;
+    asOf?: string;
+  };
+  /** 出错时是否可一键重试（重发最近一条用户指令） */
+  retryable?: boolean;
 }
 
 interface SlashCommand {
@@ -323,6 +335,11 @@ let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 载入文档时会触发一次 update，别让它立刻回写 */
 let loadingDoc = false;
 const copiedKey = ref<string | null>(null);
+/** 消息区最多显示多少条（超出折叠；展开是视图层行为，不删数据） */
+const CHAT_FOLD_LIMIT = 200;
+const chatExpanded = ref(false);
+/** 最近一条用户指令：错误重试时直接重发它 */
+const lastInstruction = ref<string | null>(null);
 
 let seq = 0;
 let unsub: (() => void) | null = null;
@@ -341,6 +358,17 @@ const tokenSourceLabel = computed(() => {
   const src = appStatus.value?.tokenSource ?? 'none';
   return TOKEN_SOURCE_LABEL[src] ?? src;
 });
+
+const foldedChat = computed(() => foldMessages(messages.value, CHAT_FOLD_LIMIT, chatExpanded.value));
+
+/** assistant 消息按白名单 Markdown 渲染（HTML 已在 core 里转义，v-html 只吃我们生成的标签） */
+function mdHtml(m: ChatMessage): string {
+  return renderMarkdown(m.text).html;
+}
+
+function cardStatusLabel(status: 'running' | 'ok' | 'fail'): string {
+  return status === 'running' ? '进行中' : status === 'ok' ? '成功' : '失败';
+}
 
 const currentBundleName = computed(() => {
   const b = bundles.value.find((x) => x.dir === currentBundle.value);
@@ -434,7 +462,10 @@ function handleEvent(ev: AiEvent): void {
       appendReasoning(ev.text);
       break;
     case 'tool_call':
-      push('tool', `→ 调用工具 ${ev.name}`, { callId: ev.callId, meta: JSON.stringify(ev.input) });
+      push('tool', `→ 调用工具 ${ev.name}`, {
+        callId: ev.callId,
+        card: { title: ev.name, status: 'running', input: JSON.stringify(ev.input, null, 2) },
+      });
       break;
     case 'tool_result': {
       const target = messages.value.find((m) => m.callId === ev.callId);
@@ -444,14 +475,23 @@ function handleEvent(ev: AiEvent): void {
       const dataPath =
         typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>)['path'] : undefined;
       const evidence = ev.ok ? evidenceFromToolResult(ev.name, ev.data, ev.as_of) : null;
+      const output = ev.ok ? previewOf(ev.data) : (ev.error ?? '未知错误');
       if (target) {
         target.text = head;
-        target.meta = ev.ok ? previewOf(ev.data) : ev.error;
+        target.meta = output;
+        target.card = {
+          title: target.card?.title ?? ev.name,
+          status: ev.ok ? 'ok' : 'fail',
+          ...(target.card?.input ? { input: target.card.input } : {}),
+          output,
+          asOf: ev.as_of,
+        };
         if (typeof dataPath === 'string') target.path = dataPath;
         if (evidence) target.evidence = evidence;
       } else {
         push('tool', head, {
           callId: ev.callId,
+          card: { title: ev.name, status: ev.ok ? 'ok' : 'fail', output, asOf: ev.as_of },
           ...(typeof dataPath === 'string' ? { path: dataPath } : {}),
           ...(evidence ? { evidence } : {}),
         });
@@ -474,11 +514,13 @@ function handleEvent(ev: AiEvent): void {
       );
       void refreshUsage();
       break;
-    case 'error':
-      push('error', ev.message);
+    case 'error': {
+      const failed = push('error', ev.message);
+      failed.retryable = Boolean(lastInstruction.value);
       busy.value = false;
       agentState.value = AgentState.Idle;
       break;
+    }
     case 'info': {
       const note =
         typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>)['note'] : undefined;
@@ -848,6 +890,7 @@ async function runToolCommand(text: string): Promise<void> {
 
 async function sendInstruction(text: string, pickedPath?: string): Promise<void> {
   push('user', text);
+  lastInstruction.value = text;
   if (pickedPath) push('system', `已选择文件：${pickedPath}`);
   assistantId = null;
   reasoningId = null;
@@ -861,6 +904,13 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
     docSnapshot: editor.value?.getText() ?? '',
     ...(currentPack.value ? { packId: currentPack.value.id } : {}),
   });
+}
+
+/** 错误重试：重发最近一条用户指令（不新增输入） */
+function retryLast(): void {
+  const text = lastInstruction.value;
+  if (!text) return;
+  void sendInstruction(text);
 }
 
 async function abortTurn(): Promise<void> {
@@ -1189,22 +1239,66 @@ async function saveDoc(): Promise<void> {
               <button class="mini" data-action="settings-cta" @click="openSettings">选择使用方式</button>
             </div>
           </div>
-          <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
+
+          <div v-if="foldedChat.hidden > 0" class="fold-note">
+            已折叠更早的 {{ foldedChat.hidden }} 条消息
+            <button class="mini" data-action="unfold" @click="chatExpanded = true">展开</button>
+          </div>
+          <div v-else-if="chatExpanded && messages.length > CHAT_FOLD_LIMIT" class="fold-note">
+            已展开全部 {{ messages.length }} 条
+            <button class="mini" @click="chatExpanded = false">收起</button>
+          </div>
+
+          <div v-for="m in foldedChat.visible" :key="m.id" class="msg" :class="m.role" :data-role="m.role">
             <div class="role">{{ m.role }}</div>
-            <div class="text">{{ m.text }}</div>
+
+            <details v-if="m.role === 'reasoning'" class="reasoning">
+              <summary>思考（{{ m.text.length }} 字）</summary>
+              <pre class="reasoning-body">{{ m.text }}</pre>
+            </details>
+
+            <div v-else-if="m.role === 'assistant'" class="text md-body" v-html="mdHtml(m)"></div>
+
+            <div v-else-if="m.card" class="tool-card">
+              <div class="tc-head">
+                <span class="tc-title">{{ m.card.title }}</span>
+                <span class="tc-badge" :class="m.card.status">{{ cardStatusLabel(m.card.status) }}</span>
+                <span class="tc-asof">{{ m.card.asOf || '—' }}</span>
+              </div>
+              <details class="tc-detail">
+                <summary>输入 / 输出</summary>
+                <pre v-if="m.card.input" class="tc-pre">{{ m.card.input }}</pre>
+                <pre v-if="m.card.output" class="tc-pre">{{ m.card.output }}</pre>
+              </details>
+            </div>
+
+            <div v-else class="text">{{ m.text }}</div>
+
             <div v-if="m.path" class="pathrow">
               <code class="filepath">{{ m.path }}</code>
               <button class="mini" @click="copyPath(m.path, `msg-${m.id}`)">
                 {{ copiedKey === `msg-${m.id}` ? '已复制' : '复制' }}
               </button>
             </div>
+
             <div v-if="m.evidence" class="evidence-row">
-              <span class="ev-tag">证据 · {{ m.evidence.kind }} · as_of {{ m.evidence.asOf }}</span>
+              <div class="ev-head">
+                <span class="ev-tag">证据 · {{ m.evidence.kind }}</span>
+                <span class="ev-src">{{ m.evidence.source }}</span>
+              </div>
+              <div class="ev-sum">{{ m.evidence.summary }}</div>
+              <div class="ev-meta">
+                数据时间 {{ m.evidence.dataTime ?? '—' }} · as_of {{ m.evidence.asOf }}
+              </div>
               <button class="mini" data-action="insert-evidence" @click="insertEvidence(m)">插入到文章</button>
             </div>
-            <pre v-if="m.meta" class="meta">{{ m.meta }}</pre>
+
+            <pre v-if="m.meta && !m.card" class="meta">{{ m.meta }}</pre>
+
+            <button v-if="m.retryable" class="mini retry" data-action="retry" @click="retryLast()">重试</button>
           </div>
         </div>
+
         <div class="composer" :data-busy="busy ? '1' : '0'">
           <div v-if="paletteVisible" class="palette">
             <div class="palette-group">命令</div>
@@ -1725,17 +1819,206 @@ button.ghost:disabled {
 }
 .evidence-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   margin-top: 6px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-left: 3px solid var(--accent);
   background: #f6fbfb;
   border-radius: 4px;
 }
+.ev-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
 .ev-tag {
   font-size: 10.5px;
   color: #0b6b6a;
+}
+.ev-src {
+  font-size: 10.5px;
+  color: #6b7280;
+}
+.ev-sum {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #374151;
+}
+.ev-meta {
+  font-size: 10px;
+  color: #9ca3af;
+}
+.evidence-row .mini {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+/* Markdown 消息（内容已由 core 白名单渲染，这里只做排版） */
+.md-body {
+  white-space: normal;
+}
+.md-body > :first-child {
+  margin-top: 0;
+}
+.md-body > :last-child {
+  margin-bottom: 0;
+}
+.md-body p {
+  margin: 0 0 8px;
+}
+.md-body h1 {
+  font-size: 17px;
+  margin: 4px 0 8px;
+}
+.md-body h2 {
+  font-size: 15.5px;
+  margin: 12px 0 6px;
+}
+.md-body h3 {
+  font-size: 14px;
+  margin: 10px 0 4px;
+}
+.md-body h4 {
+  font-size: 13px;
+  margin: 8px 0 4px;
+}
+.md-body ul,
+.md-body ol {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.md-body li {
+  margin: 2px 0;
+}
+.md-body blockquote {
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--accent);
+  background: #f6fbfb;
+  color: #374151;
+}
+.md-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  background: #f3f4f6;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.md-body pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 8px;
+  overflow: auto;
+}
+.md-body pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 12px;
+}
+.md-body a {
+  color: #0b6b6a;
+  text-decoration: underline;
+}
+.md-body hr {
+  border: 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.1);
+  margin: 10px 0;
+}
+
+/* 工具结果卡片（默认折叠） */
+.tool-card {
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  background: #fcfcfd;
+  padding: 8px 10px;
+}
+.tc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tc-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: #374151;
+}
+.tc-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.tc-badge.running {
+  background: #fff7ed;
+  color: #b45309;
+}
+.tc-badge.ok {
+  background: #f0fbfa;
+  color: #0b6b6a;
+}
+.tc-badge.fail {
+  background: #fef3f2;
+  color: #b42318;
+}
+.tc-asof {
+  margin-left: auto;
+  font-size: 10px;
+  color: #9ca3af;
+}
+.tc-detail summary {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: #9ca3af;
+  cursor: pointer;
+}
+.tc-pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 6px;
+  font-size: 11px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 思考（默认折叠） */
+.reasoning summary {
+  font-size: 11px;
+  color: #9ca3af;
+  cursor: pointer;
+}
+.reasoning-body {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: #9ca3af;
+  font-style: italic;
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+
+/* 折叠提示 */
+.fold-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.mini.retry {
+  margin-top: 6px;
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #dc2626;
+  background: #fff;
 }
 
 /* 输入区 */
