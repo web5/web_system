@@ -15,7 +15,7 @@ import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig
 import type { FileReadOutput } from './tools/fileRead';
 import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool } from './tools';
-import { appendMessage, createConversation, getConversation } from './conversations';
+import { appendMessage, createConversation, getConversation, linkConversation } from './conversations';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -89,8 +89,13 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
 
     // 会话：没有 id 就新建；有 id 读历史（读不到也新建，不阻断）
     const conversation = req.conversationId
-      ? (await getConversation(req.conversationId)) ?? (await createConversation())
-      : await createConversation();
+      ? (await getConversation(req.conversationId)) ??
+        (await createConversation(req.bundleId ? { bundleId: req.bundleId } : {}))
+      : await createConversation(req.bundleId ? { bundleId: req.bundleId } : {});
+    if (req.bundleId && conversation.bundleId !== req.bundleId) {
+      await linkConversation(conversation.id, req.bundleId);
+      conversation.bundleId = req.bundleId;
+    }
     const last = conversation.messages[conversation.messages.length - 1];
     const duplicate =
       last?.role === 'user' &&

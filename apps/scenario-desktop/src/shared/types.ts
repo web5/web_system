@@ -8,6 +8,8 @@ export interface AiRunRequest {
   conversationId?: string
   model?: string
   packId?: string
+  /** 会话作用域：bundle:<目录> 或 file:<路径> */
+  bundleId?: string
 }
 
 export type RiskLevel = 'low' | 'medium' | 'high'

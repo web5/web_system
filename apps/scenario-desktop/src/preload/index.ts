@@ -137,7 +137,10 @@ const desktopAPI = {
   conversation: {
     latest: () =>
       ipcRenderer.invoke('conversation:latest') as Promise<{ ok: boolean; conversation?: unknown }>,
-    new: () => ipcRenderer.invoke('conversation:new') as Promise<{ ok: boolean; conversation?: unknown }>,
+    new: (payload: { bundleId?: string } = {}) =>
+      ipcRenderer.invoke('conversation:new', payload) as Promise<{ ok: boolean; conversation?: unknown }>,
+    forScope: (payload: { scope: string }) =>
+      ipcRenderer.invoke('conversation:for-scope', payload) as Promise<{ ok: boolean; conversation?: unknown }>,
     get: (payload: { id: string }) =>
       ipcRenderer.invoke('conversation:get', payload) as Promise<{ ok: boolean; conversation?: unknown }>,
   },

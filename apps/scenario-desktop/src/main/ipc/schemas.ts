@@ -17,6 +17,8 @@ export const aiRunSchema = z
     conversationId: z.string().max(200).optional(),
     model: z.string().max(200).optional(),
     packId: z.string().max(100).optional(),
+    /** 会话作用域：bundle:<目录> 或 file:<路径>；用于「对话跟着文档走」 */
+    bundleId: z.string().max(4096).optional(),
   })
   .strict();
 
@@ -99,6 +101,18 @@ export const recoverWriteSchema = z
 export const recoverPathSchema = z
   .object({
     path: z.string().min(1).max(4096),
+  })
+  .strict();
+
+export const conversationScopeSchema = z
+  .object({
+    scope: z.string().min(1).max(4096),
+  })
+  .strict();
+
+export const conversationNewSchema = z
+  .object({
+    bundleId: z.string().min(1).max(4096).optional(),
   })
   .strict();
 

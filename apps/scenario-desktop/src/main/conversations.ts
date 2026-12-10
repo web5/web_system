@@ -131,6 +131,36 @@ export async function appendMessage(id: string, msg: { role: 'user' | 'assistant
   return run;
 }
 
+/** 按作用域（bundle:<dir> 或 file:<path>）找最近一条会话；没有返回 null */
+export async function conversationForScope(scope: string): Promise<Conversation | null> {
+  const all = await allConversations();
+  return all.find((c) => c.bundleId === scope) ?? null;
+}
+
+/** 把已有会话绑定到作用域（首次发消息时补绑定） */
+export async function linkConversation(id: string, scope: string): Promise<void> {
+  const conv = await getConversation(id);
+  if (!conv || conv.bundleId === scope) return;
+  conv.bundleId = scope;
+  await writeAtomic(conversationPath(conv.id), conv);
+}
+
+async function allConversations(): Promise<Conversation[]> {
+  let names: string[] = [];
+  try {
+    names = (await readdir(conversationsDir())).filter((n) => n.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  const out: Conversation[] = [];
+  for (const name of names) {
+    const conv = await getConversation(name.replace(/\.json$/, ''));
+    if (conv) out.push(conv);
+  }
+  out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  return out;
+}
+
 export async function latestConversation(): Promise<Conversation | null> {
   let names: string[] = [];
   try {

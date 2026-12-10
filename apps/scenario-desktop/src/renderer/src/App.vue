@@ -351,11 +351,12 @@ async function finishOnboarding(): Promise<void> {
 
 async function newConversation(): Promise<void> {
   try {
-    const res = await window.desktopAPI.conversation.new();
+    const res = await window.desktopAPI.conversation.new(
+      currentScope.value ? { bundleId: currentScope.value } : {},
+    );
     const conv = (res.conversation as { id?: string } | undefined) ?? undefined;
     conversationId.value = conv?.id ?? null;
     messages.value = [];
-    lastInstruction.value = null;
   } catch (err) {
     push('error', `新建对话失败：${(err as Error).message}`);
   }
@@ -480,6 +481,32 @@ function mdHtml(m: ChatMessage): string {
 
 function cardStatusLabel(status: 'running' | 'ok' | 'fail'): string {
   return status === 'running' ? '进行中' : status === 'ok' ? '成功' : '失败';
+}
+
+const currentScope = computed<string | null>(() => {
+  if (currentBundle.value) return `bundle:${currentBundle.value}`;
+  if (currentFilePath.value) return `file:${currentFilePath.value}`;
+  return null;
+});
+
+/** 切文档时切会话：有该文档的历史就恢复，没有就清空（首条消息时创建并绑定） */
+async function loadConversationFor(scope: string | null): Promise<void> {
+  conversationId.value = null;
+  messages.value = [];
+  lastInstruction.value = null;
+  if (!scope) return;
+  try {
+    const res = await window.desktopAPI.conversation.forScope({ scope });
+    const conv = (res.conversation as StoredConversation | null) ?? null;
+    if (conv && conv.messages.length > 0) {
+      conversationId.value = conv.id;
+      messages.value = conv.messages.map((m) => ({ id: ++seq, role: m.role, text: m.content }));
+    } else if (conv) {
+      conversationId.value = conv.id;
+    }
+  } catch {
+    // 读取失败按空会话处理
+  }
 }
 
 const currentBundleName = computed(() => {
@@ -751,24 +778,6 @@ onMounted(async () => {
   // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
   void refreshUsage();
-
-  // 恢复最近一次会话（冒烟模式跳过，避免把用户对话带进断言）
-  if (!appStatus.value.smoke) {
-    try {
-      const convRes = await window.desktopAPI.conversation.latest();
-      const conv = (convRes.conversation as StoredConversation | null) ?? null;
-      if (conv && conv.messages.length > 0) {
-        conversationId.value = conv.id;
-        messages.value = conv.messages.map((m) => ({
-          id: ++seq,
-          role: m.role,
-          text: m.content,
-        }));
-      }
-    } catch {
-      // 恢复失败不阻断启动
-    }
-  }
 
   // 方寸空间：没有工作区且非冒烟 → 进首启引导
   const wsRes = await window.desktopAPI.workspace.get();
@@ -1116,6 +1125,7 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
     instruction,
     docSnapshot: editor.value?.getText() ?? '',
     ...(conversationId.value ? { conversationId: conversationId.value } : {}),
+    ...(currentScope.value ? { bundleId: currentScope.value } : {}),
     ...(currentPack.value ? { packId: currentPack.value.id } : {}),
   });
 }
@@ -1146,6 +1156,7 @@ async function openDoc(): Promise<void> {
   editor.value?.commands.setContent(toHtml(res.content));
   currentFilePath.value = res.path ?? null;
   dirty.value = false;
+  void loadConversationFor(currentScope.value);
   void checkRecovery(currentFilePath.value);
   status.value = `已载入：${res.path ?? '(未知路径)'}`;
 }
@@ -1271,6 +1282,7 @@ async function newArticle(): Promise<void> {
   dirty.value = false;
   recoveryOffer.value = null;
   await refreshDrafts();
+  void loadConversationFor(res.dir ? `bundle:${res.dir}` : null);
   status.value = `新建产物：${res.dir ?? res.path}`;
   push('system', `已新建产物 bundle：${res.dir ?? ''}（草稿 ${res.path}）`);
   await refreshBundles();

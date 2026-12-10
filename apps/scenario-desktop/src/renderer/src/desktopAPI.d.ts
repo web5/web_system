@@ -105,7 +105,8 @@ interface DesktopAPI {
   };
   conversation: {
     latest: () => Promise<{ ok: boolean; conversation?: unknown }>;
-    new: () => Promise<{ ok: boolean; conversation?: unknown }>;
+    new: (payload?: { bundleId?: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
+    forScope: (payload: { scope: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
     get: (payload: { id: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
   };
   workspace: {

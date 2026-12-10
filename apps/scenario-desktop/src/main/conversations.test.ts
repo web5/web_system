@@ -4,10 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   appendMessage,
+  conversationForScope,
   conversationsDir,
   createConversation,
   getConversation,
   latestConversation,
+  linkConversation,
 } from './conversations';
 
 let dir = '';
@@ -71,5 +73,27 @@ describe('会话存储', () => {
   it('目录不存在时 latest 返回 null', async () => {
     await rm(conversationsDir(), { recursive: true, force: true });
     expect(await latestConversation()).toBeNull();
+  });
+});
+
+describe('按文档作用域切会话', () => {
+  it('不同文档各自一条会话，互不串', async () => {
+    const a = await createConversation({ bundleId: 'bundle:/space/30-创作与产物/doc-a' });
+    const b = await createConversation({ bundleId: 'bundle:/space/30-创作与产物/doc-b' });
+    await appendMessage(a.id, { role: 'user', content: 'A 的问题' });
+    await appendMessage(b.id, { role: 'user', content: 'B 的问题' });
+
+    const gotA = await conversationForScope('bundle:/space/30-创作与产物/doc-a');
+    const gotB = await conversationForScope('bundle:/space/30-创作与产物/doc-b');
+    expect(gotA?.messages[0]?.content).toBe('A 的问题');
+    expect(gotB?.messages[0]?.content).toBe('B 的问题');
+    expect(gotA?.id).not.toBe(gotB?.id);
+  });
+
+  it('未绑定会话可补绑定；找不到 scope 返回 null', async () => {
+    const conv = await createConversation();
+    await linkConversation(conv.id, 'file:/tmp/a.md');
+    expect((await conversationForScope('file:/tmp/a.md'))?.id).toBe(conv.id);
+    expect(await conversationForScope('file:/tmp/none.md')).toBeNull();
   });
 });

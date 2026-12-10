@@ -33,6 +33,8 @@ import {
   bundleTitleSchema,
   clipboardWriteSchema,
   conversationGetSchema,
+  conversationNewSchema,
+  conversationScopeSchema,
   docSaveSchema,
   draftListSchema,
   draftNewSchema,
@@ -44,7 +46,7 @@ import {
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
-import { createConversation, getConversation, latestConversation } from './conversations';
+import { conversationForScope, createConversation, getConversation, latestConversation } from './conversations';
 import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -461,7 +463,14 @@ handleVoid('pack:current', () => {
 
 // ── IPC：会话（P0：持久化 + 恢复最近一条）──
 handleVoid('conversation:latest', async () => ({ ok: true, conversation: await latestConversation() }));
-handleVoid('conversation:new', async () => ({ ok: true, conversation: await createConversation() }));
+handle('conversation:new', conversationNewSchema, async (payload) => ({
+  ok: true,
+  conversation: await createConversation(payload.bundleId ? { bundleId: payload.bundleId } : {}),
+}));
+handle('conversation:for-scope', conversationScopeSchema, async (payload) => ({
+  ok: true,
+  conversation: await conversationForScope(payload.scope),
+}));
 handle('conversation:get', conversationGetSchema, async (payload) => ({
   ok: true,
   conversation: await getConversation(payload.id),
