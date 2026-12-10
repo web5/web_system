@@ -247,6 +247,12 @@ function normMatchPath(file: string): string {
  * bash `case` 的 glob：`*` 跨 `/`（与 gitignore / minimatch 都不同，必须自己实现），
  * `?` 单字符，`[...]` 字符类。
  *
+ * ⚠️ `*` 跨 `/` 的**实际语义**（2026-12-10 rd-tester 盲审测清，写死在此免得后人误读）：
+ *   一条 `dir/*.js` 的白名单 = 「dir **子树任意深度**的 .js」，不是「dir 的直接子文件」。
+ *   实测 `cases/sub/deep.js`、`apps/ke/scripts/a/b/tool.js` 都被对应白名单豁免。
+ *   所以加白名单时要按「整棵子树」评估影响面；也正因如此，光靠路径字符串判据不足以
+ *   闭合所有绕过面（软链指向白名单外文件时路径串仍在白名单内，见残留风险 R-2）。
+ *
  * 🔴 比对前一律先 normMatchPath：所有调用点传进来的 `s` 都是**路径**
  * （R1 白名单 / scope include / match_path / R9 页面路径 …），归一在唯一的
  * 匹配原语里做，新增调用方自动获得「`..` 穿越打不穿白名单」这个保护。
