@@ -863,11 +863,13 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     // 沙箱模式：读真实窗口状态（app:status 走的就是 webPreferences 里那个 SANDBOXED），不看环境变量
     const live = (await win.webContents.executeJavaScript(
       'window.desktopAPI.app.status()',
-    )) as { sandboxed: boolean; provider: string; model?: string };
+    )) as { sandboxed: boolean; provider: string; model?: string; tokenSource?: string; tokenPresent?: boolean };
     record(
       '窗口实际 sandbox + 模型通道',
       typeof live.sandboxed === 'boolean' && groups.length >= 8,
-      `sandbox=${live.sandboxed} · provider=${live.provider}${live.model ? '/' + live.model : ''}`,
+      `sandbox=${live.sandboxed} · provider=${live.provider}${live.model ? '/' + live.model : ''} · token=${
+        live.tokenPresent ? (live.tokenSource ?? 'yes') : 'none'
+      }`,
     );
     // 冒烟产物最后统一清理：等自动保存（800ms 防抖）先落一次盘，再删
     if (uiProbeDir) {

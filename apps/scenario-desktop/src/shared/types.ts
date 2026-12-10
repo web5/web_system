@@ -75,6 +75,10 @@ export interface AppStatus {
   /** 模型通道：gateway | openai */
   provider: string
   model?: string
+  /** token 来源（只报来源，不回传 token 值） */
+  tokenSource?: 'env' | 'llm-env' | 'config' | 'none'
+  /** 凭证文件路径（默认 ~/env_config/llm.env） */
+  credentialPath?: string
 }
 
 export interface ToolRunResponse {

@@ -40,9 +40,120 @@ export interface AppConfig {
   quoteProvider: QuoteProvider;
   /** westock CLI 路径（默认 ~/.local/bin/westock） */
   quoteBin: string;
+  /** token 从哪来（排障与状态栏展示；不记录 token 值本身） */
+  tokenSource: TokenSource;
+  /** 凭证文件路径（默认 ~/env_config/llm.env，可用 SCENARIO_LLM_ENV 覆盖） */
+  credentialPath: string;
 }
 
+export type TokenSource = 'env' | 'llm-env' | 'config' | 'none';
+
 export type QuoteProvider = 'auto' | 'gtimg' | 'westock';
+
+/**
+ * 解析 `KEY=VALUE` 形式的凭证文件（~/.env 风格）。
+ * 支持 `export ` 前缀、单/双引号、`#` 注释、行尾空白；非法行直接跳过（凭证文件不该因为一行写错就整份失效）。
+ */
+export function parseEnvFile(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim();
+    if (line.length === 0 || line.startsWith('#')) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let value = (m[2] ?? '').trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    } else {
+      const hash = value.indexOf(' #');
+      if (hash >= 0) value = value.slice(0, hash).trim();
+    }
+    out[m[1] as string] = value;
+  }
+  return out;
+}
+
+/** 凭证文件路径：默认 `~/env_config/llm.env`（AGENTS 规定的唯一凭证来源），可用 SCENARIO_LLM_ENV 覆盖 */
+export function defaultLlmEnvPath(): string {
+  return process.env['SCENARIO_LLM_ENV'] ?? path.join(homedir(), 'env_config', 'llm.env');
+}
+
+function readLlmEnvFile(): { path: string; values: Record<string, string> } {
+  const file = defaultLlmEnvPath();
+  try {
+    return { path: file, values: parseEnvFile(readFileSync(file, 'utf-8')) };
+  } catch {
+    // 不存在 / 不可读：不报错，回落到 config.json（打包后 .app 也可能没有这个文件）
+    return { path: file, values: {} };
+  }
+}
+
+function firstNonEmpty(...values: Array<string | undefined>): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+  }
+  return undefined;
+}
+
+export interface ChannelResolution {
+  provider: ModelProvider;
+  baseUrl: string;
+  token: string;
+  model?: string;
+  tokenSource: TokenSource;
+  credentialPath: string;
+}
+
+/**
+ * 模型通道优先级（**只读凭证，不写**）：
+ *   ① 进程环境变量（dev-with-llm.sh / 临时覆盖）
+ *   ② ~/env_config/llm.env（唯一凭证来源；TOKENHUB_* 优先，TOKENPLAN_* 兜底）
+ *   ③ ~/.scenariodesk/config.json（旧路径；不建议写 token）
+ * provider 不显式配置时：凭证来自 llm.env 且带 baseUrl → openai，否则 gateway。
+ */
+export function resolveChannel(input: {
+  env: { token?: string; baseUrl?: string; model?: string; provider?: string };
+  llm: { path: string; values: Record<string, string> };
+  file: { token?: string; baseUrl?: string; model?: string; provider?: string };
+}): ChannelResolution {
+  const v = input.llm.values;
+  const pickLlm = (...keys: string[]): string | undefined => firstNonEmpty(...keys.map((k) => v[k]));
+  const llmToken = pickLlm('TOKENHUB_API_KEY', 'TOKENPLAN_API_KEY');
+  const llmBase = pickLlm('TOKENHUB_BASE_URL', 'TOKENPLAN_BASE_URL');
+  const llmModels = pickLlm('TOKENHUB_MODELS', 'TOKENPLAN_MODELS');
+  const llmModel = llmModels?.split(',')[0]?.trim();
+
+  const token = firstNonEmpty(input.env.token, llmToken, input.file.token) ?? '';
+  const baseUrl = firstNonEmpty(input.env.baseUrl, llmBase, input.file.baseUrl) ?? 'http://localhost:6000';
+  const model = firstNonEmpty(input.env.model, llmModel, input.file.model);
+  const explicitProvider = firstNonEmpty(input.env.provider, input.file.provider);
+  const provider: ModelProvider =
+    explicitProvider === 'openai' || explicitProvider === 'gateway'
+      ? explicitProvider
+      : llmToken && llmBase
+        ? 'openai'
+        : 'gateway';
+
+  const tokenSource: TokenSource = firstNonEmpty(input.env.token)
+    ? 'env'
+    : llmToken
+      ? 'llm-env'
+      : firstNonEmpty(input.file.token)
+        ? 'config'
+        : 'none';
+
+  return {
+    provider,
+    baseUrl,
+    token,
+    ...(model ? { model } : {}),
+    tokenSource,
+    credentialPath: input.llm.path,
+  };
+}
 
 export function appDir(): string {
   return path.join(homedir(), APP_DIR_NAME);
@@ -96,21 +207,35 @@ export function loadConfig(): AppConfig {
     ? fileCfg.writeRoots.filter((r) => typeof r === 'string' && r.trim().length > 0)
     : [];
 
-  const providerRaw = process.env['AI_MODEL_PROVIDER'] ?? fileCfg.provider ?? 'gateway';
-  const provider: ModelProvider = providerRaw === 'openai' ? 'openai' : 'gateway';
+  const llm = readLlmEnvFile();
+  const channel = resolveChannel({
+    env: {
+      ...(envToken ? { token: envToken } : {}),
+      ...(envBase ? { baseUrl: envBase } : {}),
+      ...(process.env['AI_MODEL'] ? { model: process.env['AI_MODEL'] } : {}),
+      ...(process.env['AI_MODEL_PROVIDER'] ? { provider: process.env['AI_MODEL_PROVIDER'] } : {}),
+    },
+    llm,
+    file: {
+      ...(typeof fileCfg.token === 'string' ? { token: fileCfg.token } : {}),
+      ...(typeof fileCfg.baseUrl === 'string' ? { baseUrl: fileCfg.baseUrl } : {}),
+      ...(typeof fileCfg.model === 'string' ? { model: fileCfg.model } : {}),
+      ...(typeof fileCfg.provider === 'string' ? { provider: fileCfg.provider } : {}),
+    },
+  });
 
   const quoteRaw = process.env['SCENARIO_QUOTE_PROVIDER'] ?? fileCfg.quoteProvider ?? 'auto';
   const quoteProvider: QuoteProvider =
     quoteRaw === 'gtimg' || quoteRaw === 'westock' ? quoteRaw : 'auto';
 
   return {
-    provider,
+    provider: channel.provider,
     // gateway 统一入口在 6000（6010 是 ai-agent 直连端口，只有排障时才该指过去）
-    baseUrl: envBase ?? fileCfg.baseUrl ?? 'http://localhost:6000',
-    token: envToken ?? fileCfg.token ?? '',
-    ...(process.env['AI_MODEL'] ?? fileCfg.model
-      ? { model: process.env['AI_MODEL'] ?? fileCfg.model }
-      : {}),
+    baseUrl: channel.baseUrl,
+    token: channel.token,
+    ...(channel.model ? { model: channel.model } : {}),
+    tokenSource: channel.tokenSource,
+    credentialPath: channel.credentialPath,
     packId: fileCfg.packId ?? 'stock-research',
     allowedRoots: roots.length > 0 ? roots : [homedir()],
     indexRoots,

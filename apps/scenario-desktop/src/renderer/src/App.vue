@@ -217,6 +217,18 @@ let assistantId: number | null = null;
 let reasoningId: number | null = null;
 
 const currentPack = computed(() => packs.value.find((p) => p.active));
+const TOKEN_SOURCE_LABEL: Record<string, string> = {
+  env: '环境变量',
+  'llm-env': 'env_config/llm.env',
+  config: 'config.json',
+  none: '无',
+};
+
+const tokenSourceLabel = computed(() => {
+  const src = appStatus.value?.tokenSource ?? 'none';
+  return TOKEN_SOURCE_LABEL[src] ?? src;
+});
+
 const currentBundleName = computed(() => {
   const b = bundles.value.find((x) => x.dir === currentBundle.value);
   return b ? bundleTitle(b) : null;
@@ -388,7 +400,9 @@ onMounted(async () => {
   await refreshBundles();
   packs.value = await window.desktopAPI.pack.list();
   appStatus.value = await window.desktopAPI.app.status();
-  const tokenText = appStatus.value.tokenPresent ? '已配置' : '未配置（可用 /read 走本地回合）';
+  const tokenText = appStatus.value.tokenPresent
+    ? `已配置（${tokenSourceLabel.value}）`
+    : `未配置（查 ${appStatus.value.credentialPath ?? '~/env_config/llm.env'}）`;
   // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
 });
@@ -1146,7 +1160,7 @@ async function saveDoc(): Promise<void> {
       <span class="spacer" />
       <span v-if="appStatus" class="muted">
         {{ appStatus.provider }}<template v-if="appStatus.model">/{{ appStatus.model }}</template> · token
-        {{ appStatus.tokenPresent ? '已配' : '未配' }} · 沙箱 {{ appStatus.sandboxed ? '开' : '关' }}
+        {{ appStatus.tokenPresent ? `已配（${tokenSourceLabel}）` : '未配' }} · 沙箱 {{ appStatus.sandboxed ? '开' : '关' }}
       </span>
       <span class="sep">|</span>
       <span class="muted pathhint" :title="appStatus?.configPath ?? ''">

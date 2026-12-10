@@ -418,6 +418,8 @@ handleVoid('app:status', (): AppStatus => {
     sandboxed: SANDBOXED,
     provider: cfg.provider,
     ...(cfg.model ? { model: cfg.model } : {}),
+    tokenSource: cfg.tokenSource,
+    credentialPath: cfg.credentialPath,
   };
 });
 

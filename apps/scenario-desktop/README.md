@@ -109,6 +109,31 @@ bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke  # 无头冒烟 + 一
 SCENARIO_MODEL=deepseek-v4-flash bash apps/scenario-desktop/scripts/dev-with-llm.sh
 ```
 
+### 安装版（.app）怎么拿模型凭证（2026-12-10 补）
+
+安装版没有 shell 环境变量（`dev-with-llm.sh` 只对它自己起的进程生效），所以 `loadConfig` 按顺序找：
+
+| 顺序 | 来源 | 说明 |
+|---|---|---|
+| ① | 进程环境 | `AI_AGENT_TOKEN` / `AI_AGENT_BASE_URL` / `AI_MODEL` / `AI_MODEL_PROVIDER`（临时覆盖/排障） |
+| ② | `~/env_config/llm.env` | **唯一凭证来源**；`TOKENHUB_*` 优先、`TOKENPLAN_*` 兜底；`SCENARIO_LLM_ENV` 可换路径 |
+| ③ | `~/.scenariodesk/config.json` | 旧路径，不建议写 token |
+
+`provider` 不显式配置时：llm.env 里有 key + baseUrl → `openai`，否则 `gateway`；
+config.json 显式写了 `provider` 就尊重它。状态栏只显示 token 的**来源**
+（`env_config/llm.env` / 环境变量 / config.json），**不回显 token 值**；token 只活在进程内存。
+
+验证安装版真的取到了（把 `AI_*` 全部清掉，只留 llm.env）：
+
+```bash
+env -u ELECTRON_RUN_AS_NODE -u AI_AGENT_TOKEN -u AI_AGENT_BASE_URL -u AI_MODEL -u AI_MODEL_PROVIDER \
+  SCENARIO_SMOKE=1 SCENARIO_MODEL_SMOKE=1 \
+  "/Applications/ScenarioDesk.app/Contents/MacOS/Electron"
+# 期望：窗口实际 sandbox + 模型通道 — provider=openai/deepseek-v4-pro · token=llm-env
+```
+
+解析与优先级在 `src/main/config.ts`（`parseEnvFile` / `resolveChannel`，8 条单测钉住优先级与引号/注释解析）。
+
 推理模型会先吐 `reasoning_content`（思考）再吐 `content`（答案）：UI 里思考单独着灰斜体，
 不进产物区。解析器在 `packages/scenario-core/src/openaiSse.ts`，7 条契约测试钉住半包/`[DONE]`/错误帧。
 
@@ -336,6 +361,7 @@ manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「�
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |
 | **macOS 出包（.app + dmg，零新依赖）** | ✅ 已跑：出包后跑打包版冒烟 34/34（生产 CSP）；`LSEnvironment` 修掉 launchd `ELECTRON_RUN_AS_NODE` 导致的秒退 |
 | **界面布局 v1（三栏 + 空态 + 命令 chips）** | ✅ 已跑：冒烟 34/34；打包版同一套布局；顶栏按钮不再换行 |
+| **安装版模型凭证（llm.env 自动发现）** | ✅ 已跑：清空 `AI_*` 后安装版冒烟 36/36（真模型答复「收到」、`token=llm-env`） |
 | 公证 / 自动更新 / 双架构 | ❌ 未做（M2） |
 | 审批中心 UI / 哈希链审计 / Keychain | ❌ 未做（M1/M2） |
 

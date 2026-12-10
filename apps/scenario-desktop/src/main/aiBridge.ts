@@ -260,7 +260,10 @@ async function runModelPrompt(send: (e: AiEvent) => void, prompt: string, abort:
   if (!cfg.token) {
     send({
       type: 'error',
-      message: `模型通道未配置 token（${configPath()} 里的 token，或环境变量 AI_AGENT_TOKEN）。S1 可先用「/read <路径>」走本地工具回合。`,
+      message:
+        '模型通道未配置 token。已按顺序查：① 环境变量 AI_AGENT_TOKEN ② ' +
+        `${cfg.credentialPath} 里的 TOKENHUB_API_KEY（或 TOKENPLAN_API_KEY） ③ ${configPath()} 的 token。` +
+        '三者都没有时，可先用「/read <路径>」走本地工具回合。',
     });
     send({ type: 'done' });
     return;
