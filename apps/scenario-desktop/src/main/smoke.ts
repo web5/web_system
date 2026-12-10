@@ -78,6 +78,26 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const readBack = await Promise.resolve(clipboard.readText() as unknown as string | Promise<string>);
     record('剪贴板 IPC', readBack === '/tmp/smoke-path-check.md', `剪贴板回读=${readBack}`);
 
+    // ①c F4：IPC 参数校验 —— 非法参数/多传字段必须被拒（不是静默忽略），并落审计
+    const badParams = (await win.webContents.executeJavaScript('window.desktopAPI.tool.run({ name: 123 })')) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+    };
+    record(
+      'IPC 参数校验：非法参数被拒',
+      badParams.ok === false && badParams.code === 'invalid_params',
+      `code=${String(badParams.code)} · ${String(badParams.error ?? '-').slice(0, 50)}`,
+    );
+    const strayField = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.audit.append({ actor: 'human', action: 'probe', detail: 'x', seq: 99 })",
+    )) as { ok?: boolean; code?: string };
+    record(
+      'IPC 参数校验：伪造 seq 的多余字段被拒',
+      strayField.ok === false && strayField.code === 'invalid_params',
+      `code=${String(strayField.code)}`,
+    );
+
     // ② 渲染进程挂载
     const logo = (await win.webContents.executeJavaScript(
       'document.querySelector(".brand .logo")?.textContent ?? "(none)"',

@@ -1,9 +1,8 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { BUILTIN_PACKS, getBuiltinPack } from '@scenario/core';
 import type {
-  AiRunRequest,
   AppStatus,
   AuditEntry,
   PackSummary,
@@ -13,6 +12,15 @@ import type {
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
 import { configPath, loadConfig } from './config';
+import { handle, handleVoid, on } from './ipc/guard';
+import {
+  aiRunSchema,
+  approvalDecideSchema,
+  auditAppendSchema,
+  clipboardWriteSchema,
+  docSaveSchema,
+  toolRunSchema,
+} from './ipc/schemas';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
 
@@ -84,20 +92,22 @@ function isAllowedNavigation(rawUrl: string): boolean {
 }
 
 // ── IPC：AI 回合 ──
-ipcMain.handle('ai:run', (_event, req: AiRunRequest) => {
-  const win = BrowserWindow.fromWebContents(_event.sender);
+// 🔴 所有通道都必须走 ipc/guard（F4）：来源校验 senderFrame.url + zod 参数校验，
+//    主进程别处不许直接 ipcMain.handle —— 绕过守卫的通道就是「来源不可信 + 参数无上限」的后门。
+handle('ai:run', aiRunSchema, (req, event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
   void appendAudit({ actor: 'human', action: 'ai.run', detail: req.instruction.slice(0, 200) });
   if (win) void runAgent(win, req);
   return { ok: true }; // 🔴 立即返回，绝不等流
 });
 
-ipcMain.handle('ai:abort', () => {
+handleVoid('ai:abort', () => {
   abortAgent();
   return { ok: true };
 });
 
 // ── IPC：文档 ──
-ipcMain.handle('doc:open', async (event) => {
+handleVoid('doc:open', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
   if (!win) return { ok: false };
   const res = await dialog.showOpenDialog(win, {
@@ -110,7 +120,7 @@ ipcMain.handle('doc:open', async (event) => {
   return { ok: true, path: res.filePaths[0], content };
 });
 
-ipcMain.handle('doc:save', async (event, payload: { path?: string; content: string }) => {
+handle('doc:save', docSaveSchema, async (payload, event) => {
   const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
   let target = payload.path;
   if (!target) {
@@ -128,7 +138,7 @@ ipcMain.handle('doc:save', async (event, payload: { path?: string; content: stri
 });
 
 // `/read` 不带路径时弹系统文件选择（渲染层只拿到路径，不碰文件内容）
-ipcMain.handle('dialog:pickFile', async (event) => {
+handleVoid('dialog:pickFile', async (event) => {
   // 🔴 用发起调用的窗口，不用 getFocusedWindow：后者在窗口失焦时是 null，
   //    结果就是「点了选文件但什么都没发生」的静默失败（2026-12-10 实测踩到）。
   const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow();
@@ -145,22 +155,22 @@ ipcMain.handle('dialog:pickFile', async (event) => {
 });
 
 // 复制路径走主进程剪贴板：打包后是 file:// 页面，渲染层 navigator.clipboard 未必可用
-ipcMain.handle('clipboard:write', async (_event, text: unknown) => {
+handle('clipboard:write', clipboardWriteSchema, async (text) => {
   // Electron 45 的 clipboard.writeText 返回 Promise，await 一下保证写完再回执
-  await Promise.resolve(clipboard.writeText(String(text ?? '')) as unknown as void | Promise<void>);
+  await Promise.resolve(clipboard.writeText(text) as unknown as void | Promise<void>);
   return { ok: true };
 });
 
 // ── IPC：工具 ──
-ipcMain.handle('tool:list', () => tools.list());
+handleVoid('tool:list', () => tools.list());
 
-ipcMain.handle('tool:run', async (_event, payload: { name: string; input: unknown }): Promise<ToolRunResponse> => {
+handle('tool:run', toolRunSchema, async (payload): Promise<ToolRunResponse> => {
   const cfg = loadConfig();
   return runTool(payload.name, payload.input, { allowedRoots: cfg.allowedRoots, actor: 'human' });
 });
 
 // ── IPC：场景包 ──
-ipcMain.handle('pack:list', (): PackSummary[] => {
+handleVoid('pack:list', (): PackSummary[] => {
   const cfg = loadConfig();
   return BUILTIN_PACKS.map((p) => ({
     id: p.id,
@@ -171,16 +181,16 @@ ipcMain.handle('pack:list', (): PackSummary[] => {
   }));
 });
 
-ipcMain.handle('pack:current', () => {
+handleVoid('pack:current', () => {
   const cfg = loadConfig();
   const pack = getBuiltinPack(cfg.packId);
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
 });
 
 // ── IPC：审批 ──
-ipcMain.handle('approval:list', (): PendingApprovalInfo[] => listApprovals());
+handleVoid('approval:list', (): PendingApprovalInfo[] => listApprovals());
 
-ipcMain.handle('approval:decide', async (_event, payload: { id: string; decision: 'approve' | 'reject' }) => {
+handle('approval:decide', approvalDecideSchema, async (payload) => {
   const cfg = loadConfig();
   return decideApproval(payload.id, payload.decision, {
     allowedRoots: cfg.allowedRoots,
@@ -189,12 +199,12 @@ ipcMain.handle('approval:decide', async (_event, payload: { id: string; decision
 });
 
 // ── IPC：审计 / 状态 / 窗口 ──
-ipcMain.handle('audit:append', async (_event, entry: Omit<AuditEntry, 'seq' | 'ts'>) => {
+handle('audit:append', auditAppendSchema, async (entry: Omit<AuditEntry, 'seq' | 'ts'>) => {
   await appendAudit(entry);
   return { ok: true };
 });
 
-ipcMain.handle('app:status', (): AppStatus => {
+handleVoid('app:status', (): AppStatus => {
   const cfg = loadConfig();
   return {
     appName: app.getName(),
@@ -210,16 +220,16 @@ ipcMain.handle('app:status', (): AppStatus => {
   };
 });
 
-ipcMain.handle('update:check', () => ({
+handleVoid('update:check', () => ({
   available: false,
   reason: '自动更新（electron-builder + updater）在 M2 接入，S1 未接线',
 }));
 
-ipcMain.on('win:minimize', () => {
+on('win:minimize', () => {
   BrowserWindow.getFocusedWindow()?.minimize();
 });
 
-ipcMain.on('win:toggle-devtools', () => {
+on('win:toggle-devtools', () => {
   const win = BrowserWindow.getFocusedWindow();
   if (!win) return;
   if (win.webContents.isDevToolsOpened()) win.webContents.closeDevTools();
