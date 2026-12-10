@@ -138,9 +138,12 @@ function handleEvent(ev: AiEvent): void {
       busy.value = false;
       agentState.value = AgentState.Idle;
       break;
-    case 'info':
-      push('system', `info:${ev.kind}`);
+    case 'info': {
+      const note =
+        typeof ev.data === 'object' && ev.data !== null ? (ev.data as Record<string, unknown>)['note'] : undefined;
+      push('system', typeof note === 'string' ? note : `info:${ev.kind}`);
       break;
+    }
     case 'tool':
       push('system', `工具（旧协议）：${ev.name ?? ''}`);
       break;

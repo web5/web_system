@@ -103,7 +103,35 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       renderedPath === file && copyLabel.length > 0,
       `DOM 路径=${renderedPath.slice(-42)} · 按钮=${copyLabel}`,
     );
-    await rm(dir, { recursive: true, force: true });
+
+    // ③c 回归：路径含空格 + 尾随指令（用户真实输入形态）
+    const spaced = path.join(dir, '电梯里的第_13_层-成本核算 (1).md');
+    await writeFile(spaced, '# 成本核算\n第 13 层电费 12,340 元\n', 'utf-8');
+    const spacedEvents: Array<Record<string, unknown>> = [];
+    wc.send = (channel: string, ...args: unknown[]) => {
+      if (channel === 'ai:event') spacedEvents.push(args[0] as Record<string, unknown>);
+      return original(channel, ...args);
+    };
+    await runAgent(win, { instruction: `/read ${spaced} 分析下这个文件` });
+    wc.send = original;
+    const spacedResult = spacedEvents.find((e) => e['type'] === 'tool_result');
+    const spacedData = spacedResult?.['data'] as Record<string, unknown> | undefined;
+    record(
+      '路径含空格 + 尾随指令可解析',
+      spacedResult?.['ok'] === true && spacedData?.['path'] === spaced,
+      `ok=${String(spacedResult?.['ok'])} · 解析路径=${String(spacedData?.['path'] ?? '-').slice(-28)}`,
+    );
+    const chainTokens = spacedEvents
+      .filter((e) => e['type'] === 'token')
+      .map((e) => String(e['text'] ?? ''))
+      .join('');
+    if (process.env['SCENARIO_MODEL_SMOKE'] === '1') {
+      record(
+        '尾随问题进入模型二次生成',
+        chainTokens.length > 0 && !spacedEvents.some((e) => e['type'] === 'error'),
+        `回答片段=${chainTokens.trim().slice(0, 40) || '(空)'}`,
+      );
+    }
 
     // ④ 敏感路径拒绝
     const sensitiveEvents: Array<Record<string, unknown>> = [];
@@ -163,6 +191,8 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
           : `答案=${answer.trim().slice(0, 30)} · 思考 ${reasoningChars} 字 · usage=${JSON.stringify(usage ?? {})}`,
       );
     }
+
+    await rm(dir, { recursive: true, force: true }); // 样例文件用完再清（含 ③c 的空格文件名）
 
     // 沙箱模式：读真实窗口状态（app:status 走的就是 webPreferences 里那个 SANDBOXED），不看环境变量
     const live = (await win.webContents.executeJavaScript(

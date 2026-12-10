@@ -4,6 +4,7 @@ import { streamOpenAi } from '@scenario/core';
 import type { AiEvent, AiRunRequest } from '../shared/types';
 import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
 import type { FileReadOutput } from './tools/fileRead';
+import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool } from './tools';
 
 /** 当前回合的取消句柄（B3）：同一时刻只允许一个模型回合 */
@@ -11,22 +12,25 @@ let currentAbort: AbortController | null = null;
 
 interface LocalIntent {
   tool: string;
-  input: unknown;
+  /** `/read` 之后的原始内容（可能是「路径 + 一句话」） */
+  remainder: string;
   label: string;
 }
 
 const PREVIEW_CHARS = 600;
+/** 带给模型的正文上限：产品口径是「原文不出本机，只发必要片段」，这里给一个硬上限并明示 */
+const CHAIN_CHAR_LIMIT = 12000;
 
 /**
- * S1 的本地工具意图识别：确定性规则，覆盖「一句话 → 一次工具 → 一条回复」这条最小链路。
- * 🔴 这不是最终形态：M1 换成模型 tool_call（模型自己决定调哪个工具），规则只作为离线兜底。
+ * S1 的本地工具意图识别：确定性规则，覆盖「一句话 → 一次工具 → 一条回复」。
+ * 🔴 最终形态是模型自己决定调哪个工具（M1），规则只作离线兜底。
  */
 export function detectLocalIntent(instruction: string): LocalIntent | null {
-  const m = /^(?:\/read|@read|读文件|读取|打开|看一下)\s*[:：]?\s*(.+)$/.exec(instruction.trim());
+  const m = /^(?:\/read|@read|读文件|读取|打开|看一下)\s*[:：]?\s*([\s\S]+)$/.exec(instruction.trim());
   if (!m) return null;
-  const target = m[1].trim().replace(/^["'“「『\s]+|["'”」』\s]+$/g, '');
-  if (!target) return null;
-  return { tool: 'file.read', input: { path: target }, label: '本地规则命中：读文件' };
+  const remainder = m[1].trim().replace(/^["'“「『\s]+|["'”」』\s]+$/g, '');
+  if (!remainder) return null;
+  return { tool: 'file.read', remainder, label: '本地规则命中：读文件' };
 }
 
 export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<void> {
@@ -45,7 +49,7 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       await runLocalTurn(send, local, abort);
       return;
     }
-    await runModelTurn(send, req, abort);
+    await runModelPrompt(send, req.instruction, abort);
   } catch (err) {
     if ((err as Error).name === 'AbortError') return; // 主动取消不报错
     send({ type: 'error', message: (err as Error).message });
@@ -54,7 +58,10 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
   }
 }
 
-/** 本地回合：工具调用事件 → 结果事件 → 模板化回复（流式吐出，M1 换成模型二次生成） */
+/**
+ * 本地回合：解析路径 → 调工具 →（有尾随问题时）把文件内容带进模型二次生成。
+ * `/read <路径> 分析下这个文件` 就是这条路。
+ */
 async function runLocalTurn(
   send: (e: AiEvent) => void,
   local: LocalIntent,
@@ -64,9 +71,38 @@ async function runLocalTurn(
   const cfg = loadConfig();
 
   send({ type: 'intent', via: 'local-rule', confidence: 1 });
-  send({ type: 'tool_call', callId, name: local.tool, input: local.input });
 
-  const res = await runTool(local.tool, local.input, { allowedRoots: cfg.allowedRoots, actor: 'ai-agent' });
+  const resolved = await resolveReadTarget(local.remainder);
+  if (resolved === null) {
+    send({ type: 'tool_call', callId, name: local.tool, input: { path: local.remainder } });
+    send({
+      type: 'tool_result',
+      callId,
+      name: local.tool,
+      ok: false,
+      error: `没找到这个文件（已按「整段 → 由长到短的前缀」逐个试过）`,
+      as_of: new Date().toISOString(),
+    });
+    for (const chunk of chunkify(
+      `没找到文件：${local.remainder}\n` +
+        '提示：直接发「/read」（不带路径）会弹出系统文件选择；\n' +
+        '若路径带空格，可以在路径前后加引号，例如：/read "/Users/x/成本 核算.md" 帮我总结。\n' +
+        `（as_of ${new Date().toISOString()}）`,
+    )) {
+      if (abort.signal.aborted) return;
+      send({ type: 'token', text: chunk });
+    }
+    send({ type: 'done' });
+    return;
+  }
+
+  const input = { path: resolved.path, ...(resolved.tail ? { question: resolved.tail } : {}) };
+  send({ type: 'tool_call', callId, name: local.tool, input });
+
+  const res = await runTool(local.tool, { path: resolved.path }, {
+    allowedRoots: cfg.allowedRoots,
+    actor: 'ai-agent',
+  });
   if (abort.signal.aborted) return;
 
   if (res.needsApproval && res.approvalId) {
@@ -74,7 +110,7 @@ async function runLocalTurn(
       type: 'approval_required',
       callId,
       name: local.tool,
-      input: local.input,
+      input,
       risk: 'high',
       approvalId: res.approvalId,
     });
@@ -82,23 +118,49 @@ async function runLocalTurn(
     return;
   }
 
-  const preview = toPreview(res.data);
   send({
     type: 'tool_result',
     callId,
     name: local.tool,
     ok: res.ok,
-    data: preview,
+    data: toPreview(res.data),
     ...(res.error !== undefined ? { error: res.error } : {}),
     as_of: res.as_of ?? new Date().toISOString(),
   });
 
-  for (const chunk of composeReply(res)) {
+  const file = res.ok ? (res.data as FileReadOutput | undefined) : undefined;
+
+  // 有尾随问题 + 模型通道可用 → 带文件内容进模型（这是「读文件然后分析」的正路）
+  if (file && resolved.tail.length > 0 && cfg.token) {
+    const { prompt, sentChars } = buildFilePrompt(file, res.as_of ?? '', resolved.tail);
+    send({
+      type: 'info',
+      kind: 'model-chain',
+      data: {
+        note: `已把文件前 ${sentChars} 字 + 你的问题发给模型（${cfg.provider}${cfg.model ? `/${cfg.model}` : ''}）`,
+      },
+    });
+    await runModelPrompt(send, prompt, abort);
+    return;
+  }
+
+  for (const chunk of composeReply(res, resolved.tail, Boolean(cfg.token))) {
     if (abort.signal.aborted) return;
     send({ type: 'token', text: chunk });
   }
-  send({ type: 'info', kind: 'local-loop', data: { note: 'S1 本地规则回合：模型二次生成在 M1 接入' } });
+  send({ type: 'info', kind: 'local-loop', data: { note: 'S1 本地规则回合：模型二次生成在 M1 全面接' } });
   send({ type: 'done' });
+}
+
+function buildFilePrompt(file: FileReadOutput, asOf: string, question: string): { prompt: string; sentChars: number } {
+  const sentChars = Math.min(file.text.length, CHAIN_CHAR_LIMIT);
+  const cut = file.text.length > CHAIN_CHAR_LIMIT;
+  const header =
+    '以下是本机文件的内容（只发送了必要片段）：\n' +
+    `路径：${file.path}\n读取时刻：${asOf}\n规模：${file.lineCount} 行 / ${file.totalBytes} 字节` +
+    (file.truncated || cut ? `\n注意：正文已截断，仅提供前 ${sentChars} 字` : '');
+  const prompt = `${header}\n\n"""\n${file.text.slice(0, CHAIN_CHAR_LIMIT)}\n"""\n\n用户问题：${question}`;
+  return { prompt, sentChars };
 }
 
 function toPreview(data: unknown): unknown {
@@ -115,7 +177,11 @@ function toPreview(data: unknown): unknown {
   };
 }
 
-function composeReply(res: { ok: boolean; error?: string; data?: unknown; as_of?: string }): string[] {
+function composeReply(
+  res: { ok: boolean; error?: string; data?: unknown; as_of?: string },
+  tail: string,
+  modelAvailable: boolean,
+): string[] {
   if (!res.ok) {
     return chunkify(
       `读取失败：${res.error ?? '未知原因'}\n` +
@@ -129,24 +195,23 @@ function composeReply(res: { ok: boolean; error?: string; data?: unknown; as_of?
   const sizeText = file.truncated
     ? `${file.readBytes} / ${file.totalBytes} 字节（已截断）`
     : `${file.totalBytes} 字节`;
-  const head = file.text
-    .split('\n')
-    .slice(0, 6)
-    .join('\n')
-    .trim();
+  const head = file.text.split('\n').slice(0, 6).join('\n').trim();
 
-  const reply = [
+  const lines = [
     `已读取 ${file.path}`,
     `规模：${file.lineCount} 行 · ${sizeText}`,
     `as_of：${res.as_of ?? '-'}`,
-    '',
-    '开头几行：',
-    head.length > 0 ? head : '（空文件）',
-    '',
-    `下一步可用产物区把这批内容整理成【研究判断】或【公众号草稿】——S1 只打通读取与回显，写作模板在 S2。`,
-  ].join('\n');
-
-  return chunkify(reply);
+  ];
+  if (tail.length > 0) {
+    lines.push(
+      '',
+      modelAvailable
+        ? `你的问题「${tail}」需要模型通道，但本回合没走成，先只回显读取结果。`
+        : `收到问题「${tail}」，但模型通道未配置 token，S1 只回显读取结果。`,
+    );
+  }
+  lines.push('', '开头几行：', head.length > 0 ? head : '（空文件）');
+  return chunkify(lines.join('\n'));
 }
 
 function chunkify(text: string, size = 48): string[] {
@@ -168,15 +233,8 @@ function sseChunks(res: Response): AsyncGenerator<string> {
   })();
 }
 
-/**
- * 模型回合：主进程持 SSE + 解析，渲染进程只订阅事件（原型 D2 的延伸）。
- * 通道由 config.provider 决定，渲染层无感。
- */
-async function runModelTurn(
-  send: (e: AiEvent) => void,
-  req: AiRunRequest,
-  abort: AbortController,
-): Promise<void> {
+/** 模型回合入口：通道由 config.provider 决定，调用方只给 prompt */
+async function runModelPrompt(send: (e: AiEvent) => void, prompt: string, abort: AbortController): Promise<void> {
   const cfg = loadConfig();
   if (!cfg.token) {
     send({
@@ -186,14 +244,14 @@ async function runModelTurn(
     send({ type: 'done' });
     return;
   }
-  if (cfg.provider === 'openai') await runOpenAiTurn(send, req, abort, cfg);
-  else await runGatewayTurn(send, req, abort, cfg);
+  if (cfg.provider === 'openai') await runOpenAiPrompt(send, prompt, abort, cfg);
+  else await runGatewayPrompt(send, prompt, abort, cfg);
 }
 
 /** OpenAI 兼容通道（TokenHub / DeepSeek / 通义 / GLM…）：chunk 格式是 choices[0].delta */
-async function runOpenAiTurn(
+async function runOpenAiPrompt(
   send: (e: AiEvent) => void,
-  req: AiRunRequest,
+  prompt: string,
   abort: AbortController,
   cfg: AppConfig,
 ): Promise<void> {
@@ -213,7 +271,7 @@ async function runOpenAiTurn(
     body: JSON.stringify({
       model: cfg.model,
       stream: true,
-      messages: [{ role: 'user', content: req.instruction }],
+      messages: [{ role: 'user', content: prompt }],
     }),
     signal: abort.signal,
   });
@@ -240,9 +298,9 @@ async function runOpenAiTurn(
 }
 
 /** gateway 通道（web_system /api/ai-agent/agent/run，自家事件协议） */
-async function runGatewayTurn(
+async function runGatewayPrompt(
   send: (e: AiEvent) => void,
-  req: AiRunRequest,
+  prompt: string,
   abort: AbortController,
   cfg: AppConfig,
 ): Promise<void> {
@@ -253,11 +311,7 @@ async function runGatewayTurn(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${cfg.token}`,
     },
-    body: JSON.stringify({
-      userInput: req.instruction,
-      conversationId: req.conversationId,
-      model: req.model ?? cfg.model,
-    }),
+    body: JSON.stringify({ userInput: prompt, model: cfg.model }),
     signal: abort.signal,
   });
 
