@@ -25,6 +25,23 @@ packages/scenario-core/         # 场景包校验 + 工具注册表 + 分块 + �
 packages/collab-core/           # 协作内核（原样迁入，含 4 组契约测试）
 ```
 
+## SDD（规格驱动开发）
+
+本产品按 `~/AiWorkspace/20-私域资产/规格驱动开发SDD-SOP.md` 开发：**先 spec 后代码**。
+入口是 [`specs/scenario-desktop/index.md`](../../specs/scenario-desktop/index.md)（能力地图 + 流程）。
+
+| 约定 | 说明 |
+|---|---|
+| 一个能力一个 feature | `specs/scenario-desktop-<slug>/requirements.md`（需要方案时加 `design.md`） |
+| 状态机 | 需求编写中 → 方案设计中 → 待评审 → 已评审确认 → 实施中 → 已实现 |
+| 判据 | 每条 FR 一条 EARS：当〈触发〉时，系统应〈行为〉，使得〈可观测结果〉 |
+| 证据 | design §5 把判据映射到「单测文件 / 冒烟断言名」；没有证据的 FR 不算实现 |
+| 提交 | commit message 带 `Spec: specs/<slug>/requirements.md`；改行为先改 spec |
+| 门禁 | `node scripts/audit-specs.mjs` 零新增违规；`node scripts/gen-specs-index.mjs` 更新索引 |
+
+已追认（已实现）：`shell` / `data-tools` / `writing` / `credentials` / `packaging`。
+进行中：`chat-v2`（方案设计中，下一步实现）、`draft-recovery`（需求编写中）。
+
 ## 命令
 
 ```bash
