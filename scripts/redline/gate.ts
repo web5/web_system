@@ -29,7 +29,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml, YamlError } from "./lib/yaml-mini.ts";
 import type { YamlMap, YamlValue } from "./lib/yaml-mini.ts";
@@ -212,8 +212,44 @@ function buildObs(range: string): string {
 // ============================================================
 
 /**
+ * 判据比对用的**路径归一**（2026-12-10 R1 加固，堵 `..` 穿越绕过白名单）。
+ *
+ * 为什么必须有：下面 caseGlob 的 `*` 译成 `.*`（bash `case` 语义，`*` 跨 `/`），
+ * 于是路径 `apps/x/tests/e2e/cases/../../../src/y.js` 会**整体**命中白名单
+ * `apps/x/tests/e2e/cases/*.js` —— 白名单被 `..` 绕过，明文 `console.log`
+ * 照样 exit 0。这不是某条白名单写错，是 glob 语义 + 未归一的组合缺陷。
+ *
+ * 归一口径：绝对路径先转仓库根相对（TOP 由 `git rev-parse --show-toplevel` 给出，
+ * 且本进程已 `chdir(TOP)`），再 `posix.normalize` 压掉 `.`/`..`。
+ * 归一后上例变成 `apps/x/src/y.js`，不再命中 `cases/*.js` ⇒ 回到正常扫描并报错。
+ *
+ * 只用于**判据比对**，不用于 IO：读文件仍用调用方原始路径（`..`、绝对路径都能读，
+ * 换成归一后路径在其他 cwd 下反而可能读不到）。
+ */
+const normPathCache = new Map<string, string>();
+function normMatchPath(file: string): string {
+  const cached = normPathCache.get(file);
+  if (cached !== undefined) return cached;
+  let p = file.replace(/\\/g, "/");
+  if (p.startsWith("/")) {
+    const top = TOP.replace(/\\/g, "/");
+    if (p === top) p = "";
+    else if (p.startsWith(top + "/")) p = p.slice(top.length + 1);
+  }
+  if (p.startsWith("./")) p = p.slice(2);
+  // posix.normalize 对空串返回 "."，故空串直接透传，保持「仓库根本身」的语义
+  const out = p === "" ? "" : posix.normalize(p);
+  normPathCache.set(file, out);
+  return out;
+}
+
+/**
  * bash `case` 的 glob：`*` 跨 `/`（与 gitignore / minimatch 都不同，必须自己实现），
  * `?` 单字符，`[...]` 字符类。
+ *
+ * 🔴 比对前一律先 normMatchPath：所有调用点传进来的 `s` 都是**路径**
+ * （R1 白名单 / scope include / match_path / R9 页面路径 …），归一在唯一的
+ * 匹配原语里做，新增调用方自动获得「`..` 穿越打不穿白名单」这个保护。
  */
 function caseGlob(pattern: string): RegExp {
   let re = "^";
@@ -240,7 +276,7 @@ function matchGlob(pattern: string, s: string): boolean {
     re = caseGlob(pattern);
     globCache.set(pattern, re);
   }
-  return re.test(s);
+  return re.test(normMatchPath(s));
 }
 
 function matchAnyGlob(patterns: string[], s: string): boolean {
@@ -845,7 +881,8 @@ function lineGatesFor(file: string, line: string, lineNo: string): void {
 // ⚠️ 本注释不要写成块注释：下面提到的 glob 里含「星号+斜杠」，会提前终止块注释。
 function triggerPathHit(t: YamlMap, file: string): boolean {
   const re = typeof t.match_re === "string" ? t.match_re : "";
-  if (re !== "") return cachedRe(re, "").test(file);
+  // 与 matchGlob 同一口径：路径判据一律看归一后的路径（`..` 穿越同样打不穿）
+  if (re !== "") return cachedRe(re, "").test(normMatchPath(file));
   const glob = typeof t.match_path === "string" ? t.match_path : "";
   if (glob !== "") return matchGlob(glob, file);
   return false;

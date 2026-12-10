@@ -676,23 +676,41 @@ TestScope: docs/test-scope/blocked.md" $t; t=$((t + 60))
     '  console.log(`[ledger][timing] ${line}`);' \
     '}'
 
-  # ---- R1 exclude_paths：E2E 用例卡目录白名单 apps/*/tests/e2e/cases/*.js（2026-12-10 A′）----
+  # ---- R1 exclude_paths：E2E 用例卡目录白名单（2026-12-10 A′，2026-12-10 收窄）----
   # 背景：E2E 用例卡（如 apps/kedou-ai-minigram/tests/e2e/cases/B-ledger-e6.js）里的 console.log
   #   是「不可判定」证据注记与汇总输出，属**产品行为**；与 packages/mp-e2e/src/runner.js 白名单同源口径。
   #   行级门没有内联/Micro-exempt 豁免机制，故经拍板走「R1 追加路径白名单」。
-  # 三条互为正反，缺一不可：
-  #   ① 白名单路径 apps/admin/tests/e2e/cases/r1-dbg.js → 期望 0 error（证明白名单 glob 真的命中）
+  # 🔴 收窄：白名单由 `apps/*/tests/e2e/cases/*.js` 改为两条显式路径（真实 app 全集）。
+  #   故 ① 的夹具从 apps/admin（仓库中**不存在**的 app）迁到 apps/kedou-ai-minigram（真实 app），
+  #   断言语义不变；apps/admin 这类「不在白名单的 app」改由 ④ 反证（期望 1 error）。
+  # 五条互为正反，缺一不可：
+  #   ① 白名单路径 apps/kedou-ai-minigram/tests/e2e/cases/r1-dbg.js → 期望 0 error（白名单真的命中）
   #   ② 只差一层目录 apps/admin/tests/e2e/r1-near-miss.js → 期望 1 error
   #      （最强防漂移：白名单若被写宽成 apps/*/tests/e2e/* 或 apps/*/* 或 *.js，这条立刻翻绿 → 红）
   #   ③ 普通源码 packages/fixture-core/src/r1-dbg.js → 期望 1 error
   #      （证明没有把门整体放宽：非 E2E 用例卡目录的面照样拦）
+  #   ④ 不在白名单的 app：apps/phantom-e2e/tests/e2e/cases/probe.js → 期望 1 error
+  #      （收窄反证：apps/* 通配面已消失，新 app 不再自动继承豁免）
+  #   ⑤ 路径穿越：归一后 = apps/kedou-ai-minigram/src/audit-evil.js → 期望 1 error
+  #      （归一没做时这条会整体命中 cases/*.js 白名单 → 0 error，即 C2 反证要钉住的回归）
   # 与 r2fx / ledger timing 同理：写而不提交（files 模式只看工作区文件），
   #   否则既有 commit sha 与全部 diff 场景基线都要跟着变。
-  _fx_write apps/admin/tests/e2e/cases/r1-dbg.js \
+  _fx_write apps/kedou-ai-minigram/tests/e2e/cases/r1-dbg.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
   _fx_write apps/admin/tests/e2e/r1-near-miss.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
   _fx_write packages/fixture-core/src/r1-dbg.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  # ④ 收窄反证：app 名不在两条显式白名单里（真实仓库同样没有 apps/phantom-e2e）
+  _fx_write apps/phantom-e2e/tests/e2e/cases/probe.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  # ⑤ 穿越反证的目标文件：C2 用 `cases/../../../src/audit-evil.js` 访问它
+  _fx_write apps/kedou-ai-minigram/src/audit-evil.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  # C3 正向对照：两条显式白名单各自有证据，防拼写漏（第 2 条路径 = dachengzi）
+  _fx_write apps/kedou-ai-minigram/tests/e2e/cases/probe.js \
+    "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
+  _fx_write apps/dachengzi-minigram/tests/e2e/cases/probe.js \
     "console.log('  ⓘ 不可判定：证据注记（E2E 用例卡 stdout 是产品行为）');"
 
   return 0
