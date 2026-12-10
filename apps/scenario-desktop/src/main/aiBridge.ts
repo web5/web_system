@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron';
 import { streamSse } from '@collab/core';
 import { mapGatewayFrame, streamOpenAi } from '@scenario/core';
+import { postSse } from './gatewayTransport';
 import type { AiEvent, AiRunRequest } from '../shared/types';
 import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
 import type { FileReadOutput } from './tools/fileRead';
@@ -305,25 +306,25 @@ async function runGatewayPrompt(
   cfg: AppConfig,
 ): Promise<void> {
   send({ type: 'intent', via: 'model:gateway' });
-  const res = await fetch(agentRunUrl(cfg), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${cfg.token}`,
-    },
-    body: JSON.stringify({ userInput: prompt, model: cfg.model }),
-    signal: abort.signal,
-  });
-
-  if (!res.ok || !res.body) {
-    send({ type: 'error', message: `AI 源返回 HTTP ${res.status}` });
+  // 🔴 不能用 fetch：gateway 监听 6000，而 6000 在 WHATWG 的 blocked-ports 清单里（X11），
+  //    fetch 会直接抛 `bad port`。gatewayTransport 走 node:http，绕开这张黑名单。
+  let res;
+  try {
+    res = await postSse(agentRunUrl(cfg), {
+      headers: { Authorization: `Bearer ${cfg.token}` },
+      body: JSON.stringify({ userInput: prompt, model: cfg.model }),
+      signal: abort.signal,
+    });
+  } catch (err) {
+    if (abort.signal.aborted) return; // 主动取消不报错
+    send({ type: 'error', message: (err as Error).message });
     send({ type: 'done' });
     return;
   }
 
   // 🔴 gateway 的 SSE 协议与 @collab/core 的冻结契约不同（它发 content_delta / final），
   //    解析器会把它们统一归成 info —— 所以适配放在这一层（gatewayProtocol.ts，有单测）。
-  for await (const e of streamSse(sseChunks(res))) {
+  for await (const e of streamSse(res.stream)) {
     if (abort.signal.aborted) return;
     if (e.type === 'token') {
       send({ type: 'token', text: e.text });

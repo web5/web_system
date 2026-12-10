@@ -76,9 +76,26 @@ AI_AGENT_BASE_URL=http://localhost:6000 AI_AGENT_TOKEN=<web_system JWT> \
   bash apps/scenario-desktop/scripts/probe-gateway.sh    # 0=200/201 有内容 · 2=401 · 3=连不上
 ```
 
-⚠️ 本机曾出现「gateway 进程在跑但监听 8180 而不是 6000」——那是 pm2 沿袭了旧的 `PORT`，
-判活用 `lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN`，别只看 `git worktree`/进程名。
-桌面端用 `AI_AGENT_BASE_URL` 指过去即可（默认配置已改成 6000）。
+### 🔴 gateway 两个必知的坑（2026-12-10 实测，都已修）
+
+**坑 1：`fetch` 打不了 6000 端口。** 6000 在 WHATWG 的 blocked-ports 清单里（X11），
+Node/undici 与 Chromium 都照规范拒绝：`fetch('http://localhost:6000/…')` 抛 `TypeError: fetch failed`，
+cause 是 **`bad port`** —— 而此时 `curl localhost:6000/health` 是 200，极容易误判成「服务没起」。
+所以 gateway 通道**不用 fetch**，走 `src/main/gatewayTransport.ts`（`node:http`，无黑名单）；
+openai 通道（443）仍用 fetch。传输层有 4 条单测（流式/非 2xx/abort/超时）。
+
+**坑 2：pm2 的 `--only` 在这台机器的 pm2 7.0.4 上失效。** 文档里的
+`pm2 delete web-gateway && pm2 start ecosystem.apps.cjs --only web-gateway` 会把**整个 file 当成一个 app**
+（进程名 `ecosystem.apps`，不监听任何端口）。实际可用做法：
+
+```bash
+pm2 delete web-gateway
+cd servers/gateway && PORT=6000 pm2 start dist/main.js --name web-gateway --max-memory-restart 512M
+pm2 save     # 持久化，否则下次 resurrect 又回到旧 PORT
+```
+
+判活永远看端口而不是进程名：`lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN`。
+本机已修：gateway 现在 6000（`pm2 save` 已固化），8180 已关。
 
 一键接真模型（**凭证只从 `~/env_config/llm.env` 读进进程环境，不落盘、不入库**）：
 
