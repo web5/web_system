@@ -105,7 +105,8 @@ export function loadConfig(): AppConfig {
 
   return {
     provider,
-    baseUrl: envBase ?? fileCfg.baseUrl ?? 'http://localhost:6010',
+    // gateway 统一入口在 6000（6010 是 ai-agent 直连端口，只有排障时才该指过去）
+    baseUrl: envBase ?? fileCfg.baseUrl ?? 'http://localhost:6000',
     token: envToken ?? fileCfg.token ?? '',
     ...(process.env['AI_MODEL'] ?? fileCfg.model
       ? { model: process.env['AI_MODEL'] ?? fileCfg.model }

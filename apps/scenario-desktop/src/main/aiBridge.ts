@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { streamSse } from '@collab/core';
-import { streamOpenAi } from '@scenario/core';
+import { mapGatewayFrame, streamOpenAi } from '@scenario/core';
 import type { AiEvent, AiRunRequest } from '../shared/types';
 import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
 import type { FileReadOutput } from './tools/fileRead';
@@ -321,13 +321,51 @@ async function runGatewayPrompt(
     return;
   }
 
+  // 🔴 gateway 的 SSE 协议与 @collab/core 的冻结契约不同（它发 content_delta / final），
+  //    解析器会把它们统一归成 info —— 所以适配放在这一层（gatewayProtocol.ts，有单测）。
   for await (const e of streamSse(sseChunks(res))) {
     if (abort.signal.aborted) return;
-    if (e.type === 'token') send({ type: 'token', text: e.text });
-    else if (e.type === 'info') send({ type: 'info', kind: e.kind, data: e.data });
-    else if (e.type === 'done') {
+    if (e.type === 'token') {
+      send({ type: 'token', text: e.text });
+      continue;
+    }
+    if (e.type === 'done') {
       send({ type: 'done' });
       return;
+    }
+    if (e.type !== 'info') continue;
+
+    const frame = (typeof e.data === 'object' && e.data !== null ? e.data : {}) as Record<string, unknown>;
+    const mapped = mapGatewayFrame(frame);
+    if (mapped.kind === 'delta') {
+      if (mapped.content.length > 0) send({ type: 'token', text: mapped.content });
+    } else if (mapped.kind === 'intent') {
+      send({
+        type: 'intent',
+        via: `model:gateway${mapped.agentId ? `/${mapped.agentId}` : ''}`,
+        ...(mapped.via ? { confidence: undefined } : {}),
+      });
+    } else if (mapped.kind === 'final') {
+      if (mapped.usage) {
+        send({
+          type: 'usage',
+          ...(mapped.usage.promptTokens !== undefined ? { promptTokens: mapped.usage.promptTokens } : {}),
+          ...(mapped.usage.completionTokens !== undefined
+            ? { completionTokens: mapped.usage.completionTokens }
+            : {}),
+        });
+      }
+      if (mapped.conversationId) {
+        send({ type: 'info', kind: 'conversation', data: { conversationId: mapped.conversationId } });
+      }
+      send({ type: 'done' });
+      return;
+    } else if (mapped.kind === 'error') {
+      send({ type: 'error', message: mapped.message });
+      send({ type: 'done' });
+      return;
+    } else {
+      send({ type: 'info', kind: mapped.type, data: frame });
     }
   }
   send({ type: 'done' });

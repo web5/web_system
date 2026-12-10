@@ -9,7 +9,7 @@
 #   AI_AGENT_BASE_URL=http://localhost:6000 AI_AGENT_TOKEN=<web_system JWT> \
 #     bash apps/scenario-desktop/scripts/probe-gateway.sh
 #
-# 退出码：0=200 且有内容 / 2=401-403（token 无效或过期）/ 3=连不上 / 4=其它 HTTP
+# 退出码：0=200/201 且有内容 / 2=401-403（token 无效或过期）/ 3=连不上 / 4=其它 HTTP
 set -uo pipefail
 
 BASE="${AI_AGENT_BASE_URL:-http://localhost:6000}"
@@ -48,7 +48,7 @@ head -c 400 "$BODY_FILE"; echo
 rm -f "$BODY_FILE"
 
 case "$CODE" in
-  200) echo "✅ 通道打通（有内容）"; exit 0 ;;
+  200|201) echo "✅ 通道打通（有内容；Nest @Post 默认 201）"; exit 0 ;;
   401|403) echo "✗ 鉴权失败：token 无效/过期，或该用户没有 AI 权限" >&2; exit 2 ;;
   *) echo "✗ 非预期状态码：$CODE" >&2; exit 4 ;;
 esac

@@ -50,8 +50,35 @@ SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07
 
 | provider | 端点 | 用途 |
 |---|---|---|
-| `gateway`（默认） | `POST <base>/api/ai-agent/agent/run` | 走 web_system 控制面，自家事件协议 |
+| `gateway`（默认） | `POST <base>/api/ai-agent/agent/run` | 走 web_system 控制面（gateway 6000），自家事件协议 |
 | `openai` | `POST <base>/chat/completions` | 直连 OpenAI 兼容端点（TokenHub / DeepSeek / 通义 / GLM…），流式 `choices[0].delta` |
+
+### gateway 通道：已实测通（2026-12-10）
+
+实测链路：`Electron main → http://localhost:8180/api/ai-agent/agent/run → ai-agent 6010 → 模型`，
+响应 HTTP **201**（Nest `@Post` 默认）+ SSE 三帧：
+
+```
+data: {"type":"intent","intent":{"agentId":"general","via":"fallback"}}
+data: {"type":"content_delta","content":"收到"}
+data: {"type":"final","content":"收到","conversationId":"…","usage":{"prompt_tokens":912,"completion_tokens":28}}
+```
+
+🔴 **协议适配在 `packages/scenario-core/src/gatewayProtocol.ts`**（8 条单测）：`@collab/core` 的 SSE 解析契约只认
+`token` / `[DONE]`（已冻结），gateway 的 `content_delta` 会被归成 info —— 不映射就等于「通道通了但一个字都不显示」。
+所以 `aiBridge.runGatewayPrompt` 显式把 `content_delta→token`、`final→usage+done`、`intent→intent`。
+`final.content` 是**全量**，不能再当增量追加。
+
+自检（需要 web_system 用户 token，只进进程环境）：
+
+```bash
+AI_AGENT_BASE_URL=http://localhost:6000 AI_AGENT_TOKEN=<web_system JWT> \
+  bash apps/scenario-desktop/scripts/probe-gateway.sh    # 0=200/201 有内容 · 2=401 · 3=连不上
+```
+
+⚠️ 本机曾出现「gateway 进程在跑但监听 8180 而不是 6000」——那是 pm2 沿袭了旧的 `PORT`，
+判活用 `lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN`，别只看 `git worktree`/进程名。
+桌面端用 `AI_AGENT_BASE_URL` 指过去即可（默认配置已改成 6000）。
 
 一键接真模型（**凭证只从 `~/env_config/llm.env` 读进进程环境，不落盘、不入库**）：
 
@@ -170,7 +197,7 @@ HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，
 | **F4 IPC sender + zod** | ✅ 所有通道走 `ipc/guard`；非法参数/伪造字段被拒并写审计 `ipc.rejected` |
 | **F5 写路径白名单** | ✅ 越界 `path_denied`、软链逃逸拦截、目录对话框视为显式授权并留审计 |
 | **行情快照 `data.quote`**（腾讯双通道 + 数据时效 + 出网白名单） | ✅ 已跑：冒烟真实取数（`westock-cli` 通道，上证指数/万华），26/26 |
-| gateway 通道实测（200） | ⚠️ 代码 + `scripts/probe-gateway.sh` 就位；**缺 web_system 用户 token**，本轮只验了无 token / 连不上两条失败路径 |
+| **gateway 通道实测** | ✅ 已跑：201 + SSE 三帧，桌面端在 gateway 模式下冒烟 **28/28**（答案「收到」、usage 912/28）；协议差异已用 `gatewayProtocol.ts` 适配 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |
 | 审批中心 UI / 哈希链审计 / 自动更新 / Keychain | ❌ 未做（M1/M2） |
