@@ -141,9 +141,44 @@ export class AsrService {
     }
   }
 
+  /**
+   * 凭据形状门（308 §3.2 GATE）：只判形态标签，绝不接触/打印凭据值。
+   *
+   * - SecretId：以 `AKID` 开头 + 全 `[A-Za-z0-9]` + 30≤len≤64（典型 36 = AKID+32）
+   * - SecretKey：全 `[A-Za-z0-9]` + 30≤len≤64（典型 32）+ 非占位（len>12）
+   * - **不要求 64hex**（那是 TC3 派生签名密钥的十六进制形态，非原始 SecretKey）；
+   *   也**不写「必须非 hex」**——真实 32 位随机串偶发全为 `[0-9a-f]` 是合法的（308 §3.2 4096 防呆）。
+   * - AppId 不参与 ASR，不纳入判定。
+   *
+   * 修前 `isAvailable()` 仅判非空 → 10 位占位也给 `configured=true` 假阳（303 E3 / V4），
+   * 用户按了麦克风才失败；改为形状合规才 true，前端可提前置灰（303-V5）。
+   */
+  private isValidCredentialShape(): boolean {
+    const id = this.secretId;
+    const key = this.secretKey;
+    if (!id || !key) return false;
+
+    const alnum = /^[A-Za-z0-9]+$/;
+    const idPrefixOk = id.startsWith('AKID');
+    const idCharOk = alnum.test(id);
+    const idLenOk = id.length >= 30 && id.length <= 64;
+    const keyCharOk = alnum.test(key);
+    const keyLenOk = key.length >= 30 && key.length <= 64;
+    const keyPlaceholder = key.length <= 12; // 占位值 10 位必 FAIL
+
+    return (
+      idPrefixOk &&
+      idCharOk &&
+      idLenOk &&
+      keyCharOk &&
+      keyLenOk &&
+      !keyPlaceholder
+    );
+  }
+
   /** 是否具备识别条件（controller 的 /health 据此返回，前端未配置时禁用麦克风） */
   isAvailable(): boolean {
-    return !!(this.secretId && this.secretKey);
+    return this.isValidCredentialShape();
   }
 
   /**

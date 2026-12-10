@@ -147,3 +147,9 @@ servers/ai-agent/e2e/contract-risk/reports/
 
 # 微信开发者工具私有配置（含个人 urlCheck 等 IDE 设置），不入库
 **/project.private.config.json
+
+# 小程序页面/组件目录下的 .js IDE 空壳（微信开发者工具「新建 Page」默认 Page({}) 模板，非源码）
+# 仓内页面代码一律 .ts：加规则前实测 pages/、package*/pages/、components/ 下已跟踪 .js = 0（零误伤）
+apps/*/pages/**/*.js
+apps/*/package*/pages/**/*.js
+apps/*/components/**/*.js
