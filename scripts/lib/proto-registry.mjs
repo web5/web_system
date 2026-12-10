@@ -130,7 +130,7 @@ export const OUT_OF_SCOPE_PROTOS = {
   'dachengzi-3tab-remove-ai-2026-11-13.html':
     '大橙子英语小程序 3-Tab 去 AI 整改原型（首页=常用功能 / 发现=全部功能+添加常用 / 我的=无 AI 设置；NCE 只留逐句朗读+逐句收藏）。宿主是微信小程序 apps/dachengzi-minigram，不是 admin 后台，不并入 Agents 整合稿。旧稿 dachengzi-3tab-2026-11-09.html 已归档至 _archive/。',
   'ledger-minigram-原型稿-2026-12-09-v2.html':
-    '当前有效稿：ledger-minigram 记账页 v2 交互原型稿（宿主是微信小程序 apps/kedou-ai-minigram 的 packageLedger 记账首页 / 列表 / 统计三页，不是 admin 后台），不并入 Agents 整合稿。旧稿 ledger-minigram-原型稿-2026-12-09.html 未入库、去留待定（若日后留档，需与本条一并定性）。',
+    '当前有效稿：ledger-minigram 记账页 v2 交互原型稿（宿主是微信小程序 apps/kedou-ai-minigram 的 packageLedger 记账首页 / 列表 / 统计三页，不是 admin 后台），不并入 Agents 整合稿。旧稿 `ledger-minigram-原型稿-2026-12-09.html` **已于 2026-12-10 按用户拍板删除**（从未入库、无 git 历史可追溯；本机副本在 `/tmp/web_system-v1-proto-20261210/`，非仓库资产，不作为留档依据）。设计取舍见 `ledger-minigram-设计决策记录.md`（301 版）/ `-v2.md`。',
 };
 
 /* ── 占位屏的说明文案构造器（不许伪造业务数据） ───────────────────────── */

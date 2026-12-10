@@ -1,6 +1,7 @@
 # 记账小程序 · 交互原型稿 · 设计决策记录
 
-> 原型稿：`docs/ui/prototypes/ledger-minigram-原型稿-2026-12-09.html`
+> 原型稿（v1）：`docs/ui/prototypes/ledger-minigram-原型稿-2026-12-09.html`
+> ⚠️ 该 v1 稿**已于 2026-12-10 删除**（从未入库，仓库内无此文件）；本记录留作 v1 设计过程存档，**指针已失效**；现行版见 `ledger-minigram-原型稿-2026-12-09-v2.html`
 > 出稿蓝图：`30-任务产物/2026-12-07-记账产品本地部署/300-小程序前端拆卡与技术方案-rd-product.md` §5.1（现取 498 行 / md5 `9c888c721d1aaf136701d05e658cdd78`）
 > 责任：rd-product（产品设计，承载 `ux-prototype-designer` 规范）· 2026-12-09
 > 口径：本机本地原型出稿 + 独立交互质检；数据全 mock、不接真实接口、不发布、不 commit。
