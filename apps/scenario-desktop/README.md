@@ -35,9 +35,9 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（34 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（48 项）
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（50 项，TokenHub）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（37 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（51 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（53 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/ScenarioDesk.app + .dmg（零新依赖）
@@ -161,6 +161,27 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 
 > 品牌手册写 App 图标 1024×1024，但仓里的 `logo-app-icon.png` 只有 384×384；本脚本直接从 SVG 重出，
 > 不做位图放大（放大必糊）。
+
+## 设置与体验额度（v1，2026-12-10 定案）
+
+顶栏「设置」打开抽屉，只做 MVP 需要的四块：
+
+| 块 | 内容 | 口径 |
+|---|---|---|
+| 模型凭证 | 二选一：**平台统一体验账号** / **我自己的 Token 账户** | 默认平台；own 模式填 Base URL + 模型 + Key |
+| 体验额度 | 已用 / 额度 / 剩余 / 回合数 + 重置 | **本机计量，不是账单**；默认 20 万 tokens，可在设置里改 |
+| 索引目录 | `indexRoots` 一行一个 | `/index` 不带参数时用第一个 |
+| 本机路径 | 产物 / 配置 / 索引 | 只读展示，方便复制 |
+
+🔴 三个边界（刻意这么定）：
+1. **不自动塞 Keychain**（A1）：先让用户自己选「用平台体验」还是「开通自己的账户」；Keychain 等 F6。
+2. **own 模式的 Key 明文存 `~/.scenariodesk/config.json`（权限 600）**，设置页明确提示；**永不回传**
+   到渲染层（`settings:get` 只给 `hasToken`，冒烟有断言 `!('token' in settings)`）。
+3. **额度超限只拦平台模式**：`credentialMode=platform` 且已用 ≥ 额度 → 回合直接拒绝并引导去设置；
+   own 模式不设限（用户自己付费）。计量写 `~/.scenariodesk/usage.json`（600），与 config/audit 分开。
+
+token 计量来源：兼容端点返回 `usage` 就用服务端的；没返回（实测 TokenHub 流式常不给）就按
+`字符数 / 1.6` 估算并在界面标「（估算）」——**宁可高估，不把额度用穿**。
 
 ## 界面布局（v1，2026-12-10）
 
@@ -362,6 +383,8 @@ manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「�
 | **macOS 出包（.app + dmg，零新依赖）** | ✅ 已跑：出包后跑打包版冒烟 34/34（生产 CSP）；`LSEnvironment` 修掉 launchd `ELECTRON_RUN_AS_NODE` 导致的秒退 |
 | **界面布局 v1（三栏 + 空态 + 命令 chips）** | ✅ 已跑：冒烟 34/34；打包版同一套布局；顶栏按钮不再换行 |
 | **安装版模型凭证（llm.env 自动发现）** | ✅ 已跑：清空 `AI_*` 后安装版冒烟 36/36（真模型答复「收到」、`token=llm-env`） |
+| **设置页（平台体验 / 自己的 Key）** | ✅ 已跑：冒烟 3 条（设置面不泄露 token、用量剩余、抽屉两种凭证开合） |
+| **本机 token 计量 + 体验额度** | ✅ 已跑：真模型回合后账本落盘（prompt/completion/calls）；无 usage 时按字符估算并标注 |
 | 公证 / 自动更新 / 双架构 | ❌ 未做（M2） |
 | 审批中心 UI / 哈希链审计 / Keychain | ❌ 未做（M1/M2） |
 

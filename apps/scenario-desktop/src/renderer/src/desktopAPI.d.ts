@@ -86,6 +86,44 @@ interface DesktopAPI {
   app: {
     status: () => Promise<AppStatus>;
   };
+  settings: {
+    get: () => Promise<{
+      ok: boolean;
+      settings?: {
+        credentialMode: 'platform' | 'own';
+        provider: 'openai' | 'gateway';
+        baseUrl: string;
+        model: string;
+        hasToken: boolean;
+        tokenSource: 'env' | 'llm-env' | 'config' | 'none';
+        credentialPath: string;
+        configPath: string;
+        trialQuotaTokens: number;
+        indexRoots: string[];
+        artifactsDir: string;
+        indexPath: string;
+      };
+    }>;
+    save: (patch: {
+      credentialMode?: 'platform' | 'own';
+      baseUrl?: string;
+      model?: string;
+      provider?: 'openai' | 'gateway';
+      token?: string;
+      trialQuotaTokens?: number;
+      indexRoots?: string[];
+    }) => Promise<{ ok: boolean; path?: string; settings?: unknown; error?: string }>;
+  };
+  usage: {
+    get: () => Promise<{
+      ok: boolean;
+      ledger?: { promptTokens: number; completionTokens: number; calls: number; since: string; updatedAt: string | null };
+      quota?: number;
+      total?: number;
+      remaining?: number;
+    }>;
+    reset: () => Promise<{ ok: boolean; total?: number; remaining?: number }>;
+  };
   win: {
     minimize: () => void;
     toggleDevTools: () => void;

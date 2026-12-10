@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
@@ -203,6 +203,119 @@ const currentDraftVersion = ref<number | null>(null);
 const factcheckResult = ref<FactcheckResult | null>(null);
 /** 文风画像（有值时，AI 回合会注入文风约束） */
 const styleProfile = ref<StyleProfile | null>(null);
+
+/** 设置抽屉（A1：平台体验 / 自己的 Token 账户） */
+interface SettingsView {
+  credentialMode: 'platform' | 'own';
+  provider: string;
+  baseUrl: string;
+  model: string;
+  hasToken: boolean;
+  tokenSource: string;
+  credentialPath: string;
+  configPath: string;
+  trialQuotaTokens: number;
+  indexRoots: string[];
+  artifactsDir: string;
+  indexPath: string;
+}
+
+const settingsOpen = ref(false);
+const settingsSaving = ref(false);
+const settingsMsg = ref<string | null>(null);
+const settings = ref<SettingsView | null>(null);
+const settingsForm = reactive({
+  credentialMode: 'platform' as 'platform' | 'own',
+  baseUrl: '',
+  model: '',
+  token: '',
+  trialQuotaTokens: 200_000,
+  indexRootsText: '',
+});
+const usage = ref<{ total: number; remaining: number; quota: number; ledger?: { calls: number; promptTokens: number; completionTokens: number } } | null>(null);
+
+function formatTokens(n: number | null | undefined): string {
+  const v = Math.max(0, Math.floor(Number(n ?? 0)));
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 10_000) return `${Math.round(v / 1000)}k`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+}
+
+async function refreshUsage(): Promise<void> {
+  try {
+    const res = await window.desktopAPI.usage.get();
+    if (res.ok) {
+      usage.value = {
+        total: res.total ?? 0,
+        remaining: res.remaining ?? 0,
+        quota: res.quota ?? 0,
+        ...(res.ledger
+          ? {
+              ledger: {
+                calls: res.ledger.calls,
+                promptTokens: res.ledger.promptTokens,
+                completionTokens: res.ledger.completionTokens,
+              },
+            }
+          : {}),
+      };
+    }
+  } catch {
+    // 计量不可用不影响主流程
+  }
+}
+
+async function openSettings(): Promise<void> {
+  settingsOpen.value = true;
+  settingsMsg.value = null;
+  const res = await window.desktopAPI.settings.get();
+  const view = res.settings;
+  if (view) {
+    settings.value = view;
+    settingsForm.credentialMode = view.credentialMode;
+    settingsForm.baseUrl = view.baseUrl;
+    settingsForm.model = view.model;
+    settingsForm.token = '';
+    settingsForm.trialQuotaTokens = view.trialQuotaTokens;
+    settingsForm.indexRootsText = view.indexRoots.join('\n');
+  }
+  await refreshUsage();
+}
+
+async function saveSettings(): Promise<void> {
+  settingsSaving.value = true;
+  try {
+    const res = await window.desktopAPI.settings.save({
+      credentialMode: settingsForm.credentialMode,
+      baseUrl: settingsForm.baseUrl.trim(),
+      model: settingsForm.model.trim(),
+      trialQuotaTokens: settingsForm.trialQuotaTokens,
+      indexRoots: settingsForm.indexRootsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0),
+      ...(settingsForm.token.trim().length > 0 ? { token: settingsForm.token.trim() } : {}),
+    });
+    if (!res.ok) {
+      settingsMsg.value = `保存失败：${res.error ?? '未知原因'}`;
+      return;
+    }
+    appStatus.value = await window.desktopAPI.app.status();
+    await openSettings();
+    settingsMsg.value = '已保存 · 下一回合生效';
+  } catch (err) {
+    settingsMsg.value = `保存失败：${(err as Error).message}`;
+  } finally {
+    settingsSaving.value = false;
+  }
+}
+
+async function resetUsage(): Promise<void> {
+  await window.desktopAPI.usage.reset();
+  await refreshUsage();
+  settingsMsg.value = '本机计量已重置';
+}
 /** 自动保存状态（标题栏可见，别让人猜内容有没有落盘） */
 const autosaveAt = ref<string | null>(null);
 const autosaveError = ref<string | null>(null);
@@ -355,7 +468,11 @@ function handleEvent(ev: AiEvent): void {
       push('system', `产物候选：${ev.kind}${ev.title ? ` · ${ev.title}` : ''}`);
       break;
     case 'usage':
-      push('system', `用量：prompt ${ev.promptTokens ?? '-'} / completion ${ev.completionTokens ?? '-'}`);
+      push(
+        'system',
+        `用量：prompt ${ev.promptTokens ?? '-'} / completion ${ev.completionTokens ?? '-'}${ev.estimated ? '（估算）' : ''}`,
+      );
+      void refreshUsage();
       break;
     case 'error':
       push('error', ev.message);
@@ -375,6 +492,7 @@ function handleEvent(ev: AiEvent): void {
       // S1：回合结束直接回 Idle；「接受/落地」审批流（AcceptPending）在 S2 接入
       busy.value = false;
       agentState.value = AgentState.Idle;
+      void refreshUsage();
       break;
   }
 }
@@ -405,6 +523,7 @@ onMounted(async () => {
     : `未配置（查 ${appStatus.value.credentialPath ?? '~/env_config/llm.env'}）`;
   // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
+  void refreshUsage();
 });
 
 onBeforeUnmount(() => {
@@ -1024,6 +1143,7 @@ async function saveDoc(): Promise<void> {
         <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
         <button class="ghost" @click="openDoc">打开</button>
         <button class="ghost" @click="saveDoc">保存</button>
+        <button class="ghost" data-action="settings" @click="openSettings">设置</button>
         <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
       </div>
     </header>
@@ -1063,6 +1183,10 @@ async function saveDoc(): Promise<void> {
             </div>
             <div class="hint">
               输入 <code>/</code> 看全部命令 · <code>/dragon 002268</code> 龙虎榜 · <code>/report 600519</code> 研报
+            </div>
+            <div v-if="appStatus && !appStatus.tokenPresent" class="setup-cta">
+              还没有配置模型：
+              <button class="mini" data-action="settings-cta" @click="openSettings">选择使用方式</button>
             </div>
           </div>
           <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
@@ -1157,6 +1281,8 @@ async function saveDoc(): Promise<void> {
       <span class="status-text">{{ status }}</span>
       <span class="sep">|</span>
       <span>{{ agentState }}</span>
+      <span v-if="usage" class="sep">|</span>
+      <span v-if="usage" class="muted">用量 {{ formatTokens(usage.total) }}</span>
       <span class="spacer" />
       <span v-if="appStatus" class="muted">
         {{ appStatus.provider }}<template v-if="appStatus.model">/{{ appStatus.model }}</template> · token
@@ -1167,6 +1293,91 @@ async function saveDoc(): Promise<void> {
         config {{ appStatus?.configPath ? `…${appStatus.configPath.slice(-30)}` : '—' }}
       </span>
     </footer>
+
+    <div v-if="settingsOpen" class="settings-overlay" @click.self="settingsOpen = false">
+      <aside class="settings-panel" role="dialog" aria-label="设置">
+        <header class="sp-head">
+          <h2>设置</h2>
+          <button class="mini" @click="settingsOpen = false">关闭</button>
+        </header>
+        <div class="sp-body">
+          <section class="sp-section">
+            <h3>模型凭证</h3>
+            <label class="sp-radio">
+              <input v-model="settingsForm.credentialMode" type="radio" value="platform" />
+              平台统一体验账号
+            </label>
+            <p class="sp-note">用平台额度，按 token 本机计量（不是账单）。额度用完再决定要不要开通自己的账户。</p>
+            <label class="sp-radio">
+              <input v-model="settingsForm.credentialMode" type="radio" value="own" />
+              我自己的 Token 账户
+            </label>
+            <div v-if="settingsForm.credentialMode === 'own'" class="sp-form">
+              <label>Base URL<input v-model="settingsForm.baseUrl" placeholder="https://tokenhub.tencentmaas.com/v1" /></label>
+              <label>模型<input v-model="settingsForm.model" placeholder="deepseek-v4-pro" /></label>
+              <label>
+                API Key
+                <input
+                  v-model="settingsForm.token"
+                  type="password"
+                  :placeholder="settings?.hasToken ? '已保存（留空则不修改）' : '粘贴你的 Key'"
+                />
+              </label>
+              <p class="sp-warn">
+                Key 以明文保存在 <code>{{ settings?.configPath }}</code>（权限 600），只留在本机。
+              </p>
+            </div>
+            <p v-else class="sp-note">
+              当前凭证来源：<code>{{
+                settings?.tokenSource === 'llm-env'
+                  ? settings?.credentialPath
+                  : settings?.tokenSource === 'env'
+                    ? '环境变量'
+                    : settings?.tokenSource === 'config'
+                      ? 'config.json'
+                      : '未配置'
+              }}</code>
+            </p>
+          </section>
+
+          <section class="sp-section">
+            <h3>体验额度</h3>
+            <div class="sp-usage">
+              <span>已用 {{ formatTokens(usage?.total) }} / {{ formatTokens(settings?.trialQuotaTokens) }}</span>
+              <span>剩余 {{ formatTokens(usage?.remaining) }}</span>
+              <span v-if="usage?.ledger">{{ usage.ledger.calls }} 回合</span>
+            </div>
+            <label class="sp-inline">
+              额度（tokens）
+              <input v-model.number="settingsForm.trialQuotaTokens" type="number" min="10000" max="50000000" step="10000" />
+            </label>
+            <button class="mini" @click="resetUsage">重置本机计量</button>
+          </section>
+
+          <section class="sp-section">
+            <h3>索引目录</h3>
+            <textarea
+              v-model="settingsForm.indexRootsText"
+              rows="3"
+              placeholder="一行一个目录；/index 不带参数时用第一个"
+            />
+          </section>
+
+          <section class="sp-section sp-paths">
+            <h3>本机路径</h3>
+            <p><span>产物</span><code>{{ settings?.artifactsDir }}</code></p>
+            <p><span>配置</span><code>{{ settings?.configPath }}</code></p>
+            <p><span>索引</span><code>{{ settings?.indexPath }}</code></p>
+          </section>
+        </div>
+        <footer class="sp-foot">
+          <button class="primary" :disabled="settingsSaving" @click="saveSettings">
+            {{ settingsSaving ? '保存中…' : '保存' }}
+          </button>
+          <span class="sp-note">{{ settingsMsg }}</span>
+        </footer>
+      </aside>
+    </div>
   </div>
 </template>
 <style>
@@ -1812,6 +2023,166 @@ button.ghost:disabled {
   float: left;
   height: 0;
   pointer-events: none;
+}
+
+/* 没配模型时的入口 */
+.setup-cta {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #b45309;
+}
+.setup-cta .mini {
+  height: 24px;
+  border-color: rgba(249, 115, 22, 0.5);
+}
+
+/* 设置抽屉 */
+.settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(17, 24, 39, 0.28);
+}
+.settings-panel {
+  width: 420px;
+  max-width: 92vw;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-left: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
+}
+.sp-head {
+  flex: 0 0 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+.sp-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.sp-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 16px;
+}
+.sp-section {
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+.sp-section h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+.sp-radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  margin: 4px 0;
+  cursor: pointer;
+}
+.sp-note {
+  margin: 4px 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #9ca3af;
+}
+.sp-note code,
+.sp-paths code,
+.sp-warn code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #374151;
+  word-break: break-all;
+}
+.sp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.sp-form label,
+.sp-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: #6b7280;
+}
+.sp-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.sp-form input,
+.sp-inline input,
+.sp-section textarea {
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  outline: none;
+  background: #fff;
+}
+.sp-form input:focus,
+.sp-inline input:focus,
+.sp-section textarea:focus {
+  border-color: #f97316;
+}
+.sp-inline input {
+  width: 120px;
+}
+.sp-section textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.6;
+}
+.sp-warn {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #b45309;
+}
+.sp-usage {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: #374151;
+}
+.sp-paths p {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 10.5px;
+  color: #9ca3af;
+}
+.sp-paths p span {
+  flex-shrink: 0;
+  width: 28px;
+}
+.sp-foot {
+  flex: 0 0 54px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  background: #fafafa;
 }
 
 /* 状态栏 */

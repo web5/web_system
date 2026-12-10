@@ -32,7 +32,7 @@ export type AiEvent =
   | { type: 'approval_required'; callId: string; name: string; input: unknown; risk: RiskLevel; approvalId: string }
   | { type: 'citation'; citation: Citation }
   | { type: 'artifact_candidate'; kind: string; title?: string; path?: string }
-  | { type: 'usage'; promptTokens?: number; completionTokens?: number }
+  | { type: 'usage'; promptTokens?: number; completionTokens?: number; estimated?: boolean }
   | { type: 'tool'; name?: string; input?: unknown }
   | { type: 'done' }
   | { type: 'error'; message: string }

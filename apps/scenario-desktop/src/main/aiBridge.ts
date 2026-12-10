@@ -7,6 +7,8 @@ import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig
 import type { FileReadOutput } from './tools/fileRead';
 import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool } from './tools';
+import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
+import { readUsage, recordUsage } from './usageStore';
 
 /** 当前回合的取消句柄（B3）：同一时刻只允许一个模型回合 */
 let currentAbort: AbortController | null = null;
@@ -268,6 +270,24 @@ async function runModelPrompt(send: (e: AiEvent) => void, prompt: string, abort:
     send({ type: 'done' });
     return;
   }
+  // 平台体验额度：本机计量，超限就拦住并引导去设置里开通自己的账户（A1）
+  if (cfg.credentialMode === 'platform') {
+    const ledger = await readUsage();
+    if (quotaExceeded(ledger, cfg.trialQuotaTokens)) {
+      send({
+        type: 'error',
+        message:
+          `平台体验额度已用完（本机计量 ${formatTokenCount(totalTokens(ledger))} / ${formatTokenCount(
+            cfg.trialQuotaTokens,
+          )} tokens）。` +
+          '到「设置 → 模型凭证」里开通自己的 Token 账户，或在设置里重置本机计量。',
+      });
+      send({ type: 'info', kind: 'credential', data: { reason: 'quota_exceeded' } });
+      send({ type: 'done' });
+      return;
+    }
+  }
+
   if (cfg.provider === 'openai') await runOpenAiPrompt(send, prompt, abort, cfg);
   else await runGatewayPrompt(send, prompt, abort, cfg);
 }
@@ -295,6 +315,8 @@ async function runOpenAiPrompt(
     body: JSON.stringify({
       model: cfg.model,
       stream: true,
+      // 让兼容端点把 usage 放进最后一帧（部分端点不支持 → 下面按字符估算兜底）
+      stream_options: { include_usage: true },
       messages: [{ role: 'user', content: prompt }],
     }),
     signal: modelSignal(abort.signal),
@@ -307,17 +329,25 @@ async function runOpenAiPrompt(
     return;
   }
 
+  let completionChars = 0;
+  let sawUsage = false;
   for await (const d of streamOpenAi(sseChunks(res))) {
     if (abort.signal.aborted) return;
-    if (d.type === 'token') send({ type: 'token', text: d.text });
-    else if (d.type === 'reasoning') send({ type: 'reasoning', text: d.text });
+    if (d.type === 'token') {
+      completionChars += d.text.length;
+      send({ type: 'token', text: d.text });
+    } else if (d.type === 'reasoning') send({ type: 'reasoning', text: d.text });
     else if (d.type === 'usage') {
+      sawUsage = true;
+      await recordUsage({ promptTokens: d.promptTokens, completionTokens: d.completionTokens });
       send({ type: 'usage', promptTokens: d.promptTokens, completionTokens: d.completionTokens });
     } else if (d.type === 'done') {
+      if (!sawUsage) await reportEstimatedUsage(send, prompt, completionChars);
       send({ type: 'done' });
       return;
     }
   }
+  if (!sawUsage) await reportEstimatedUsage(send, prompt, completionChars);
   send({ type: 'done' });
 }
 
@@ -371,6 +401,10 @@ async function runGatewayPrompt(
       });
     } else if (mapped.kind === 'final') {
       if (mapped.usage) {
+        await recordUsage({
+          promptTokens: mapped.usage.promptTokens,
+          completionTokens: mapped.usage.completionTokens,
+        });
         send({
           type: 'usage',
           ...(mapped.usage.promptTokens !== undefined ? { promptTokens: mapped.usage.promptTokens } : {}),
@@ -393,6 +427,18 @@ async function runGatewayPrompt(
     }
   }
   send({ type: 'done' });
+}
+
+/** 端点没给 usage 时按字符估算并在界面标注 estimated（宁可高估，不把额度用穿） */
+async function reportEstimatedUsage(
+  send: (e: AiEvent) => void,
+  prompt: string,
+  completionChars: number,
+): Promise<void> {
+  const promptTokens = estimateTokens(prompt.length);
+  const completionTokens = estimateTokens(completionChars);
+  await recordUsage({ promptTokens, completionTokens, estimated: true });
+  send({ type: 'usage', promptTokens, completionTokens, estimated: true });
 }
 
 /** 取消当前回合（B3） */

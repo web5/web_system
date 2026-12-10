@@ -20,7 +20,7 @@ import type {
 } from '../shared/types';
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
-import { artifactsDir, configPath, loadConfig } from './config';
+import { artifactsDir, configPath, loadConfig, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
 import {
   aiRunSchema,
@@ -32,12 +32,15 @@ import {
   docSaveSchema,
   draftListSchema,
   draftNewSchema,
+  settingsSaveSchema,
   toolRunSchema,
 } from './ipc/schemas';
 import { assertWritablePath } from './safety/writeGuard';
 import { isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
+import { remainingTokens, totalTokens } from './usage';
+import { readUsage, resetUsage, usagePath } from './usageStore';
 
 /**
  * 主进程入口 —— 唯一有 Node 能力的进程（窗口生命周期 / SSE / 文件系统白名单 / 工具执行）。
@@ -386,6 +389,42 @@ handleVoid('pack:current', () => {
   const cfg = loadConfig();
   const pack = getBuiltinPack(cfg.packId);
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
+});
+
+// ── IPC：设置 / 用量（A1：平台体验 vs 自己的 Token 账户）──
+handleVoid('settings:get', () => ({ ok: true, settings: publicSettings(loadConfig()) }));
+
+handle('settings:save', settingsSaveSchema, async (payload) => {
+  const before = loadConfig();
+  const res = saveConfig(payload);
+  // 审计只记「改了什么模式 / 有没有换 key」，绝不记 token 值
+  await appendAudit({
+    actor: 'human',
+    action: 'settings.save',
+    detail: `mode=${payload.credentialMode ?? before.credentialMode} token=${payload.token ? 'replaced' : 'unchanged'} provider=${
+      payload.provider ?? before.provider
+    }`,
+  });
+  return { ok: true, path: res.path, settings: publicSettings(loadConfig()) };
+});
+
+handleVoid('usage:get', async () => {
+  const cfg = loadConfig();
+  const ledger = await readUsage();
+  return {
+    ok: true,
+    ledger,
+    quota: cfg.trialQuotaTokens,
+    total: totalTokens(ledger),
+    remaining: remainingTokens(ledger, cfg.trialQuotaTokens),
+  };
+});
+
+handleVoid('usage:reset', async () => {
+  const cfg = loadConfig();
+  const ledger = await resetUsage();
+  await appendAudit({ actor: 'human', action: 'usage.reset', detail: usagePath() });
+  return { ok: true, ledger, quota: cfg.trialQuotaTokens, total: 0, remaining: cfg.trialQuotaTokens };
 });
 
 // ── IPC：审批 ──

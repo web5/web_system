@@ -80,6 +80,20 @@ export const draftListSchema = z
   })
   .strict();
 
+/** 设置页保存：只接受白名单字段（writeRoots / allowedRoots 这类安全边界不在这里改） */
+export const settingsSaveSchema = z
+  .object({
+    credentialMode: z.enum(['platform', 'own']).optional(),
+    baseUrl: z.string().max(500).optional(),
+    model: z.string().max(200).optional(),
+    provider: z.enum(['openai', 'gateway']).optional(),
+    /** 自己的 Key（空字符串 = 清除；写入本机 config.json，权限 600） */
+    token: z.string().max(8000).optional(),
+    trialQuotaTokens: z.number().int().min(10_000).max(50_000_000).optional(),
+    indexRoots: z.array(z.string().min(1).max(4096)).max(50).optional(),
+  })
+  .strict();
+
 /** 把 zod 错误压成一行人话（审计与回执都要短） */
 export function describeIssues(error: z.ZodError, max = 3): string {
   return error.issues

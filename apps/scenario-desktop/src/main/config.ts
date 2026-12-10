@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -44,9 +44,21 @@ export interface AppConfig {
   tokenSource: TokenSource;
   /** 凭证文件路径（默认 ~/env_config/llm.env，可用 SCENARIO_LLM_ENV 覆盖） */
   credentialPath: string;
+  /**
+   * 凭证模式（A1 定案）：
+   *   platform —— 平台统一体验账号（懒人路径，本机计量体验额度）
+   *   own      —— 用户自己开通的 token 账户（BYO key，存本机 config.json，权限 600）
+   */
+  credentialMode: CredentialMode;
+  /** 平台体验额度（token 数，本机计量；仅 platform 模式生效） */
+  trialQuotaTokens: number;
 }
 
 export type TokenSource = 'env' | 'llm-env' | 'config' | 'none';
+export type CredentialMode = 'platform' | 'own';
+
+/** 默认体验额度：20 万 tokens —— 够写十几篇文章，用完后引导用户换成自己的 Key */
+export const DEFAULT_TRIAL_QUOTA = 200_000;
 
 export type QuoteProvider = 'auto' | 'gtimg' | 'westock';
 
@@ -115,10 +127,31 @@ export interface ChannelResolution {
  * provider 不显式配置时：凭证来自 llm.env 且带 baseUrl → openai，否则 gateway。
  */
 export function resolveChannel(input: {
+  /** 缺省按 platform（兼容旧配置） */
+  mode?: CredentialMode;
   env: { token?: string; baseUrl?: string; model?: string; provider?: string };
   llm: { path: string; values: Record<string, string> };
   file: { token?: string; baseUrl?: string; model?: string; provider?: string };
 }): ChannelResolution {
+  const mode: CredentialMode = input.mode === 'own' ? 'own' : 'platform';
+
+  // 自己的 Key：只认「用户自己填的」那一份（config.json / 临时环境变量），不混平台凭证
+  if (mode === 'own') {
+    const token = firstNonEmpty(input.env.token, input.file.token) ?? '';
+    const baseUrl = firstNonEmpty(input.env.baseUrl, input.file.baseUrl) ?? 'http://localhost:6000';
+    const model = firstNonEmpty(input.env.model, input.file.model);
+    const providerRaw = firstNonEmpty(input.env.provider, input.file.provider);
+    const provider: ModelProvider = providerRaw === 'gateway' ? 'gateway' : 'openai';
+    return {
+      provider,
+      baseUrl,
+      token,
+      ...(model ? { model } : {}),
+      tokenSource: firstNonEmpty(input.env.token) ? 'env' : firstNonEmpty(input.file.token) ? 'config' : 'none',
+      credentialPath: input.llm.path,
+    };
+  }
+
   const v = input.llm.values;
   const pickLlm = (...keys: string[]): string | undefined => firstNonEmpty(...keys.map((k) => v[k]));
   const llmToken = pickLlm('TOKENHUB_API_KEY', 'TOKENPLAN_API_KEY');
@@ -156,6 +189,9 @@ export function resolveChannel(input: {
 }
 
 export function appDir(): string {
+  // 测试/冒烟用：把应用私有目录指到临时目录，避免写用户真实配置（正常启动不设这个变量）
+  const override = process.env['SCENARIO_APP_DIR'];
+  if (typeof override === 'string' && override.trim().length > 0) return override.trim();
   return path.join(homedir(), APP_DIR_NAME);
 }
 
@@ -207,8 +243,13 @@ export function loadConfig(): AppConfig {
     ? fileCfg.writeRoots.filter((r) => typeof r === 'string' && r.trim().length > 0)
     : [];
 
+  const credentialMode: CredentialMode = fileCfg.credentialMode === 'own' ? 'own' : 'platform';
+  const trialQuotaRaw = typeof fileCfg.trialQuotaTokens === 'number' ? fileCfg.trialQuotaTokens : DEFAULT_TRIAL_QUOTA;
+  const trialQuotaTokens = Math.min(Math.max(Math.floor(trialQuotaRaw), 10_000), 50_000_000);
+
   const llm = readLlmEnvFile();
   const channel = resolveChannel({
+    mode: credentialMode,
     env: {
       ...(envToken ? { token: envToken } : {}),
       ...(envBase ? { baseUrl: envBase } : {}),
@@ -236,6 +277,8 @@ export function loadConfig(): AppConfig {
     ...(channel.model ? { model: channel.model } : {}),
     tokenSource: channel.tokenSource,
     credentialPath: channel.credentialPath,
+    credentialMode,
+    trialQuotaTokens,
     packId: fileCfg.packId ?? 'stock-research',
     allowedRoots: roots.length > 0 ? roots : [homedir()],
     indexRoots,
@@ -243,6 +286,91 @@ export function loadConfig(): AppConfig {
     writeRoots: [...new Set([artifactsDir(), ...writeRoots])],
     quoteProvider,
     quoteBin: process.env['SCENARIO_WESTOCK_BIN'] ?? fileCfg.quoteBin ?? defaultQuoteBin(),
+  };
+}
+
+export interface ConfigPatch {
+  credentialMode?: CredentialMode;
+  /** 自己 Key 模式下的 token（明文存本机 config.json，权限 600；空字符串表示清除） */
+  token?: string;
+  baseUrl?: string;
+  model?: string;
+  provider?: ModelProvider;
+  trialQuotaTokens?: number;
+  indexRoots?: string[];
+}
+
+function readConfigFile(): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(readFileSync(configPath(), 'utf-8')) as unknown;
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 写配置（只合并白名单字段，**不允许**改 writeRoots 这类安全边界）。
+ * 🔴 权限固定 600：own 模式会在这里落明文 token，README 与设置页都明说。
+ */
+export function saveConfig(patch: ConfigPatch): { ok: true; path: string } {
+  const current = readConfigFile();
+  const next: Record<string, unknown> = { ...current };
+  const put = (key: string, value: unknown): void => {
+    if (value === undefined) return;
+    next[key] = value;
+  };
+  put('credentialMode', patch.credentialMode);
+  put('baseUrl', patch.baseUrl);
+  put('model', patch.model);
+  put('provider', patch.provider);
+  put('trialQuotaTokens', patch.trialQuotaTokens);
+  put('indexRoots', patch.indexRoots);
+  if (patch.token !== undefined) {
+    if (patch.token.trim().length > 0) next['token'] = patch.token.trim();
+    else delete next['token'];
+  }
+  mkdirSync(appDir(), { recursive: true });
+  const file = configPath();
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600 });
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // 权限改不动不阻断：至少保证写入成功，设置页会提示路径
+  }
+  return { ok: true, path: file };
+}
+
+/** 设置页看到的面（**永不回传 token 值**，只回 hasToken 与来源） */
+export interface PublicSettings {
+  credentialMode: CredentialMode;
+  provider: ModelProvider;
+  baseUrl: string;
+  model: string;
+  hasToken: boolean;
+  tokenSource: TokenSource;
+  credentialPath: string;
+  configPath: string;
+  trialQuotaTokens: number;
+  indexRoots: string[];
+  artifactsDir: string;
+  indexPath: string;
+}
+
+export function publicSettings(cfg: AppConfig): PublicSettings {
+  return {
+    credentialMode: cfg.credentialMode,
+    provider: cfg.provider,
+    baseUrl: cfg.baseUrl,
+    model: cfg.model ?? '',
+    hasToken: cfg.token.length > 0,
+    tokenSource: cfg.tokenSource,
+    credentialPath: cfg.credentialPath,
+    configPath: configPath(),
+    trialQuotaTokens: cfg.trialQuotaTokens,
+    indexRoots: cfg.indexRoots,
+    artifactsDir: artifactsDir(),
+    indexPath: indexPath(),
   };
 }
 

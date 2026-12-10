@@ -114,6 +114,47 @@ const desktopAPI = {
   app: {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
   },
+  /** 设置页（A1：平台体验 / 自己的 Token 账户）—— token 只写不读，返回面里没有 token 值 */
+  settings: {
+    get: () =>
+      ipcRenderer.invoke('settings:get') as Promise<{
+        ok: boolean;
+        settings?: {
+          credentialMode: 'platform' | 'own';
+          provider: 'openai' | 'gateway';
+          baseUrl: string;
+          model: string;
+          hasToken: boolean;
+          tokenSource: 'env' | 'llm-env' | 'config' | 'none';
+          credentialPath: string;
+          configPath: string;
+          trialQuotaTokens: number;
+          indexRoots: string[];
+          artifactsDir: string;
+          indexPath: string;
+        };
+      }>,
+    save: (patch: {
+      credentialMode?: 'platform' | 'own';
+      baseUrl?: string;
+      model?: string;
+      provider?: 'openai' | 'gateway';
+      token?: string;
+      trialQuotaTokens?: number;
+      indexRoots?: string[];
+    }) => ipcRenderer.invoke('settings:save', patch) as Promise<{ ok: boolean; path?: string; settings?: unknown; error?: string }>,
+  },
+  usage: {
+    get: () =>
+      ipcRenderer.invoke('usage:get') as Promise<{
+        ok: boolean;
+        ledger?: { promptTokens: number; completionTokens: number; calls: number; since: string; updatedAt: string | null };
+        quota?: number;
+        total?: number;
+        remaining?: number;
+      }>,
+    reset: () => ipcRenderer.invoke('usage:reset') as Promise<{ ok: boolean; total?: number; remaining?: number }>,
+  },
   win: {
     minimize: () => ipcRenderer.send('win:minimize'),
     toggleDevTools: () => ipcRenderer.send('win:toggle-devtools'),

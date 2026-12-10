@@ -239,6 +239,57 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `code=${String(draftEscape.code)}`,
     );
 
+    // ①f 设置与计量（离线）：设置面不回传 token；用量剩余 = 额度 - 已用
+    const settingsRes = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.settings.get()",
+    )) as { ok?: boolean; settings?: Record<string, unknown> };
+    record(
+      '设置页：读取成功且不泄露 token 值',
+      settingsRes.ok === true &&
+        typeof settingsRes.settings?.['credentialMode'] === 'string' &&
+        !Object.prototype.hasOwnProperty.call(settingsRes.settings ?? {}, 'token'),
+      `mode=${String(settingsRes.settings?.['credentialMode'])} · hasToken=${String(
+        settingsRes.settings?.['hasToken'],
+      )}`,
+    );
+
+    const usageRes = (await win.webContents.executeJavaScript("window.desktopAPI.usage.get()")) as {
+      ok?: boolean;
+      total?: number;
+      quota?: number;
+      remaining?: number;
+    };
+    record(
+      '用量计量：剩余 = 额度 - 已用（本机）',
+      usageRes.ok === true &&
+        typeof usageRes.total === 'number' &&
+        typeof usageRes.quota === 'number' &&
+        usageRes.remaining === Math.max(0, (usageRes.quota ?? 0) - (usageRes.total ?? 0)),
+      `已用 ${String(usageRes.total)} / ${String(usageRes.quota)} · 剩余 ${String(usageRes.remaining)}`,
+    );
+
+    // ①f2 设置抽屉端到端：打开 → 有「模型凭证 / 体验额度」→ 关闭
+    const settingsUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-action="settings"]')?.click();
+      await sleep(350);
+      const panel = document.querySelector('.settings-panel');
+      const text = panel?.textContent || '';
+      const radios = panel?.querySelectorAll('input[type="radio"]').length || 0;
+      document.querySelector('.settings-panel .sp-head .mini')?.click();
+      await sleep(200);
+      return { opened: Boolean(panel), text, radios, closed: !document.querySelector('.settings-panel') };
+    })()`)) as { opened?: boolean; text?: string; radios?: number; closed?: boolean };
+    record(
+      '设置抽屉：打开 / 两种凭证 / 关闭',
+      settingsUi.opened === true &&
+        settingsUi.radios === 2 &&
+        String(settingsUi.text ?? '').includes('模型凭证') &&
+        String(settingsUi.text ?? '').includes('体验额度') &&
+        settingsUi.closed === true,
+      `radios=${String(settingsUi.radios)} · 关闭=${String(settingsUi.closed)}`,
+    );
+
     // ①e3 写作链按钮端到端（离线）：新建文章 → 事实核查 → 插入核查 → 文风画像
     const uiProbe = (await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

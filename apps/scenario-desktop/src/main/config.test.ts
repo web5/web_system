@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { parseEnvFile, resolveChannel } from './config';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadConfig, parseEnvFile, publicSettings, resolveChannel, saveConfig } from './config';
 
 describe('凭证文件解析（~/.env 风格）', () => {
   it('KEY=VALUE、export 前缀、引号、注释都认', () => {
@@ -112,5 +115,46 @@ describe('模型通道优先级', () => {
     expect(resolved.token).toBe('file-token');
     expect(resolved.tokenSource).toBe('config');
     expect(resolved.provider).toBe('openai');
+  });
+});
+
+
+describe('保存设置（只读不泄露 + 权限 600）', () => {
+  let dir = '';
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'scenariodesk-config-'));
+    process.env['SCENARIO_APP_DIR'] = dir;
+  });
+
+  afterAll(async () => {
+    delete process.env['SCENARIO_APP_DIR'];
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it('own 模式写 token、平台模式清 token，文件权限 600', async () => {
+    saveConfig({ credentialMode: 'own', baseUrl: 'https://byo.example/v1', model: 'm1', token: 'sk-test-123' });
+    const raw = JSON.parse(await readFile(path.join(dir, 'config.json'), 'utf-8')) as Record<string, unknown>;
+    expect(raw['credentialMode']).toBe('own');
+    expect(raw['token']).toBe('sk-test-123');
+    const mode = (await stat(path.join(dir, 'config.json'))).mode & 0o777;
+    expect(mode).toBe(0o600);
+
+    const cfg = loadConfig();
+    expect(cfg.credentialMode).toBe('own');
+    expect(cfg.provider).toBe('openai');
+    expect(cfg.tokenSource).toBe('config');
+
+    saveConfig({ credentialMode: 'platform', token: '' });
+    const after = JSON.parse(await readFile(path.join(dir, 'config.json'), 'utf-8')) as Record<string, unknown>;
+    expect(after['token']).toBeUndefined();
+  });
+
+  it('设置页看到的字段里没有 token 值，只有 hasToken', () => {
+    saveConfig({ credentialMode: 'own', token: 'sk-secret' });
+    const view = publicSettings(loadConfig()) as unknown as Record<string, unknown>;
+    expect(view['hasToken']).toBe(true);
+    expect('token' in view).toBe(false);
+    expect(JSON.stringify(view)).not.toContain('sk-secret');
   });
 });
