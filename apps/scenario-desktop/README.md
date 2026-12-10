@@ -15,9 +15,9 @@ apps/scenario-desktop/
 │   ├── audit.ts                # 只 append 的审计流水（无哈希链）
 │   ├── smoke.ts                # 无头冒烟（SCENARIO_SMOKE=1，当前 23 项）
 │   ├── ipc/                    # F4：senderPolicy（来源）+ schemas（zod）+ guard（唯一入口）
-│   ├── safety/                 # paths（敏感/排除清单单一真源）+ writeGuard（F5 写白名单）
+│   ├── safety/                 # paths（敏感/排除）+ writeGuard（F5 写白名单）+ netGuard（出网白名单）
 │   ├── indexer/                # 本地索引：db（node:sqlite + FTS5）/ scan / search
-│   └── tools/                  # 工具注册 + 风险门禁 + file.read / kb.index / kb.search / kb.stats
+│   └── tools/                  # 工具注册 + 风险门禁 + file.read / kb.* / data.quote
 ├── src/preload/index.ts        # contextBridge 白名单方法组
 ├── src/shared/types.ts         # 三进程共享契约
 └── src/renderer/               # 场景工作区（对话流 + 产物区）
@@ -35,8 +35,10 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev   # 无头冒烟（23 项），结果打 stdout，退出码收口
-bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke  # 带真模型通道的冒烟（25 项）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev   # 无头冒烟（26 项，含行情非法代码）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev  # + 行情真实取数（26 项）
+bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke  # 带真模型 + 行情的冒烟（28 项）
+bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
 ```
 
@@ -101,7 +103,8 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | 工具结果卡片 | 展示完整路径（不截断、可选中）+ 复制按钮；as_of 一并显示 |
 | 复制 | 走主进程 `clipboard`（打包后是 `file://` 页面，渲染层 `navigator.clipboard` 不可靠） |
 | `/index <目录>` | 扫描该目录建 FTS5 索引（只读文件、只写应用私有库）；不带目录用 `config.json` 的 `indexRoots[0]` |
-| `/search <关键词>` | BM25 检索已索引目录；每条结果给片段 + 完整路径（可复制）+ 引用坐标 `path#L5-L9` + 「为什么命中」 |
+| `/search <关键词>` | BM25 检索已索引目录；每条结果给片段 + 完整路径（可复制）+ 引用坐标 `path#L5-L9` + 「为什么命中」；并标索引 `as_of` |
+| `/quote <代码>` | 行情快照：`/quote 600309`、`/quote sh000001`（指数必须带前缀）、可逗号批量；结果带**来源 / 数据日 / as_of**，非今日会显式提示 |
 | 保存产物被拒 | 越界写回 `path_denied`、敏感路径回 `sensitive_path`，状态栏与对话流都会显示原因（不静默） |
 
 ## 配置
@@ -124,9 +127,30 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | `allowedRoots` | 读文件 / 建索引的允许范围（D-17，敏感目录另有一层排除） | `[home]` |
 | `indexRoots` | `/index` 不带参数时要索引的目录（V1 不自动猜目录） | `[]` |
 | `writeRoots` | **F5 写白名单**：脚本/模型给的路径只能落这些目录 | `[~/.scenariodesk/artifacts]`（不可移除，配置只做追加） |
+| `quoteProvider` | 行情通道：`auto`（有 westock CLI 就用）/ `gtimg`（只用 HTTPS）/ `westock`（只用 CLI） | `auto` |
+| `quoteBin` | westock CLI 路径 | `~/.local/bin/westock` |
 
 环境变量优先：`AI_AGENT_BASE_URL` / `AI_AGENT_TOKEN`。
 🔴 token 目前走配置文件（Keychain 在 M1 接），因此该文件权限应为 600，**不得入库**。
+
+## S2 数据接入 · 行情（`data.quote`）
+
+**两个通道，同一份腾讯口径**（skill `橙子量化` 12 §九：CLI 与 MCP 同源，不构成混源）：
+
+| 通道 | 端点/命令 | 字段覆盖 | 何时用 |
+|---|---|---|---|
+| `gtimg` | `https://qt.gtimg.cn/q=sh600309,...`（GBK，`~` 分隔） | 价格/涨跌/量比/换手/PE(TTM)/PB/市值/成交额 | 默认兜底，**零依赖、免凭证**；域名经 `safety/netGuard.ts` 白名单 |
+| `westock-cli` | `~/.local/bin/westock quote <codes>`（Markdown 表） | 上列全部 **+ 52 周高低、5/10/20/60 日涨幅、PE(forward)** | `auto` 模式下自动优先（本机已装即生效） |
+
+🔴 三条硬口径（都在 `packages/scenario-core/src/quote.ts` 里钉住，18 条单测基于**真实报文**）：
+
+1. **成交额统一亿元**（gtimg 给万元、westock 给元）；成交量统一「手」；涨跌幅「%」不做小数化。
+2. **`tradeDate`（行情所属交易日）与 `asOf`（取数时刻）分开透出**，非今日判 `stale` 并在界面提示 —— 数据时效是硬要求（`10` R6 / D-38）。
+3. **缺失不估算**：没返回的代码进 `missing`、非法代码进 `invalid`，绝不用 0 或上次值填空。
+
+安全边界：CLI 是「固定二进制 + 校验过的 `sh/sz/bj`+6 位参数 + 无 shell + 8s 超时 + 1MB 输出上限」的受限子进程；
+HTTPS 只允许 `qt.gtimg.cn` 一个域（新增域名必须改 `netGuard.ts`，评审可见）。
+**不含**任何 web_system 服务端密钥 —— 桌面端不持有 `CONTENT_HUB_SERVICE_KEY` 之类的东西。
 
 ## S1 已通 / 未通（诚实清单）
 
@@ -145,6 +169,8 @@ M2 接 electron-builder 时把 `icon` 指到 `resources/icon.icns` 即可。
 | **F2 CSP** | ✅ dev/prod 两套策略，冒烟断言 eval 与内联脚本被拦、加载期零违规 |
 | **F4 IPC sender + zod** | ✅ 所有通道走 `ipc/guard`；非法参数/伪造字段被拒并写审计 `ipc.rejected` |
 | **F5 写路径白名单** | ✅ 越界 `path_denied`、软链逃逸拦截、目录对话框视为显式授权并留审计 |
+| **行情快照 `data.quote`**（腾讯双通道 + 数据时效 + 出网白名单） | ✅ 已跑：冒烟真实取数（`westock-cli` 通道，上证指数/万华），26/26 |
+| gateway 通道实测（200） | ⚠️ 代码 + `scripts/probe-gateway.sh` 就位；**缺 web_system 用户 token**，本轮只验了无 token / 连不上两条失败路径 |
 | docx/pdf/xlsx 正文抽取 | ❌ 未做（只记元数据 `unsupported`，M1 接 office 解析） |
 | 增量索引（文件监听） | ⚠️ 目前靠「再跑一次 `/index`」做 sha256 对账，fs.watch 在 M1 |
 | 审批中心 UI / 哈希链审计 / 自动更新 / Keychain | ❌ 未做（M1/M2） |

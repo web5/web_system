@@ -49,6 +49,12 @@ const COMMANDS: SlashCommand[] = [
     hint: '格式：/search <关键词>；返回片段 + 引用坐标（路径#行区间）+ 为什么命中',
     insert: '/search ',
   },
+  {
+    cmd: '/quote',
+    title: '查行情快照',
+    hint: '格式：/quote 600309（或 sh600309,sz000001）；结果带来源 / 数据日 / as_of',
+    insert: '/quote ',
+  },
 ];
 
 const paletteIndex = ref(0);
@@ -190,6 +196,14 @@ function dispatch(e: AgentEvent): void {
 function previewOf(data: unknown): string {
   if (typeof data !== 'object' || data === null) return String(data);
   const d = data as Record<string, unknown>;
+  // 行情：一行摘要（含来源 / 数据日 / as_of），比 JSON 好读
+  if (typeof d['summary'] === 'string') return String(d['summary']).slice(0, 400);
+  // 检索：命中条数 + 首条为什么命中
+  if (Array.isArray(d['hits'])) {
+    const hits = d['hits'] as Array<Record<string, unknown>>;
+    const first = hits[0];
+    return `${hits.length} 条命中${first ? ` · 首条：${String(first['why'] ?? '').slice(0, 120)}` : ''}`;
+  }
   if (typeof d['preview'] === 'string') {
     const lines = d['preview'].split('\n').slice(0, 4).join('\n');
     return `${String(d['path'] ?? '')} · ${String(d['lineCount'] ?? '?')} 行\n${lines}`;
@@ -298,10 +312,10 @@ async function send(): Promise<void> {
     return;
   }
 
-  // 索引类命令直接打工具（kb.index / kb.search），不走模型回合
-  if (/^\/(index|search)\b/.test(text)) {
+  // 工具类命令直接打工具（kb.index / kb.search / data.quote），不走模型回合
+  if (/^\/(index|search|quote)\b/.test(text)) {
     instruction.value = '';
-    await runIndexCommand(text);
+    await runToolCommand(text);
     return;
   }
 
@@ -316,8 +330,18 @@ interface SearchHitView {
   citation: { locator: string };
 }
 
-/** `/index <目录>` 与 `/search <关键词>`：直接调用已注册工具，结果按「可复制路径 + 为什么命中」渲染 */
-async function runIndexCommand(text: string): Promise<void> {
+interface QuoteOutputView {
+  asOf?: string;
+  sourceLabel?: string;
+  tradeDate?: string | null;
+  stale?: boolean;
+  summary?: string;
+  warnings?: string[];
+  quotes?: Array<{ code: string; name: string; price: number | null; changePct: number | null }>;
+}
+
+/** `/index` `/search` `/quote`：直接调用已注册工具，结果按可复制路径 / 引用坐标 / 数据时效渲染 */
+async function runToolCommand(text: string): Promise<void> {
   push('user', text);
   busy.value = true;
   try {
@@ -353,6 +377,30 @@ async function runIndexCommand(text: string): Promise<void> {
       return;
     }
 
+    if (text.startsWith('/quote')) {
+      const codes = text.replace(/^\/quote\s*/, '').trim();
+      if (!codes) {
+        push('system', '用法：/quote 600309（指数写 sh000001）');
+        return;
+      }
+      push('tool', `→ 调用工具 data.quote：${codes}`);
+      const res = await window.desktopAPI.tool.run({ name: 'data.quote', input: { codes } });
+      if (!res.ok) {
+        push('error', `行情失败：${res.error ?? '未知原因'}`);
+        return;
+      }
+      const d = res.data as QuoteOutputView | undefined;
+      if (!d?.quotes?.length) {
+        push('error', `没有取到行情（${d?.warnings?.join('；') ?? '接口无数据'}）`);
+        return;
+      }
+      // 数据时效是硬要求：摘要里已经带来源/数据日/as_of，stale 再单独提醒一次
+      push('assistant', d.summary ?? `${d.quotes.length} 条行情`, { meta: `as_of ${d.asOf ?? '-'}` });
+      if (d.stale) push('system', `⚠️ 数据日 ${d.tradeDate ?? '未知'} 不是今天，按「数据时效」口径使用`);
+      if (d.warnings?.length) push('system', `注意：${d.warnings.join('；')}`);
+      return;
+    }
+
     const query = text.replace(/^\/search\s*/, '').trim();
     if (!query) {
       push('system', '用法：/search <关键词>，例：/search 净息差');
@@ -363,13 +411,13 @@ async function runIndexCommand(text: string): Promise<void> {
       push('error', `检索失败：${res.error ?? '未知原因'}`);
       return;
     }
-    const d = res.data as { hits?: SearchHitView[]; note?: string; tookMs?: number } | undefined;
+    const d = res.data as { hits?: SearchHitView[]; note?: string; tookMs?: number; asOf?: string } | undefined;
     const hits = d?.hits ?? [];
     if (hits.length === 0) {
       push('assistant', `没有命中「${query}」${d?.note ? `：${d.note}` : ''}`);
       return;
     }
-    push('assistant', `命中 ${hits.length} 条（${d?.tookMs ?? 0}ms）`);
+    push('assistant', `命中 ${hits.length} 条（${d?.tookMs ?? 0}ms）`, { meta: `索引 as_of ${d?.asOf ?? '-'}` });
     for (const h of hits.slice(0, 8)) {
       push('tool', `${h.snippet}\n为什么：${h.why}`, { path: h.path, meta: h.citation.locator });
     }

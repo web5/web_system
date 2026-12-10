@@ -29,7 +29,20 @@ export interface AppConfig {
   indexRoots: string[];
   /** 允许写入的目录（F5）：默认只有 ~/.scenariodesk/artifacts */
   writeRoots: string[];
+  /**
+   * 行情取数通道（S2）：
+   *   auto    —— 本机有 westock CLI 就用它（富字段），否则落到 qt.gtimg.cn
+   *   gtimg   —— 只用 HTTPS 直连（零依赖、零子进程，安全基线内）
+   *   westock —— 只用本机 CLI（失败即报错，不静默换源）
+   * 🔴 两个来源都是腾讯同一口径（skill `橙子量化` 12 §九），不构成混源；
+   *    CLI 是「固定二进制 + 校验过的代码参数 + 无 shell + 超时」的受限子进程。
+   */
+  quoteProvider: QuoteProvider;
+  /** westock CLI 路径（默认 ~/.local/bin/westock） */
+  quoteBin: string;
 }
+
+export type QuoteProvider = 'auto' | 'gtimg' | 'westock';
 
 export function appDir(): string {
   return path.join(homedir(), APP_DIR_NAME);
@@ -51,6 +64,10 @@ export function indexPath(): string {
 /** 产物目录（V1 唯一默认可写目录，F5 写白名单的基线） */
 export function artifactsDir(): string {
   return path.join(appDir(), 'artifacts');
+}
+
+export function defaultQuoteBin(): string {
+  return path.join(homedir(), '.local', 'bin', 'westock');
 }
 
 /**
@@ -82,6 +99,10 @@ export function loadConfig(): AppConfig {
   const providerRaw = process.env['AI_MODEL_PROVIDER'] ?? fileCfg.provider ?? 'gateway';
   const provider: ModelProvider = providerRaw === 'openai' ? 'openai' : 'gateway';
 
+  const quoteRaw = process.env['SCENARIO_QUOTE_PROVIDER'] ?? fileCfg.quoteProvider ?? 'auto';
+  const quoteProvider: QuoteProvider =
+    quoteRaw === 'gtimg' || quoteRaw === 'westock' ? quoteRaw : 'auto';
+
   return {
     provider,
     baseUrl: envBase ?? fileCfg.baseUrl ?? 'http://localhost:6010',
@@ -94,6 +115,8 @@ export function loadConfig(): AppConfig {
     indexRoots,
     // 可写目录永远是「artifact 目录 + 用户显式加白」，配置文件不能把 artifact 目录删掉
     writeRoots: [...new Set([artifactsDir(), ...writeRoots])],
+    quoteProvider,
+    quoteBin: process.env['SCENARIO_WESTOCK_BIN'] ?? fileCfg.quoteBin ?? defaultQuoteBin(),
   };
 }
 

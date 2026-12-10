@@ -36,6 +36,8 @@ export AI_MODEL="${SCENARIO_MODEL:-$DEFAULT_MODEL}"
 if [ "${1:-}" = "--smoke" ]; then
   export SCENARIO_SMOKE=1
   export SCENARIO_MODEL_SMOKE=1
+  # 行情是外网取数，跟模型回合一样属于「需要网络」的验收项
+  export SCENARIO_QUOTE_SMOKE=1
 fi
 
 cd "$REPO_ROOT/apps/scenario-desktop"

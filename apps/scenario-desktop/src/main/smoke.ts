@@ -305,6 +305,16 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       );
     }
 
+    // ⑥b 行情（S2）：非法代码本地拒绝（不依赖网络）
+    const badQuote = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.tool.run({ name: 'data.quote', input: { codes: 'not-a-code' } })",
+    )) as { ok?: boolean; error?: string };
+    record(
+      '行情：非法代码本地拒绝',
+      badQuote.ok === false && String(badQuote.error ?? '').includes('没有合法代码'),
+      String(badQuote.error ?? '-').slice(0, 60),
+    );
+
     // ⑦ 本地索引（node:sqlite + FTS5）：建索引 → 中文检索 → 引用坐标可回读
     const kbDir = await mkdtemp(path.join(os.homedir(), '.scenariodesk-smoke-idx-'));
     const kbFile = path.join(kbDir, '研报.md');
@@ -364,6 +374,60 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
     await rm(dir, { recursive: true, force: true }); // 样例文件用完再清（含 ③c 的空格文件名）
     (dialog as unknown as { showOpenDialog: unknown }).showOpenDialog = originalOpenDialog; // 还原真对话框
+
+    // ⑨ 行情真实取数（需要网络 + 本机 CLI/HTTPS，`SCENARIO_QUOTE_SMOKE=1` 才跑）
+    if (process.env['SCENARIO_QUOTE_SMOKE'] === '1') {
+      const quoteRes = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'data.quote', input: { codes: 'sh000001,600309' } })",
+      )) as {
+        ok?: boolean;
+        error?: string;
+        as_of?: string;
+        data?: {
+          sourceLabel?: string;
+          tradeDate?: string | null;
+          stale?: boolean;
+          quotes?: Array<{ code: string; name: string; price: number | null; amountYi?: number | null }>;
+          warnings?: string[];
+        };
+      };
+      const d = quoteRes.data;
+      const first = d?.quotes?.[0];
+      record(
+        '行情快照（真实取数 + 来源/数据日/as_of）',
+        quoteRes.ok === true &&
+          Boolean(first?.code) &&
+          typeof first?.price === 'number' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(String(d?.tradeDate ?? '')) &&
+          typeof quoteRes.as_of === 'string' &&
+          String(d?.sourceLabel ?? '').length > 0,
+        quoteRes.ok
+          ? `${String(first?.name)} ${String(first?.price)} · ${String(d?.sourceLabel)} · 数据日 ${String(d?.tradeDate)}${d?.stale ? '（非今日）' : ''} · as_of ${String(quoteRes.as_of)}`
+          : String(quoteRes.error ?? '-').slice(0, 80),
+      );
+
+      // `/quote` 命令端到端：输入框 → Enter → 工具 → 消息流里能看到「数据日」与来源
+      const quoteUi = (await win.webContents.executeJavaScript(`(async () => {
+        const ta = document.querySelector('.composer textarea');
+        if (!ta) return '(no-textarea)';
+        ta.focus();
+        ta.value = '/quote sh000001';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 80));
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        for (let i = 0; i < 60; i += 1) {
+          await new Promise((r) => setTimeout(r, 100));
+          const text = document.querySelector('.messages')?.textContent || '';
+          if (text.includes('数据日')) return text.slice(-300);
+        }
+        return '(timeout)';
+      })()`)) as string;
+      record(
+        '/quote 命令端到端（消息流展示来源 + 数据日）',
+        quoteUi.includes('数据日') && quoteUi.includes('腾讯'),
+        quoteUi.replace(/\s+/g, ' ').slice(-90),
+      );
+    }
 
     // ⑧ CSP（F2）：先看加载期有没有违规，再做「策略真的在拦」的探针
     record(
