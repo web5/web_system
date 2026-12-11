@@ -1,6 +1,6 @@
-import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, safeStorage, session } from 'electron';
 import path from 'node:path';
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import {
   applyDraftToManifest,
@@ -54,7 +54,8 @@ import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './r
 import { applyArtifactToFile, undoArtifactApply } from './artifactEdit';
 import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
 import { confirmMemory, forgetMemory, listMemories, rejectMemory, syncMemoryLedger } from './memory';
-import { authStatus, loginAccount, logoutAccount, registerAccount } from './auth';
+import { createAccountService, createEncryptedSessionStore, type AccountService } from './account';
+import { postJsonHttp } from './gatewayTransport';
 import { isInsideRoots, isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -469,23 +470,60 @@ handleVoid('pack:current', () => {
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
 });
 
-// ── IPC：本机账号（用户名 + 密码；会话仅内存）──
-handleVoid('auth:status', () => authStatus());
+// ── IPC：账号（web_system auth；token 用 safeStorage 加密落盘）──
+let accountService: AccountService | null = null;
+
+function getAccountService(): AccountService {
+  if (accountService) return accountService;
+  const sessionFile = path.join(appDir(), 'auth-session.json');
+  const store = createEncryptedSessionStore(
+    () => {
+      try {
+        return readFileSync(sessionFile, 'utf-8') || null;
+      } catch {
+        return null;
+      }
+    },
+    (text) => {
+      if (!text) {
+        rmSync(sessionFile, { force: true });
+        return;
+      }
+      mkdirSync(path.dirname(sessionFile), { recursive: true });
+      writeFileSync(sessionFile, text, { encoding: 'utf-8', mode: 0o600 });
+      chmodSync(sessionFile, 0o600);
+    },
+    {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
+      decrypt: (enc) => safeStorage.decryptString(Buffer.from(enc, 'base64')),
+    },
+  );
+  accountService = createAccountService({
+    baseUrl: process.env['FANGCUN_AUTH_BASE'] ?? 'http://127.0.0.1:6000/api',
+    store,
+    // gateway 6000 在 fetch blocked ports 里，必须走 node:http
+    requestJson: (url, body) => postJsonHttp(url, body),
+  });
+  return accountService;
+}
+
+handleVoid('auth:status', () => getAccountService().status());
 
 handle('auth:register', authCredentialsSchema, async (payload) => {
-  const res = registerAccount(payload.username, payload.password);
+  const res = await getAccountService().register(payload.username, payload.password);
   if (res.ok) await appendAudit({ actor: 'human', action: 'auth.register', detail: String(res.username ?? '') });
   return res;
 });
 
 handle('auth:login', authCredentialsSchema, async (payload) => {
-  const res = loginAccount(payload.username, payload.password);
+  const res = await getAccountService().login(payload.username, payload.password);
   if (res.ok) await appendAudit({ actor: 'human', action: 'auth.login', detail: String(res.username ?? '') });
   return res;
 });
 
 handleVoid('auth:logout', async () => {
-  logoutAccount();
+  getAccountService().logout();
   await appendAudit({ actor: 'human', action: 'auth.logout', detail: '' });
   return { ok: true };
 });

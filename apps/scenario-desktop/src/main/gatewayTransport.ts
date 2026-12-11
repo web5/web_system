@@ -99,3 +99,40 @@ export async function postSse(urlString: string, options: SsePostOptions): Promi
     req.end();
   });
 }
+
+/** 普通 JSON POST（node:http/https）：绕开 fetch 的 blocked-ports，也不消费 SSE。 */
+export async function postJsonHttp(
+  urlString: string,
+  body: string,
+  timeoutMs = 12_000,
+): Promise<{ status: number; text: string }> {
+  const url = new URL(urlString);
+  const client = url.protocol === 'https:' ? https : http;
+  return await new Promise((resolve, reject) => {
+    const req = client.request(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          // gateway 对 chunked 请求会回 400；显式长度
+          'Content-Length': Buffer.byteLength(body),
+        },
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          if (text.length < 200_000) text += chunk;
+        });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, text }));
+        res.on('error', reject);
+      },
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('账号服务超时')));
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}

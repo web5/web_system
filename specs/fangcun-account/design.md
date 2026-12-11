@@ -1,12 +1,13 @@
 # 设计方案 · fangcun-account
 
-> 状态：实施中 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11（后台版）
 > 上游：[`requirements.md`](./requirements.md)
 
 ## 0. 结论先行
 
-`~/.fangcun/auth.json` 存 `{username, salt, hash, createdAt}`；scrypt 派生 64 字节，
-`timingSafeEqual` 比较；主进程持有 `currentUser` 内存会话；IPC 只回用户名。
+`account.ts` POST 后台 `/api/auth/login|register`（默认 gateway 6000，node:http；`FANGCUN_AUTH_BASE` 可覆盖）；成功后 `safeStorage.encryptString` 把
+`{username,userId,accessToken,refreshToken}` 加密写 `~/.fangcun/auth-session.json`（0600）；
+启动读文件解密即视为已登录。后台不可用直接报错。
 
 ## 1. 接口
 

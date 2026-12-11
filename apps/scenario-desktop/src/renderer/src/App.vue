@@ -538,7 +538,7 @@ async function loadAuth(): Promise<void> {
 }
 
 function openAuth(mode?: 'login' | 'register'): void {
-  authMode.value = mode ?? (auth.value.hasAccount ? 'login' : 'register');
+  authMode.value = mode ?? 'login';
   authError.value = null;
   authPassword.value = '';
   authUsername.value = auth.value.username ?? '';
