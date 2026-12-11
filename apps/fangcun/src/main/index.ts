@@ -803,7 +803,7 @@ handle('settings:save', settingsSaveSchema, async (payload) => {
     action: 'settings.save',
     detail: `mode=${payload.credentialMode ?? before.credentialMode} token=${payload.token ? 'replaced' : 'unchanged'} provider=${
       payload.provider ?? before.provider
-    }`,
+    } evalModel=${payload.evalModel ? 'set' : 'unchanged'}`,
   });
   return { ok: true, path: res.path, settings: publicSettings(loadConfig()) };
 });

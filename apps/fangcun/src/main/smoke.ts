@@ -582,18 +582,24 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       const panel = document.querySelector('.settings-panel');
       const text = panel?.textContent || '';
       const radios = panel?.querySelectorAll('input[type="radio"]').length || 0;
+      // 选「自己的 Token 账户」才会出现 evalModel 输入框
+      panel?.querySelectorAll('input[type="radio"]')[1]?.click();
+      await sleep(150);
+      const inputs = [...(panel?.querySelectorAll('input') ?? [])];
+      const hasEvalModel = inputs.some((el) => (el.getAttribute('placeholder') || '').includes('主模型'));
       document.querySelector('.settings-panel .sp-head .mini')?.click();
       await sleep(200);
-      return { opened: Boolean(panel), text, radios, closed: !document.querySelector('.settings-panel') };
-    })()`)) as { opened?: boolean; text?: string; radios?: number; closed?: boolean };
+      return { opened: Boolean(panel), text, radios, hasEvalModel, closed: !document.querySelector('.settings-panel') };
+    })()`)) as { opened?: boolean; text?: string; radios?: number; hasEvalModel?: boolean; closed?: boolean };
     record(
       '设置抽屉：打开 / 两种凭证 / 关闭',
       settingsUi.opened === true &&
         settingsUi.radios === 2 &&
         String(settingsUi.text ?? '').includes('模型凭证') &&
         String(settingsUi.text ?? '').includes('体验额度') &&
-        settingsUi.closed === true,
-      `radios=${String(settingsUi.radios)} · 关闭=${String(settingsUi.closed)}`,
+        settingsUi.closed === true &&
+        settingsUi.hasEvalModel === true,
+      `radios=${String(settingsUi.radios)} · 评测模型入口=${String(settingsUi.hasEvalModel)} · 关闭=${String(settingsUi.closed)}`,
     );
 
     // ①e3 写作链按钮端到端（离线）：新建文章 → 事实核查 → 插入核查 → 文风画像

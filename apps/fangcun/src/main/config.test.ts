@@ -150,6 +150,16 @@ describe('保存设置（只读不泄露 + 权限 600）', () => {
     expect(after['token']).toBeUndefined();
   });
 
+  it('评测出题模型：写盘后能读回；空字符串清除并回落主模型', () => {
+    saveConfig({ credentialMode: 'own', model: 'm-pro', evalModel: 'm-flash' });
+    expect(loadConfig().evalModel).toBe('m-flash');
+    expect(publicSettings(loadConfig()).evalModel).toBe('m-flash');
+
+    saveConfig({ evalModel: '' });
+    expect(loadConfig().evalModel).toBeUndefined();
+    expect(loadConfig().model).toBe('m-pro');
+  });
+
   it('设置页看到的字段里没有 token 值，只有 hasToken', () => {
     saveConfig({ credentialMode: 'own', token: 'sk-secret' });
     const view = publicSettings(loadConfig()) as unknown as Record<string, unknown>;

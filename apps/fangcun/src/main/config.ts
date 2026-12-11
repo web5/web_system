@@ -23,6 +23,11 @@ export interface AppConfig {
   /** 模型通道 token（U4：运行期读，不入库、不写进代码） */
   token: string;
   model?: string;
+  /**
+   * 评测出题用的模型（可选）：出题/校验是「大批量、低难度」调用，
+   * 用便宜快的模型比用主模型省钱省时；留空 = 沿用 model。
+   */
+  evalModel?: string;
   /** 当前场景包 id */
   packId: string;
   /** file.read 等本地工具的路径白名单，默认仅 home（D-17：越界需用户显式加白） */
@@ -128,6 +133,8 @@ export interface ChannelResolution {
   baseUrl: string;
   token: string;
   model?: string;
+  /** 评测出题模型覆盖（来自 config.json，缺省无） */
+  evalModel?: string;
   tokenSource: TokenSource;
   credentialPath: string;
 }
@@ -144,7 +151,7 @@ export function resolveChannel(input: {
   mode?: CredentialMode;
   env: { token?: string; baseUrl?: string; model?: string; provider?: string };
   llm: { path: string; values: Record<string, string> };
-  file: { token?: string; baseUrl?: string; model?: string; provider?: string };
+  file: { token?: string; baseUrl?: string; model?: string; provider?: string; evalModel?: string };
 }): ChannelResolution {
   const mode: CredentialMode = input.mode === 'own' ? 'own' : 'platform';
 
@@ -160,6 +167,7 @@ export function resolveChannel(input: {
       baseUrl,
       token,
       ...(model ? { model } : {}),
+      ...(input.file.evalModel ? { evalModel: input.file.evalModel } : {}),
       tokenSource: firstNonEmpty(input.env.token) ? 'env' : firstNonEmpty(input.file.token) ? 'config' : 'none',
       credentialPath: input.llm.path,
     };
@@ -196,6 +204,7 @@ export function resolveChannel(input: {
     baseUrl,
     token,
     ...(model ? { model } : {}),
+    ...(input.file.evalModel ? { evalModel: input.file.evalModel } : {}),
     tokenSource,
     credentialPath: input.llm.path,
   };
@@ -328,6 +337,7 @@ export function loadConfig(): AppConfig {
       ...(typeof fileCfg.token === 'string' ? { token: fileCfg.token } : {}),
       ...(typeof fileCfg.baseUrl === 'string' ? { baseUrl: fileCfg.baseUrl } : {}),
       ...(typeof fileCfg.model === 'string' ? { model: fileCfg.model } : {}),
+      ...(typeof fileCfg.evalModel === 'string' ? { evalModel: fileCfg.evalModel } : {}),
       ...(typeof fileCfg.provider === 'string' ? { provider: fileCfg.provider } : {}),
     },
   });
@@ -350,6 +360,9 @@ export function loadConfig(): AppConfig {
     baseUrl: channel.baseUrl,
     token: channel.token,
     ...(channel.model ? { model: channel.model } : {}),
+    ...(typeof channel.evalModel === 'string' && channel.evalModel.trim()
+      ? { evalModel: channel.evalModel.trim() }
+      : {}),
     tokenSource: channel.tokenSource,
     credentialPath: channel.credentialPath,
     credentialMode,
@@ -385,6 +398,8 @@ export interface ConfigPatch {
   token?: string;
   baseUrl?: string;
   model?: string;
+  /** 评测出题模型覆盖（空字符串 = 清除） */
+  evalModel?: string;
   provider?: ModelProvider;
   trialQuotaTokens?: number;
   indexRoots?: string[];
@@ -417,6 +432,10 @@ export function saveConfig(patch: ConfigPatch): { ok: true; path: string } {
   put('credentialMode', patch.credentialMode);
   put('baseUrl', patch.baseUrl);
   put('model', patch.model);
+  if (patch.evalModel !== undefined) {
+    if (patch.evalModel.trim().length > 0) next['evalModel'] = patch.evalModel.trim();
+    else delete next['evalModel'];
+  }
   put('provider', patch.provider);
   put('trialQuotaTokens', patch.trialQuotaTokens);
   put('indexRoots', patch.indexRoots);
@@ -445,6 +464,8 @@ export interface PublicSettings {
   provider: ModelProvider;
   baseUrl: string;
   model: string;
+  /** 评测出题模型（空 = 沿用 model） */
+  evalModel: string;
   hasToken: boolean;
   tokenSource: TokenSource;
   credentialPath: string;
@@ -461,6 +482,7 @@ export function publicSettings(cfg: AppConfig): PublicSettings {
     provider: cfg.provider,
     baseUrl: cfg.baseUrl,
     model: cfg.model ?? '',
+    evalModel: cfg.evalModel ?? '',
     hasToken: cfg.token.length > 0,
     tokenSource: cfg.tokenSource,
     credentialPath: cfg.credentialPath,
