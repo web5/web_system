@@ -1,7 +1,7 @@
 # 方寸 Fangcun · 桌面端（空间 / 数据 / 写作链）
 
 > 迁移来源：`~/workspace/artifact-collab-desktop`（12 文件映射见任务目录 `06-M0-能力盘点与迁移映射.md` §5）
-> 分支：`feat/scenario-desk-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
+> 分支：`feat/fangcun-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
 
 ## 目录
 
@@ -72,7 +72,7 @@ packages/collab-core/           # 协作内核（原样迁入，含 4 组契约�
 ## 命令
 
 ```bash
-cd ~/workspace/web_system-scenario-desk
+cd ~/workspace/web_system-fangcun
 pnpm install                              # 首次（本 worktree 未复用主仓 node_modules）
 node apps/fangcun/node_modules/electron/install.js   # 🔴 仓库 .npmrc 有 ignore-dep-scripts=true，electron 二进制需手动装
 pnpm --filter scenario-desktop dev        # 起窗
