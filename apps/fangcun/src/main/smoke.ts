@@ -1033,6 +1033,32 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       String((ctxNote?.['data'] as Record<string, unknown> | undefined)?.['note'] ?? '(无 model-context 事件)').slice(0, 70),
     );
 
+    // ⑧e 索引评测闭环（真模型，`SCENARIO_EVAL_SMOKE=1` 才跑）：出题 → 判分 → Index Lift
+    if (process.env['SCENARIO_EVAL_SMOKE'] === '1') {
+      const evalBuild = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'kb.eval.build', input: { maxItems: 10, force: true } })",
+      )) as { ok?: boolean; error?: string; data?: { items?: unknown[]; dropped?: unknown[]; calls?: number; summary?: string } };
+      record(
+        '评测：自建题集（真模型）',
+        evalBuild.ok === true && (evalBuild.data?.items?.length ?? 0) > 0,
+        String(evalBuild.data?.summary ?? evalBuild.error ?? '-').slice(0, 80),
+      );
+
+      const evalScore = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'kb.eval', input: {} })",
+      )) as { ok?: boolean; error?: string; data?: { summary?: string } };
+      record('评测：判分（零模型成本）', evalScore.ok === true, String(evalScore.data?.summary ?? evalScore.error ?? '-').slice(0, 90));
+
+      const evalLift = (await win.webContents.executeJavaScript(
+        "window.desktopAPI.tool.run({ name: 'kb.eval.lift', input: { maxItems: 5 } })",
+      )) as { ok?: boolean; error?: string; data?: { summary?: string; samples?: number } };
+      record(
+        '评测：Index Lift（真模型）',
+        evalLift.ok === true && (evalLift.data?.samples ?? 0) > 0,
+        String(evalLift.data?.summary ?? evalLift.error ?? '-').slice(0, 100),
+      );
+    }
+
     // ⑨ 行情真实取数（需要网络 + 本机 CLI/HTTPS，`SCENARIO_QUOTE_SMOKE=1` 才跑）
     if (process.env['SCENARIO_QUOTE_SMOKE'] === '1') {
       const quoteRes = (await win.webContents.executeJavaScript(
