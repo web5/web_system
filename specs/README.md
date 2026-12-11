@@ -58,7 +58,7 @@
 | [`iam-multi-system`](./iam-multi-system/) | 待评审 | requirements.md · design.md | 2026-11-06 |
 | [`kedou-ai-minigram`](./kedou-ai-minigram/) | 已实现 | requirements.md · design.md · page-spec-chat-en-style.md … +2 | 2026-11-06 |
 | [`kit-sop-enforcement`](./kit-sop-enforcement/) | 已实现 | design.md | 2026-11-06 |
-| [`ledger-minigram`](./ledger-minigram/) | 实施中 | requirements.md · design.md · api-design.md … +1 | — |
+| [`ledger-minigram`](./ledger-minigram/) | 实施中 | requirements.md · design.md · api-design.md … +1 | 2026-12-10 |
 | [`llm-models-unify`](./llm-models-unify/) | 待评审 | design.md · page-spec.md | 2026-11-06 |
 | [`module-env-ownership`](./module-env-ownership/) | 已实现 | design.md · api-design.md | 2026-11-06 |
 | [`mp-platform`](./mp-platform/) | 待评审 | design.md · api-design.md | 2026-11-06 |
