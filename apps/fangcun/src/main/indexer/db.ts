@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS files (
   sha256       TEXT NOT NULL,
   sensitivity  TEXT NOT NULL DEFAULT 'normal',
   text_status  TEXT NOT NULL DEFAULT 'indexed',
+  detail       TEXT NOT NULL DEFAULT '',
   indexed_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_files_workspace ON files(workspace_id);
@@ -107,6 +108,7 @@ export interface FileRow {
   ext: string;
   sha256: string;
   text_status: string;
+  detail: string;
 }
 
 export interface ChunkRow {
@@ -122,6 +124,18 @@ export interface ChunkRow {
   text: string;
 }
 
+/** 表里有没有某列（PRAGMA table_info） */
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return rows.some((r) => String(r.name) === column);
+}
+
+/** 幂等补列：老库升级不重建表（schema v1 → 后续迁移都靠它打底） */
+export function ensureColumn(db: DatabaseSync, table: string, column: string, decl: string): void {
+  if (hasColumn(db, table, column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+}
+
 export function openIndexDb(dbPath: string = indexPath()): DatabaseSync {
   if (dbPath !== ':memory:') mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
@@ -131,6 +145,8 @@ export function openIndexDb(dbPath: string = indexPath()): DatabaseSync {
   db.exec('PRAGMA busy_timeout = 3000');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+  // M1：老库已有 files 表（没有 detail 列）—— ALTER 幂等补列，避免"抽不出原因"只能写日志
+  ensureColumn(db, 'files', 'detail', "TEXT NOT NULL DEFAULT ''");
   db.prepare('INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
     'schema_version',
     SCHEMA_VERSION,
@@ -170,7 +186,7 @@ export function upsertWorkspace(db: DatabaseSync, rootPath: string): number {
 export function findFile(db: DatabaseSync, filePath: string): FileRow | null {
   const row = db
     .prepare(
-      'SELECT id, workspace_id, path, size, mtime, ext, sha256, text_status FROM files WHERE path = ?',
+      'SELECT id, workspace_id, path, size, mtime, ext, sha256, text_status, detail FROM files WHERE path = ?',
     )
     .get(filePath);
   return row ? (asRows<FileRow>([row])[0] ?? null) : null;
@@ -213,6 +229,8 @@ export interface UpsertFileInput {
   ext: string;
   sha256: string;
   textStatus: TextStatus;
+  /** 抽不出/失败的原因（人话），成功时为空 */
+  detail?: string;
   indexedAt: string;
 }
 
@@ -221,7 +239,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
   const existing = findFile(db, input.path);
   if (existing) {
     db.prepare(
-      'UPDATE files SET workspace_id = ?, size = ?, mtime = ?, ext = ?, sha256 = ?, text_status = ?, indexed_at = ? WHERE id = ?',
+      'UPDATE files SET workspace_id = ?, size = ?, mtime = ?, ext = ?, sha256 = ?, text_status = ?, detail = ?, indexed_at = ? WHERE id = ?',
     ).run(
       input.workspaceId,
       input.size,
@@ -229,6 +247,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
       input.ext,
       input.sha256,
       input.textStatus,
+      (input.detail ?? '').slice(0, 300),
       input.indexedAt,
       existing.id,
     );
@@ -236,7 +255,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
   }
   const res = db
     .prepare(
-      'INSERT INTO files(workspace_id, path, size, mtime, ext, sha256, sensitivity, text_status, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO files(workspace_id, path, size, mtime, ext, sha256, sensitivity, text_status, detail, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .run(
       input.workspaceId,
@@ -247,6 +266,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
       input.sha256,
       'normal',
       input.textStatus,
+      (input.detail ?? '').slice(0, 300),
       input.indexedAt,
     );
   return Number(res.lastInsertRowid);

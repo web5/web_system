@@ -95,3 +95,4 @@
 - 2026-12-11 M1 追加：FR-7~FR-17（增量监听 / 队列 / 对账 / office 抽取 / 迁移 / 并发 / 自证 / 生命周期），
   B3 由「只记元数据」改为「抽正文，抽不出记原因」，状态 已实现 → 实施中。
 - 2026-12-11 M1 阶段 1 落地：`indexer/queue.ts`（防抖/去重/串行/让出，5 单测）+ `indexer/watcher.ts`（fs.watch recursive + 过滤 + 10 分钟对账 + 状态自证，5 集成测试）+ `db.ts`（busy_timeout=3000、deleteFileByPath、listFileStates）+ `config.indexWatch/indexReconcileMinutes` + 主进程生命周期（就绪 1.5s 后启动、退出停止）。FR-7/8/9/15/17 已实现；office 抽取（FR-10~13）与 schema v2（FR-14）在阶段 2/3。
+- 2026-12-11 M1 阶段 2a 落地（docx/xlsx）：`indexer/extract/{zip,docx,xlsx,index}.ts`（零依赖 ZIP + 段落/行号坐标 + 失败写原因）、`files.detail` 列（幂等 ALTER）、`scan.ts` office 分支；真夹具 `__fixtures__/sample.{docx,xlsx}`。FR-10/FR-11/FR-13 已实现；FR-12（pdf）在下一片，抽不到仍记 unsupported + 原因。单测 398（+11）、冒烟 54/54。

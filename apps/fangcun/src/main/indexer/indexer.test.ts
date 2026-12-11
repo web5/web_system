@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -40,6 +41,12 @@ beforeAll(async () => {
   await writeFile(path.join(root, 'node_modules', 'pkg', 'readme.md'), '# 依赖不该被索引\n', 'utf-8');
   // .env 命中敏感清单
   await writeFile(path.join(root, '.env'), 'TOKEN=secret\n', 'utf-8');
+  // office：真夹具（python-docx / openpyxl 生成）
+  const fixDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__');
+  await copyFile(path.join(fixDir, 'sample.docx'), path.join(root, 'research-note.docx'));
+  await copyFile(path.join(fixDir, 'sample.xlsx'), path.join(root, 'financials.xlsx'));
+  // pdf 尚未接抽取：必须记 unsupported + 原因（不假装索引成功）
+  await writeFile(path.join(root, 'old-report.pdf'), Buffer.from('%PDF-1.4\n%fake\n'));
 
   db = openIndexDb(':memory:');
 });
@@ -50,10 +57,11 @@ afterAll(async () => {
 });
 
 describe('扫描 + 建索引', () => {
+
   it('只索引文本文件，二进制记 binary，隐藏/依赖目录与敏感文件跳过', async () => {
     const res = await scanAndIndex({ db, root });
-    // 3 个可读文本（md/csv/txt）；.bin 记 binary 也算 scanned
-    expect(res.indexed).toBe(3);
+    // 3 个文本（md/csv/txt）+ 2 个 office（docx/xlsx）；.bin 记 binary、pdf 记 unsupported
+    expect(res.indexed).toBe(5);
     expect(res.failed).toBe(0);
     expect(res.chunks).toBeGreaterThanOrEqual(3);
 
@@ -83,15 +91,19 @@ describe('检索', () => {
   it('中文 2 字词命中（bigram 索引的核心目的）', () => {
     const res = searchIndex({ db, query: '息差' });
     expect(res.hits.length).toBeGreaterThan(0);
-    const hit = res.hits[0];
-    expect(hit.path.endsWith('bank.md')).toBe(true);
+    // 现在 docx 也含「净息差」：按文件筛，不赌排名第一
+    const hit = res.hits.find((h) => h.path.endsWith('bank.md'));
+    expect(hit).toBeTruthy();
+    if (!hit) throw new Error('bank.md 未被检索到');
     expect(hit.snippet).toContain('净息差');
     expect(hit.matched).toContain('息差');
     expect(hit.why).toContain('命中');
   });
 
   it('引用坐标可定位到行区间，locator 直接可用', () => {
-    const hit = searchIndex({ db, query: '净息差' }).hits[0];
+    const hit = searchIndex({ db, query: '净息差' }).hits.find((h) => h.path.endsWith('bank.md'));
+    expect(hit).toBeTruthy();
+    if (!hit) throw new Error('bank.md 未被检索到');
     expect(hit.citation.lineStart).toBeGreaterThan(0);
     expect(hit.citation.lineEnd).toBeGreaterThanOrEqual(hit.citation.lineStart);
     expect(hit.citation.locator).toBe(`${hit.path}#L${hit.citation.lineStart}-L${hit.citation.lineEnd}`);
@@ -132,7 +144,7 @@ describe('检索', () => {
 describe('增量与对账', () => {
   it('内容没变就不重切块（第二次扫描全 skip）', async () => {
     const res = await scanAndIndex({ db, root });
-    expect(res.skipped).toBe(3);
+    expect(res.skipped).toBe(5);
     expect(res.chunks).toBe(0);
   });
 
@@ -141,7 +153,7 @@ describe('增量与对账', () => {
     await writeFile(file, 'ROE 15.1%\n新内容：估值切换。\n', 'utf-8');
     const res = await scanAndIndex({ db, root });
     expect(res.indexed).toBe(1);
-    expect(res.skipped).toBe(2);
+    expect(res.skipped).toBe(4);
     expect(searchIndex({ db, query: '估值切换' }).hits.length).toBeGreaterThan(0);
   });
 
@@ -150,5 +162,36 @@ describe('增量与对账', () => {
     const res = await scanAndIndex({ db, root });
     expect(res.missingRemoved).toBe(1);
     expect(searchIndex({ db, query: '毛利' }).hits.every((h) => !h.path.endsWith('maoli.csv'))).toBe(true);
+  });
+});
+
+describe('office 抽取落地（真夹具）', () => {
+  it('docx/xlsx 抽正文可检索；pdf 记 unsupported 并写明原因', () => {
+    const docxRows = db
+      .prepare("SELECT path, text_status, detail FROM files WHERE path LIKE '%research-note.docx'")
+      .all() as Array<{ path: string; text_status: string; detail: string }>;
+    expect(docxRows[0]?.text_status).toBe('indexed');
+    expect(docxRows[0]?.detail).toMatch(/docx · \d+ 段/);
+
+    const xlsxRows = db
+      .prepare("SELECT path, text_status, detail FROM files WHERE path LIKE '%financials.xlsx'")
+      .all() as Array<{ path: string; text_status: string; detail: string }>;
+    expect(xlsxRows[0]?.text_status).toBe('indexed');
+    expect(xlsxRows[0]?.detail).toMatch(/xlsx · 2 表/);
+
+    const pdfRows = db
+      .prepare("SELECT path, text_status, detail FROM files WHERE path LIKE '%old-report.pdf'")
+      .all() as Array<{ path: string; text_status: string; detail: string }>;
+    expect(pdfRows[0]?.text_status).toBe('unsupported');
+    expect(pdfRows[0]?.detail.length).toBeGreaterThan(0);
+
+    // 正文命中 + 章节定位（docx 的 heading_path 来自标题样式）
+    const hit = searchIndex({ db, query: '净息差', limit: 5 }).hits.find((h) => h.path.endsWith('research-note.docx'));
+    expect(hit).toBeTruthy();
+    expect(hit?.headingPath).toContain('财务摘要');
+    // xlsx 的 heading_path 是 sheet 名
+    const rowHit = searchIndex({ db, query: '手续费收入', limit: 5 }).hits.find((h) => h.path.endsWith('financials.xlsx'));
+    expect(rowHit).toBeTruthy();
+    expect(rowHit?.headingPath).toContain('财务摘要');
   });
 });
