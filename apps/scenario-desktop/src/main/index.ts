@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, safeStorage, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, net, safeStorage, session } from 'electron';
 import path from 'node:path';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
@@ -500,10 +500,20 @@ function getAccountService(): AccountService {
     },
   );
   accountService = createAccountService({
-    baseUrl: process.env['FANGCUN_AUTH_BASE'] ?? 'http://127.0.0.1:6000/api',
+    baseUrl: process.env['FANGCUN_AUTH_BASE'] ?? 'https://local.kedouai.com/api',
     store,
-    // gateway 6000 在 fetch blocked ports 里，必须走 node:http
-    requestJson: (url, body) => postJsonHttp(url, body),
+    // gateway 6000 在 fetch blocked ports 里 → node:http；域名 HTTPS 用 Chromium 栈（信任本机证书/代理）
+    requestJson: async (url, body) => {
+      if (url.includes('127.0.0.1:6000') || url.includes('localhost:6000')) {
+        return postJsonHttp(url, body);
+      }
+      const res = await net.fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      return { status: res.status, text: await res.text() };
+    },
   });
   return accountService;
 }

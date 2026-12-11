@@ -8,8 +8,8 @@
 
 桌面端登录接 **web_system auth**（`/api/auth/register|login`），token 用 Electron safeStorage
 加密落盘；后台不可用直接报错，不回退本机账号（用户 2026-12-11 拍板）。
-默认走 gateway `http://127.0.0.1:6000/api`（fetch 的 blocked port，用 node:http）；
-可用 `FANGCUN_AUTH_BASE` 覆盖（如 `https://local.kedouai.com/api`，需本机代理正常）。
+默认走 `https://local.kedouai.com/api`（Chromium `net.fetch`，信任本机证书/代理）；
+`FANGCUN_AUTH_BASE` 可覆盖；gateway `127.0.0.1:6000` 作为备选走 node:http。
 
 ## 1. 目标
 
@@ -48,8 +48,8 @@
 - 2026-12-11 建立 spec（本机用户名密码登录）。
 - 2026-12-11 初版：本机 scrypt 单账号。
 - 2026-12-11 改为**后台版**（用户拍板）：
-  - `account.ts` 调 `/api/auth/{login,register}`；默认 gateway 6000（node:http），
-    域名 502 时先走 gateway（`FANGCUN_AUTH_BASE` 可切域名）；
+  - `account.ts` 调 `/api/auth/{login,register}`；默认域名 `https://local.kedouai.com/api`
+    （`net.fetch` 走 Chromium 信任链；Node https 会报自签证书），gateway 6000 走 node:http；
   - token 用 `safeStorage` 加密存 `~/.fangcun/auth-session.json`（0600），重启可恢复；
   - 401 统一文案；网络错误「无法连接账号服务」；不回退本机；
   - 单测 5（成功/401/注册/网络失败/加密会话）。

@@ -5,7 +5,7 @@
 
 ## 0. 结论先行
 
-`account.ts` POST 后台 `/api/auth/login|register`（默认 gateway 6000，node:http；`FANGCUN_AUTH_BASE` 可覆盖）；成功后 `safeStorage.encryptString` 把
+`account.ts` POST 后台 `/api/auth/login|register`（默认域名 `https://local.kedouai.com/api`（net.fetch）；gateway 6000 用 node:http；`FANGCUN_AUTH_BASE` 可覆盖）；成功后 `safeStorage.encryptString` 把
 `{username,userId,accessToken,refreshToken}` 加密写 `~/.fangcun/auth-session.json`（0600）；
 启动读文件解密即视为已登录。后台不可用直接报错。
 
