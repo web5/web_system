@@ -398,6 +398,17 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `已用 ${String(usageRes.total)} / ${String(usageRes.quota)} · 剩余 ${String(usageRes.remaining)}`,
     );
 
+    // ①e2 M1a 首页（模块工作台）：7 个模块卡可见；随后切到工作台，后面的 DOM 断言都在工作台里
+    const homeCards = (await win.webContents.executeJavaScript(
+      `(() => { const els = Array.from(document.querySelectorAll('[data-action="module-card"]'));
+         return { count: els.length, ids: els.map((e) => e.getAttribute('data-module-id') || '') }; })()`,
+    )) as { count: number; ids: string[] };
+    record('首页 7 个模块卡', homeCards.count === 7, `模块=${homeCards.ids.join(',')}`);
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
     // ①f2 设置抽屉端到端：打开 → 有「模型凭证 / 体验额度」→ 关闭
     const settingsUi = (await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

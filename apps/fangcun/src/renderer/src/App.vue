@@ -26,6 +26,8 @@ import {
   type StyleProfile,
 } from '@fangcun/core';
 import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
+import HomeModules from './views/HomeModules.vue';
+import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
 
 interface ChatMessage {
   id: number;
@@ -355,6 +357,51 @@ const treeRows = computed<TreeRow[]>(() => {
   walk(treeNodes.value, 0);
   return out;
 });
+
+/** M1a：首页（模块工作台）/ 工作台。默认首页；目录树仍在工作台里（空间浮层 M1a-2 接管） */
+const view = ref<'home' | 'workspace'>('home');
+
+/** 模块卡统计：按空间内目录归属数文件（树只到 3 层，口径=可见文件数，不声称"最近"） */
+const moduleStats = computed<Record<ModuleId, ModuleStat>>(() => {
+  const out = {} as Record<ModuleId, ModuleStat>;
+  for (const m of MODULES) out[m.id] = { count: 0, recent: [] };
+  const walk = (nodes: TreeNode[]): void => {
+    for (const node of nodes) {
+      if (node.type === 'dir') {
+        if (node.children) walk(node.children);
+        continue;
+      }
+      for (const m of MODULES) {
+        if (!node.path.includes(`/${m.spaceDir}/`)) continue;
+        const stat = out[m.id];
+        if (!stat) continue;
+        stat.count += 1;
+        if (stat.recent.length < 2) stat.recent.push(node.name);
+      }
+    }
+  };
+  walk(treeNodes.value);
+  return out;
+});
+
+const moduleStatsTotal = computed(() => Object.values(moduleStats.value).reduce((n, s) => n + s.count, 0));
+
+/** 模块卡点击：可用的进工作台；未上线的只提示，不假装能用（spec B6） */
+function enterModule(id: string): void {
+  const def = MODULES.find((m) => m.id === id);
+  if (!def) return;
+  if (def.entry === 'coming') {
+    status.value = `${def.name}模块在 M1b 上线；先在工作台里用空间与写作`;
+    return;
+  }
+  view.value = 'workspace';
+}
+
+/** 空间浏览：M1a-2 换成全屏浮层；在此之前先进工作台（目录树在那儿） */
+function openSpace(): void {
+  view.value = 'workspace';
+  status.value = '空间浏览浮层在 M1a-2 上线；当前用左栏目录树';
+}
 /** 最近一次应用的路径（用于撤销） */
 const lastAppliedPath = ref<string | null>(null);
 /** 记忆.md 用 Markdown 源码编辑（TipTap 不支持表格，富文本会把表格压平） */
@@ -1913,10 +1960,10 @@ async function saveDoc(): Promise<void> {
 <template>
   <div class="app">
     <header class="topbar">
-      <div class="brand">
+      <button class="brand" data-action="brand-home" title="回首页" @click="view = 'home'">
         <span class="logo">方寸</span>
         <span class="sub">Fangcun</span>
-      </div>
+      </button>
       <div class="topbar-center">
         <input
           v-if="editingTitle"
@@ -1943,6 +1990,10 @@ async function saveDoc(): Promise<void> {
         <span v-else-if="autosaveAt" class="autosave ok">已保存 {{ autosaveAt }}</span>
       </div>
       <div class="actions">
+        <button v-if="view === 'home'" class="ghost" data-action="view-workspace" @click="view = 'workspace'">
+          工作台
+        </button>
+        <button v-else class="ghost" data-action="view-home" @click="view = 'home'">首页</button>
         <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
         <select
           v-if="currentDrafts.length > 0"
@@ -1971,6 +2022,16 @@ async function saveDoc(): Promise<void> {
     </header>
 
     <main class="body">
+      <HomeModules
+        v-if="view === 'home'"
+        :workspace-name="workspace?.name"
+        :file-count="moduleStatsTotal"
+        :space-ready="Boolean(workspace)"
+        :stats="moduleStats"
+        @enter="enterModule"
+        @open-space="openSpace"
+      />
+      <template v-else>
       <aside class="sidebar">
         <div class="sidebar-head">
           <span class="sidebar-title">{{ workspace?.name ?? '方寸空间' }}</span>
@@ -2241,6 +2302,7 @@ async function saveDoc(): Promise<void> {
           </div>
         </div>
       </section>
+      </template>
     </main>
 
     <footer class="statusbar">
@@ -2562,6 +2624,18 @@ body {
   align-items: baseline;
   gap: 6px;
   flex-shrink: 0;
+  /* M1a：品牌区是「回首页」按钮，清掉按钮默认样式，键盘仍可聚焦 */
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.brand:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .brand .logo {
   font-size: 14px;
