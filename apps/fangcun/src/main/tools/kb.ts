@@ -5,6 +5,8 @@ import { indexStats, openIndexDb } from '../indexer/db';
 import { buildSpatialMap } from '../indexer/map';
 import { getChunkContext } from '../indexer/chunkContext';
 import { buildEvalSetOnce, scoreOnce } from '../indexer/eval/run';
+import { liftSummary, runAblation } from '../indexer/eval/ablation';
+import { appendLift, loadEvalSet } from '../indexer/eval/store';
 import { createEvalAsk } from '../indexer/eval/model';
 import type { SearchIntent } from '../indexer/search';
 import { indexSingleFile, scanAndIndex } from '../indexer/scan';
@@ -269,6 +271,40 @@ async function runKbEvalBuild(input: unknown): Promise<ToolResult> {
     db.close();
   }
 }
+
+async function runKbEvalLift(input: unknown): Promise<ToolResult> {
+  const asOf = nowIso();
+  const raw = asRecord(input);
+  const maxItems = typeof raw['maxItems'] === 'number' && raw['maxItems'] > 0 ? Math.min(Math.floor(raw['maxItems']), 30) : 10;
+  const items = loadEvalSet();
+  if (items.length === 0) {
+    return { ok: false, as_of: asOf, error: '还没有评测集：先出题（kb.eval.build）再算 Index Lift' };
+  }
+  const db = openIndexDb();
+  try {
+    const result = await runAblation(db, items, { ask: createEvalAsk(), maxItems });
+    appendLift(result);
+    return { ok: true, as_of: asOf, data: { summary: liftSummary(result), ...result } };
+  } catch (err) {
+    return { ok: false, as_of: asOf, error: `Index Lift 失败：${(err as Error).message}` };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbEvalLiftTool: ToolSpec = {
+  name: 'kb.eval.lift',
+  title: '索引贡献（Index Lift）',
+  description:
+    '离线反事实：同一批题各跑 A（带检索）/B（不带检索），配对 judge 判优劣，算 Index Lift。会花 token（每题 3 次调用），需用户批准。',
+  risk: 'medium',
+  inputSchema: {
+    type: 'object',
+    properties: { maxItems: { type: 'number', description: '最多测几道题（默认 10，上限 30）' } },
+    required: [],
+  },
+  run: runKbEvalLift,
+};
 
 export const kbEvalBuildTool: ToolSpec = {
   name: 'kb.eval.build',

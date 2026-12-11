@@ -105,7 +105,7 @@ export function trigramOverlap(a: string, b: string): number {
 
 const LEAK_THRESHOLD = 0.4;
 
-function parseJsonLoose(text: string): Record<string, unknown> | null {
+export function parseJsonLoose(text: string): Record<string, unknown> | null {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
   const body = fenced ? fenced[1] : text;
   const start = body.indexOf('{');

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { appDir } from '../../config';
 import type { EvalItem } from './generate';
 import type { EvalRun } from './score';
+import type { AblationResult } from './ablation';
 
 /**
  * 评测集与结果落盘（spec fangcun-index-evaluation FR-5）。
@@ -21,6 +22,10 @@ export function evalSetPath(): string {
 
 export function evalRunsPath(): string {
   return path.join(evalDir(), 'eval-runs.jsonl');
+}
+
+export function evalLiftPath(): string {
+  return path.join(evalDir(), 'eval-lift.jsonl');
 }
 
 /** 容错解析：坏行跳过，不因为一行烂 JSON 让整份评测集不可用 */
@@ -101,4 +106,28 @@ export function loadLastEvalRun(file = evalRunsPath()): EvalRun | null {
 export function shouldRegenerate(items: EvalItem[], corpusHash: string): boolean {
   if (items.length === 0) return true;
   return items.some((i) => i.corpusHash !== corpusHash);
+}
+
+/** Index Lift 结果追加（体积小，永久保留；不覆盖历史才能看"改了什么之后变好/变差"） */
+export function appendLift(result: AblationResult, file = evalLiftPath()): void {
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    appendFileSync(file, `${JSON.stringify(result)}\n`, 'utf-8');
+  } catch {
+    // 落盘失败不影响返回
+  }
+}
+
+export function loadLastLift(file = evalLiftPath()): AblationResult | null {
+  if (!existsSync(file)) return null;
+  try {
+    const lines = readFileSync(file, 'utf-8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    const last = lines[lines.length - 1];
+    return last ? (JSON.parse(last) as AblationResult) : null;
+  } catch {
+    return null;
+  }
 }

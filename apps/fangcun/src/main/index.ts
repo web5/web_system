@@ -24,6 +24,7 @@ import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
 import { openIndexDb } from './indexer/db';
 import { startIndexWatcher, type IndexWatcher } from './indexer/watcher';
+import { startEvalScheduler, type EvalScheduler } from './indexer/eval/scheduler';
 import type { DatabaseSync } from 'node:sqlite';
 import { appDir, artifactsDir, configPath, loadConfig, migrateLegacyAppDir, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
@@ -833,6 +834,8 @@ on('win:toggle-devtools', () => {
 /** 增量索引（M1）：watcher 与它独占的库连接；退出时一起收 */
 let indexWatcher: IndexWatcher | null = null;
 let indexDb: DatabaseSync | null = null;
+/** 评测调度：只跑免费判分（出题/Index Lift 必须显式触发） */
+let evalScheduler: EvalScheduler | null = null;
 
 function startIndexing(): void {
   try {
@@ -844,6 +847,9 @@ function startIndexing(): void {
       roots: cfg.indexRoots,
       reconcileMs: cfg.indexReconcileMinutes * 60_000,
     });
+    if (indexDb) {
+      evalScheduler = startEvalScheduler({ db: indexDb });
+    }
   } catch {
     // 索引是增强能力：起不来不阻断起窗，用户仍可手动 /index
     indexWatcher = null;
@@ -856,11 +862,13 @@ app.on('before-quit', () => {
   abortAgent();
   try {
     indexWatcher?.stop();
+    evalScheduler?.stop();
     indexDb?.close();
   } catch {
     /* 退出路径不抛 */
   }
   indexWatcher = null;
+  evalScheduler = null;
   indexDb = null;
 });
 app.on('window-all-closed', () => {
