@@ -111,6 +111,38 @@ export function trigramOverlap(a: string, b: string): number {
 
 const LEAK_THRESHOLD = 0.4;
 
+/** 从模型输出里把 query 抠出来：先 JSON，再剥代码块，最后逐行找一句像问句的文本 */
+export function extractQuery(raw: string): string {
+  const pick = (o: Record<string, unknown> | null): string => {
+    for (const key of ['query', 'question', 'q'] as const) {
+      const v = o?.[key];
+      if (typeof v === 'string' && v.trim().length >= 2) return v.trim();
+    }
+    return '';
+  };
+  const direct = pick(parseJsonLoose(raw));
+  if (direct) return direct;
+  // 剥 ```json ... ``` 围栏后再试一次 JSON
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(raw);
+  if (fenced) {
+    const inner = pick(parseJsonLoose(fenced[1]));
+    if (inner) return inner;
+  }
+  const skipPrefix = /^(输出|query|问句|问题|question|示例|example)[:：\s]*/i;
+  for (const line of raw.split('\n')) {
+    let t = line.trim().replace(/^[-*·\d.\s]+/, '').replace(/^["'“”]+|["'“”]+$/g, '');
+    t = t.replace(skipPrefix, '').trim();
+    if (t.length < 4 || t.length > 60) continue;
+    if (t.startsWith('{') || t.startsWith('[')) continue;
+    if (/材料|文档|上文|输出格式|示例|下面是|如下/.test(t)) continue;
+    // 结尾是冒号 → 引导语（「好的，下面是题目：」），不是问句
+    if (/[:：]$/.test(t)) continue;
+    // 像问句：含中文字、或含字母数字，且不是说明句
+    if (/[\u4e00-\u9fff]/.test(t) || /[A-Za-z0-9]/.test(t)) return t.replace(/[。；;!！]+$/, '');
+  }
+  return '';
+}
+
 export function parseJsonLoose(text: string): Record<string, unknown> | null {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
   const body = fenced ? fenced[1] : text;
@@ -168,28 +200,20 @@ export async function generateEvalSet(db: DatabaseSync, opts: GenerateOptions): 
       calls += 1;
       const raw = await opts.ask(
         [
-          '你在为一个本地知识库造评测题。只输出 JSON，不要解释。',
+          '你在为一个本地知识库造评测题。**只输出一行 JSON，不要任何解释、不要代码块、不要列表。**',
           `读者场景：投研/写作。意图类型固定为 ${intent}。`,
           `材料标题：${sample.path.split('/').pop() ?? ''}`,
           sample.headingPath ? `章节：${sample.headingPath}` : '',
           `材料开头：${hint}`,
           extra ?? '',
           '要求：写一句用户真的会问的话（≤30 字），不要抄材料原句，不要出现"材料/文档/上文"等元词。',
-          '输出：{"query":"...","mustTerms":["用于判定命中的关键词 1-3 个"]}',
+          '输出格式（严格遵守）：{"query":"一句 ≤30 字的问句","mustTerms":["关键词1","关键词2"]}',
+          '示例：{"query":"这家公司净息差和手续费收入怎么样","mustTerms":["净息差","手续费"]}',
         ]
           .filter(Boolean)
           .join('\n'),
       );
-      const parsed = parseJsonLoose(raw);
-      if (typeof parsed?.['query'] === 'string' && parsed['query'].trim().length > 0) {
-        return parsed['query'].trim();
-      }
-      // 兜底：模型没回 JSON（实测占丢弃大头）→ 取第一行非空、≤60 字的文本当问句
-      const line = raw
-        .split('\n')
-        .map((x) => x.trim())
-        .find((x) => x.length >= 4 && x.length <= 60 && !x.startsWith('{') && !x.startsWith('材料') && !x.startsWith('输出'));
-      return line ? line.replace(/^["'“”]+|["'“”]+$/g, '').replace(/[。；;]+$/, '') : '';
+      return extractQuery(raw);
     };
 
     let query = await askQuery();

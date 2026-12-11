@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { tokensForIndex } from '@fangcun/core';
 import { insertChunks, openIndexDb, upsertFile, upsertWorkspace } from '../db';
 import { countEventsSince, recordIndexEvent } from '../events';
-import { corpusHashOf, generateEvalSet, sampleChunks, trigramOverlap, type EvalItem } from './generate';
+import { corpusHashOf, extractQuery, generateEvalSet, sampleChunks, trigramOverlap, type EvalItem } from './generate';
 import { buildEvalRun, scoreEvalSet } from './score';
 import { loadEvalSet, parseEvalSet, saveEvalSet, shouldRegenerate } from './store';
 
@@ -65,6 +65,27 @@ describe('埋点', () => {
     expect(recordIndexEvent(broken, { type: 'search' })).toBe(false);
     db.close();
     broken.close();
+  });
+});
+
+describe('query 解析兜底', () => {
+  it('JSON 直接取 query；围栏 JSON 也能取', () => {
+    expect(extractQuery('{"query":"净息差怎么样","mustTerms":["净息差"]}')).toBe('净息差怎么样');
+    expect(extractQuery('{"question":"这家银行不良率多少"}')).toBe('这家银行不良率多少');
+    expect(extractQuery('{"q":"拨备覆盖率是多少"}')).toBe('拨备覆盖率是多少');
+    expect(extractQuery('```json\n{"query":"手续费收入多少"}\n```')).toBe('手续费收入多少');
+  });
+
+  it('非 JSON：跳过说明行，取第一句像问句的文本', () => {
+    const raw = '好的，下面是题目：\n净息差和手续费收入分别怎么样？\n（去掉标点）';
+    expect(extractQuery(raw)).toContain('净息差');
+    expect(extractQuery(raw)).not.toContain('好的');
+  });
+
+  it('纯说明/示例行不会误当问句', () => {
+    expect(extractQuery('输出格式：{"query":"一家银行的净息差"}')).toBe('一家银行的净息差');
+    expect(extractQuery('示例：一家银行的净息差是多少')).toBe('一家银行的净息差是多少');
+    expect(extractQuery('{')).toBe('');
   });
 });
 
