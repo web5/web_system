@@ -2045,6 +2045,13 @@ async function saveDoc(): Promise<void> {
           产物 {{ bundles.length }}
         </button>
         <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
+        <!-- M1a-3：登录进一级（未登录=主色按钮），旧左下面板在写作模式替换前保留 -->
+        <button v-if="!auth.loggedIn" class="primary" data-action="login-open" @click="openAuth('login')">
+          登录
+        </button>
+        <button v-else class="ghost" data-action="account-chip" :title="`已登录：${authName}`" @click="openAuth('login')">
+          {{ authName ? authName.slice(0, 6) : '账号' }}
+        </button>
       </div>
     </header>
 

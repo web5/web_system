@@ -421,6 +421,13 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       spaceUi.opened && spaceUi.rows > 0 && spaceUi.closed,
       `打开=${spaceUi.opened} · 行=${spaceUi.rows} · 关闭=${spaceUi.closed}`,
     );
+
+    // ①e4 M1a-3：登录入口在顶栏一级可见（未登录=主色按钮；已登录=账号 chip）
+    const loginEntry = (await win.webContents.executeJavaScript(
+      `(() => ({ login: Boolean(document.querySelector('[data-action="login-open"]')),
+                 chip: Boolean(document.querySelector('[data-action="account-chip"]')) }))()`,
+    )) as { login: boolean; chip: boolean };
+    record('顶栏登录入口', loginEntry.login || loginEntry.chip, `登录按钮=${loginEntry.login} · 账号chip=${loginEntry.chip}`);
     await win.webContents.executeJavaScript(
       "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
     );
