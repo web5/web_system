@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { indexPath } from '../config';
+import { artifactsDir, indexPath } from '../config';
+import { migrateIndex } from './schema';
 
 /**
  * 本地索引库（node:sqlite / FTS5）。
@@ -17,9 +18,8 @@ import { indexPath } from '../config';
  *   - chunks 增列 heading_path（标题路径，检索解释里直接当「哪一节」用）。
  */
 
-export const SCHEMA_VERSION = '1';
-
-const SCHEMA = `
+/** 基础表（v1 形态）：新库先建它，再交给 migrateIndex 逐版升级 */
+export const BASE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -136,6 +136,13 @@ export function ensureColumn(db: DatabaseSync, table: string, column: string, de
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
 }
 
+/** 最近一次迁移失败的原因（null = 正常）；起窗时不阻断，下次 open 自动重试 */
+let lastMigrationError: string | null = null;
+
+export function getLastMigrationError(): string | null {
+  return lastMigrationError;
+}
+
 export function openIndexDb(dbPath: string = indexPath()): DatabaseSync {
   if (dbPath !== ':memory:') mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
@@ -144,13 +151,17 @@ export function openIndexDb(dbPath: string = indexPath()): DatabaseSync {
   // 增量索引（watcher）与 IPC 各持一条连接：给写锁一个等待窗口，别直接抛 SQLITE_BUSY
   db.exec('PRAGMA busy_timeout = 3000');
   db.exec('PRAGMA foreign_keys = ON');
-  db.exec(SCHEMA);
+  db.exec(BASE_SCHEMA);
   // M1：老库已有 files 表（没有 detail 列）—— ALTER 幂等补列，避免"抽不出原因"只能写日志
   ensureColumn(db, 'files', 'detail', "TEXT NOT NULL DEFAULT ''");
-  db.prepare('INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
-    'schema_version',
-    SCHEMA_VERSION,
-  );
+  // 🔴 版本号由迁移器写，**不再每次 open 无条件覆盖**（旧实现会让迁移永远认为已是最新）
+  try {
+    migrateIndex(db, { artifactsDir: dbPath === ':memory:' ? undefined : artifactsDir() });
+    lastMigrationError = null;
+  } catch (err) {
+    // 迁移失败（库被锁/磁盘满）：本次跳过，保留 v1 表继续可用；下次 open 重跑
+    lastMigrationError = (err as Error).message;
+  }
   return db;
 }
 
