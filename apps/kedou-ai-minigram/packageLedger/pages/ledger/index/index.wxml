@@ -212,13 +212,13 @@
 <!--
   ── S3 识别中（R13：对齐原型的**整屏**，原型 S3 `:626-636`）──
   🔴 整屏 = **同页全屏态**（`.s3-screen` 覆盖），不走 navigateTo —— 守「S2/S3 不新增页面栈」。
-  「✕ 取消」= abortRec：放弃这次识别回账本（toast「已取消，这句没记」），不落库。
-  （2026-12-11 A-1：这颗原本画成一个「返回箭头」字形（U+2039），长得像返回但语义是取消 ⇒ 改显式文字按钮，handler 未动。）
+  「× 取消」= abortRec：放弃这次识别回账本（toast「已取消，这句没记」），不落库。
+  （2026-12-11 A-1：这颗原本画成一个「返回箭头」字形（U+2039），长得像返回但语义是取消 ⇒ 改显式文字按钮，handler 未动。同日二改：字形 U+2715 换 U+00D7 `×` —— U+2715 在部分 Android 中文 ROM 缺字形（真机豆腐块），U+00D7 在 GB2312/GBK 内，任何中文字体必有字形。）
   超 3 秒不出卡属 R01 未达标，本层不出「预计还需 N 秒」这类无数据源承诺。
 -->
 <view wx:if="{{panel === 's3'}}" class="s3-screen" catchtouchmove="noop">
   <view class="s3-nav">
-    <text class="s3-back" catchtap="abortRecognize" aria-label="取消这次识别">✕ 取消</text>
+    <text class="s3-back" catchtap="abortRecognize" aria-label="取消这次识别">× 取消</text>
     <text class="s3-ttl">正在识别</text>
   </view>
   <view class="s3-body">

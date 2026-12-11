@@ -210,7 +210,7 @@ describe('卡4 · R13 识别整屏态', () => {
   const wxml = () => read('packageLedger/pages/ledger/index/index.wxml');
   const wxss = () => read('packageLedger/pages/ledger/index/index.wxss');
 
-  it('有导航条（「✕ 取消」+ 正在识别）+ 白色卡片 + 「先给你看一眼」说明', () => {
+  it('有导航条（「× 取消」+ 正在识别）+ 白色卡片 + 「先给你看一眼」说明', () => {
     expect(wxml()).toMatch(/class="s3-screen"/);
     expect(wxml()).toMatch(/class="s3-nav"/);
     expect(wxml()).toMatch(/正在识别/);

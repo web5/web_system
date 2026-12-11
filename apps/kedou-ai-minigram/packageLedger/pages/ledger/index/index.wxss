@@ -265,11 +265,13 @@ page { background: var(--page-bg); }
 .s3-nav { position: relative; height: 88rpx; display: flex; align-items: center; justify-content: center; }
 /* 🔴 A-1（2026-12-11 用户拍板）：这颗原本是 `‹` 字形（44rpx 箭头），长得像"返回"，
    但 handler 是 `abortRecognize`（放弃这次识别，toast「已取消，这句没记」）—— 语义是**取消**。
-   用户观感里「一个页面两个返回」有一半来自它 ⇒ 改成**显式文字按钮**「✕ 取消」：
-     · 字形不再像返回（`✕` 是 ×，不是箭头），文字直接把语义写在脸上；
+   用户观感里「一个页面两个返回」有一半来自它 ⇒ 改成**显式文字按钮**「× 取消」：
+     · 字形不再像返回（`×` 是乘号，不是箭头），文字直接把语义写在脸上；
+     · 字形用 U+00D7 而非 U+2715：U+2715 在部分 Android 中文 ROM 缺字形（豆腐块），
+       U+00D7 在 GB2312/GBK 内 ⇒ 任何中文字体必有字形（2026-12-11 二改）；
      · handler / aria-label 一行未动（仍是 abortRecognize / 取消这次识别）；
      · 命中区**不许缩**：height/line-height 保 88rpx 整行（≥44pt），padding 左右各 20rpx
-       ⇒ 实际命中 ≈ (✕取消文字宽 + 40rpx) × 88rpx，窄屏 320px 下右边缘 ≈72px，离居中标题（左边缘 128px）仍有余量。
+       ⇒ 实际命中 ≈ (×取消文字宽 + 40rpx) × 88rpx，窄屏 320px 下右边缘 ≈60px，离居中标题（左边缘 ≈132px）仍有 ≥70px 余量。
      · 字号 44 → 28rpx 是因为 44rpx 装不下 4 个字（44rpx≈23px，4 字≈92px+左右 padding 会压标题）。 */
 .s3-back { position: absolute; left: 20rpx; top: 0; height: 88rpx; line-height: 88rpx; padding: 0 20rpx; font-size: 28rpx; color: var(--t2); }
 .s3-ttl { font-size: 32rpx; font-weight: 600; color: var(--t1); }
