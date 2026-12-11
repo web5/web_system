@@ -8,15 +8,15 @@
 
 | 指标 | 数量 |
 |---|---|
-| feature 总数 | 84 |
-| 有 requirements.md | 25 |
-| 有 design.md | 56 |
+| feature 总数 | 85 |
+| 有 requirements.md | 26 |
+| 有 design.md | 57 |
 | 仅 api-design | 10 |
 | 仅 page-spec | 7 |
 | 仅原型 | 3 |
 | 仅 inventory | 1 |
 | 空目录 | 0 |
-| 文件总数 | 153 |
+| 文件总数 | 155 |
 
 > 「文件总数」口径：`specs/<feature>/` 下递归的 `.md` 文件数（不含 `.sdd-baseline.json`、`prototype.html`、`.sql` 等非 md 产物）。
 
@@ -24,7 +24,7 @@
 
 > 形态判定与 `scripts/audit-specs.mjs` 同源（`scripts/lib/spec-rules.mjs`），不另立口径。
 
-### 有 design（56）
+### 有 design（57）
 
 | Feature | 状态 | 文件 | 最后更新 |
 |---|---|---|---|
@@ -43,6 +43,7 @@
 | [`deploy-console-wecom-approval`](./deploy-console-wecom-approval/) | 实施中 | design.md · decision.md · tech-design-network-and-sequence.md | 2026-11-06 |
 | [`design-reviewer`](./design-reviewer/) | 待评审 | design.md | 2026-11-06 |
 | [`dict-module`](./dict-module/) | 实施中 | design.md · api-design.md · page-spec.md … +1 | 2026-11-06 |
+| [`fangcun-account`](./fangcun-account/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-agent-tools`](./fangcun-agent-tools/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-approvals`](./fangcun-approvals/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-11 |

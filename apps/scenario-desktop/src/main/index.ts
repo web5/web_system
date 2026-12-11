@@ -27,6 +27,7 @@ import { handle, handleVoid, on } from './ipc/guard';
 import {
   aiRunSchema,
   approvalDecideSchema,
+  authCredentialsSchema,
   artifactApplySchema,
   artifactUndoSchema,
   auditAppendSchema,
@@ -53,6 +54,7 @@ import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './r
 import { applyArtifactToFile, undoArtifactApply } from './artifactEdit';
 import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
 import { confirmMemory, forgetMemory, listMemories, rejectMemory, syncMemoryLedger } from './memory';
+import { authStatus, loginAccount, logoutAccount, registerAccount } from './auth';
 import { isInsideRoots, isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -465,6 +467,27 @@ handleVoid('pack:current', () => {
   const cfg = loadConfig();
   const pack = getBuiltinPack(cfg.packId);
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
+});
+
+// ── IPC：本机账号（用户名 + 密码；会话仅内存）──
+handleVoid('auth:status', () => authStatus());
+
+handle('auth:register', authCredentialsSchema, async (payload) => {
+  const res = registerAccount(payload.username, payload.password);
+  if (res.ok) await appendAudit({ actor: 'human', action: 'auth.register', detail: String(res.username ?? '') });
+  return res;
+});
+
+handle('auth:login', authCredentialsSchema, async (payload) => {
+  const res = loginAccount(payload.username, payload.password);
+  if (res.ok) await appendAudit({ actor: 'human', action: 'auth.login', detail: String(res.username ?? '') });
+  return res;
+});
+
+handleVoid('auth:logout', async () => {
+  logoutAccount();
+  await appendAudit({ actor: 'human', action: 'auth.logout', detail: '' });
+  return { ok: true };
 });
 
 // ── IPC：长期记忆（AI 只提议，用户确认/忽略/删除）──

@@ -142,6 +142,14 @@ const desktopAPI = {
   app: {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
   },
+  auth: {
+    status: () => ipcRenderer.invoke('auth:status') as Promise<{ loggedIn: boolean; username?: string; hasAccount: boolean }>,
+    register: (payload: { username: string; password: string }) =>
+      ipcRenderer.invoke('auth:register', payload) as Promise<{ ok: boolean; username?: string; error?: string }>,
+    login: (payload: { username: string; password: string }) =>
+      ipcRenderer.invoke('auth:login', payload) as Promise<{ ok: boolean; username?: string; error?: string }>,
+    logout: () => ipcRenderer.invoke('auth:logout') as Promise<{ ok: boolean }>,
+  },
   memory: {
     list: () => ipcRenderer.invoke('memory:list') as Promise<{ ok: boolean; active: unknown[]; pending: unknown[] }>,
     confirm: (payload: { id: string }) =>

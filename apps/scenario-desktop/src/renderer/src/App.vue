@@ -328,7 +328,19 @@ const memoryActive = ref<MemoryEntry[]>([]);
 const memoryPending = ref<MemoryEntry[]>([]);
 const memoryBusy = ref(false);
 const memoryPendingCount = computed(() => memoryPending.value.length);
-const account = ref<{ name: string } | null>(null);
+interface AuthState {
+  loggedIn: boolean;
+  username?: string;
+  hasAccount: boolean;
+}
+const auth = ref<AuthState>({ loggedIn: false, hasAccount: false });
+const loginOpen = ref(false);
+const authMode = ref<'login' | 'register'>('login');
+const authUsername = ref('');
+const authPassword = ref('');
+const authError = ref<string | null>(null);
+const authBusy = ref(false);
+const authName = computed(() => (auth.value.loggedIn ? auth.value.username ?? '' : ''));
 
 const treeRows = computed<TreeRow[]>(() => {
   const out: TreeRow[] = [];
@@ -515,6 +527,55 @@ function prefillSelectionRewrite(): void {
   if (!selectionText.value) return;
   instruction.value = `请用 artifact_propose 改写选中这段（保持原意、更精炼，不要整篇重写）：\n\n${selectionText.value}`;
   void nextTick(() => composerEl.value?.focus());
+}
+
+async function loadAuth(): Promise<void> {
+  try {
+    auth.value = await window.desktopAPI.auth.status();
+  } catch {
+    // 账号读取失败按未登录处理
+  }
+}
+
+function openAuth(mode?: 'login' | 'register'): void {
+  authMode.value = mode ?? (auth.value.hasAccount ? 'login' : 'register');
+  authError.value = null;
+  authPassword.value = '';
+  authUsername.value = auth.value.username ?? '';
+  loginOpen.value = true;
+  userMenuOpen.value = false;
+}
+
+async function submitAuth(): Promise<void> {
+  if (authBusy.value) return;
+  authBusy.value = true;
+  authError.value = null;
+  try {
+    const payload = { username: authUsername.value.trim(), password: authPassword.value };
+    const res =
+      authMode.value === 'login'
+        ? await window.desktopAPI.auth.login(payload)
+        : await window.desktopAPI.auth.register(payload);
+    if (!res.ok) {
+      authError.value = res.error ?? '操作失败';
+      return;
+    }
+    await loadAuth();
+    loginOpen.value = false;
+    authPassword.value = '';
+    status.value = `已登录：${authName.value}`;
+  } catch (err) {
+    authError.value = (err as Error).message;
+  } finally {
+    authBusy.value = false;
+  }
+}
+
+async function logoutAuth(): Promise<void> {
+  await window.desktopAPI.auth.logout();
+  await loadAuth();
+  userMenuOpen.value = false;
+  status.value = '已退出登录';
 }
 
 async function loadMemories(): Promise<void> {
@@ -1040,6 +1101,7 @@ function handleEvent(ev: AiEvent): void {
       }
       if (ev.name === 'memory.propose') {
         void loadMemories();
+  void loadAuth();
         if (ev.ok) {
           push('system', '已提议一条长期记忆；到顶栏「记忆」点击确认后，才会在之后的对话里生效。');
         }
@@ -1074,6 +1136,7 @@ function handleEvent(ev: AiEvent): void {
       );
       void refreshUsage();
   void loadMemories();
+  void loadAuth();
       break;
     case 'error': {
       const failed = push('error', ev.message);
@@ -1118,6 +1181,7 @@ function handleEvent(ev: AiEvent): void {
       agentState.value = AgentState.Idle;
       void refreshUsage();
   void loadMemories();
+  void loadAuth();
       break;
   }
 }
@@ -1162,6 +1226,7 @@ onMounted(async () => {
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
   void refreshUsage();
   void loadMemories();
+  void loadAuth();
 
   // 方寸空间：没有工作区且非冒烟 → 进首启引导
   const wsRes = await window.desktopAPI.workspace.get();
@@ -1932,12 +1997,16 @@ async function saveDoc(): Promise<void> {
         </div>
         <div class="sidebar-foot">
           <button class="user-chip" data-action="user-menu" @click="userMenuOpen = !userMenuOpen">
-            <span class="avatar">{{ account ? account.name.slice(0, 1) : '?' }}</span>
-            <span class="user-name">{{ account?.name ?? '未登录' }}</span>
+            <span class="avatar">{{ authName ? authName.slice(0, 1) : '?' }}</span>
+            <span class="user-name">{{ authName || '未登录' }}</span>
           </button>
           <div v-if="userMenuOpen" class="user-menu">
+            <template v-if="!auth.loggedIn">
+              <button data-action="login" @click="openAuth('login')">登录</button>
+              <button v-if="!auth.hasAccount" data-action="register" @click="openAuth('register')">注册</button>
+            </template>
             <button data-action="settings" @click="openSettings(); userMenuOpen = false">设置</button>
-            <button disabled>登录（待接入）</button>
+            <button v-if="auth.loggedIn" data-action="logout" @click="logoutAuth">退出登录</button>
           </div>
         </div>
       </aside>
@@ -2282,6 +2351,40 @@ async function saveDoc(): Promise<void> {
       </aside>
     </div>
 
+    <div v-if="loginOpen" class="login-overlay" @click.self="loginOpen = false">
+      <form class="login-card" @submit.prevent="submitAuth">
+        <h2>{{ authMode === 'login' ? '登录' : '注册本机账号' }}</h2>
+        <p class="login-note">
+          {{
+            authMode === 'login'
+              ? '用本机账号登录；会话只保存在本次运行。'
+              : '首次使用：设置本机用户名与密码（密码至少 6 位）。'
+          }}
+        </p>
+        <label class="login-field">
+          <span>用户名</span>
+          <input v-model="authUsername" autocomplete="username" maxlength="32" placeholder="2–32 个字符" />
+        </label>
+        <label class="login-field">
+          <span>密码</span>
+          <input
+            v-model="authPassword"
+            type="password"
+            :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"
+            maxlength="200"
+            placeholder="至少 6 位"
+          />
+        </label>
+        <p v-if="authError" class="login-error">{{ authError }}</p>
+        <div class="login-actions">
+          <button type="button" class="ghost" @click="loginOpen = false">取消</button>
+          <button type="submit" class="primary" :disabled="authBusy">
+            {{ authBusy ? '处理中…' : authMode === 'login' ? '登录' : '注册并登录' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <div v-if="memoryOpen" class="drawer-overlay" @click.self="memoryOpen = false">
       <aside class="products-drawer memory-drawer" role="dialog" aria-label="记忆">
         <header class="drawer-head">
@@ -2611,6 +2714,68 @@ button.ghost:disabled {
   display: flex;
   flex-direction: column;
 }
+/* 登录弹窗 */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.18);
+}
+.login-card {
+  width: 360px;
+  max-width: 90vw;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.12);
+  padding: 20px;
+}
+.login-card h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+.login-note {
+  margin: 0 0 14px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #6b7280;
+}
+.login-field {
+  display: block;
+  margin-bottom: 10px;
+}
+.login-field span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #6b7280;
+}
+.login-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 7px;
+  font-size: 13px;
+  outline: none;
+}
+.login-field input:focus {
+  border-color: var(--brand);
+}
+.login-error {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: #dc2626;
+}
+.login-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
 /* 左栏：空间文件树 + 用户菜单 */
 .sidebar {
   display: flex;

@@ -132,6 +132,13 @@ export const conversationGetSchema = z
   })
   .strict();
 
+export const authCredentialsSchema = z
+  .object({
+    username: z.string().min(1).max(64),
+    password: z.string().min(1).max(200),
+  })
+  .strict();
+
 export const memoryIdSchema = z
   .object({
     id: z.string().min(1).max(200),
