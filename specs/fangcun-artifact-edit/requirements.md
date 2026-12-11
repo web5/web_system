@@ -113,6 +113,10 @@
   - 修：改用 `currentMarkdown()`（与保存/自动保存同源），模型看到的就是 .md 原文；
   - 验证：同一篇 `…1237/draft-v1.md`，提议原文变为
     `# 关于方寸 App 的产品和技术方案讨论\n\n> 方寸之间，自有天地`，可直接匹配；约 6s 出卡。
+- 2026-12-11 修「应用失败：An object could not be cloned」：
+  - 根因：`proposal.edits` 来自响应式 `ref`，Proxy 过不了 Electron IPC 的结构化克隆；
+  - 修：应用前 `edits.map(e => ({ find, replace }))` 转纯对象；
+  - 验证：选中一段加粗（2 处 edits）→ 应用成功、编辑器出现 `<strong>` → 撤销恢复；会话已回滚。
 - 2026-12-11 多段 patch（A1 建议）：
   - `applyArtifactPatches`：1–20 项顺序替换，任一项失败整体放弃；`artifact:apply` 接收 `edits[]`；
   - 模型工具 `artifact_propose` 参数改为 `edits[]`（兼容旧的 find/replace）；

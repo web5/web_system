@@ -425,7 +425,10 @@ async function applyProposal(): Promise<void> {
   }
   proposalBusy.value = true;
   try {
-    const res = await window.desktopAPI.artifact.apply({ path: p.docPath, edits: p.edits });
+    // 🔴 必须转成纯对象：p 来自响应式 ref，Proxy 过不了 IPC 的结构化克隆
+    //    （实测报 "An object could not be cloned."）
+    const edits = p.edits.map((e) => ({ find: e.find, replace: e.replace }));
+    const res = await window.desktopAPI.artifact.apply({ path: p.docPath, edits });
     if (!res.ok || res.content === undefined) {
       push('error', `应用失败：${res.error ?? '未知原因'}`);
       return;
