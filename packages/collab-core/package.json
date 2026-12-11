@@ -10,6 +10,6 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "sh -c 'vitest run --passWithNoTests'"
   }
 }

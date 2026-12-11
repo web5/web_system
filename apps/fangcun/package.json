@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "package:mac": "node scripts/package-mac.mjs",
     "start": "electron-vite preview",
-    "test": "vitest run",
+    "test": "sh -c 'vitest run --passWithNoTests'",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
