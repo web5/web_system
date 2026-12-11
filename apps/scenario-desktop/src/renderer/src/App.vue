@@ -937,14 +937,21 @@ function handleEvent(ev: AiEvent): void {
       }
       break;
     }
-    case 'approval_required':
-      push('approval', `需要审批：${ev.name}`, {
-        callId: ev.callId,
-        approvalId: ev.approvalId,
-        approvalRisk: ev.risk,
-        card: { title: ev.name, status: 'running', input: JSON.stringify(ev.input, null, 2) },
-      });
+    case 'approval_required': {
+      const target = messages.value.find((m) => m.callId === ev.callId);
+      if (target) {
+        target.approvalId = ev.approvalId;
+        target.approvalRisk = ev.risk;
+      } else {
+        push('tool', `等待审批：${ev.name}`, {
+          callId: ev.callId,
+          approvalId: ev.approvalId,
+          approvalRisk: ev.risk,
+          card: { title: ev.name, status: 'running', input: JSON.stringify(ev.input, null, 2) },
+        });
+      }
       break;
+    }
     case 'citation':
       push('system', `引用：${ev.citation.title ?? ev.citation.docId ?? '未知来源'}`);
       break;
@@ -1850,19 +1857,6 @@ async function saveDoc(): Promise<void> {
 
             <div v-else-if="m.role === 'assistant'" class="text md-body" v-html="mdHtml(m)"></div>
 
-            <div v-else-if="m.role === 'approval' && m.card" class="approval-card" data-testid="approval-card">
-              <div class="ap-head">
-                <strong>{{ m.card.title }}</strong>
-                <span class="ap-risk">{{ m.approvalRisk }}</span>
-              </div>
-              <pre class="ap-input">{{ m.card.input }}</pre>
-              <div v-if="!m.approvalDecision" class="ap-actions">
-                <button class="mini" @click="decideApproval(m, 'reject')">拒绝</button>
-                <button class="primary" @click="decideApproval(m, 'approve')">允许</button>
-              </div>
-              <div v-else class="ap-done">{{ m.approvalDecision === 'approved' ? '已允许' : '已拒绝' }}</div>
-            </div>
-
             <div v-else-if="m.role === 'proposal' && m.proposal" class="proposal-card history">
               <div class="proposal-head">
                 <strong>改稿提议</strong>
@@ -1889,6 +1883,18 @@ async function saveDoc(): Promise<void> {
                 <pre v-if="m.card.input" class="tc-pre">{{ m.card.input }}</pre>
                 <pre v-if="m.card.output" class="tc-pre">{{ m.card.output }}</pre>
               </details>
+              <div v-if="m.approvalId" class="tc-approval">
+                <span v-if="!m.approvalDecision" class="tc-approval-wait">
+                  需要审批（{{ m.approvalRisk }}）
+                </span>
+                <div v-if="!m.approvalDecision" class="tc-approval-actions">
+                  <button class="mini" @click="decideApproval(m, 'reject')">拒绝</button>
+                  <button class="primary" @click="decideApproval(m, 'approve')">允许</button>
+                </div>
+                <span v-else class="tc-approval-done">
+                  {{ m.approvalDecision === 'approved' ? '已允许' : '已拒绝' }}
+                </span>
+              </div>
             </div>
 
             <div v-else class="text">{{ m.text }}</div>
@@ -3473,44 +3479,25 @@ button.ghost:disabled {
   color: #374151;
 }
 
-/* 审批卡 */
-.approval-card {
-  border: 1px solid rgba(180, 83, 9, 0.35);
-  border-radius: 10px;
-  background: #fffbeb;
-  padding: 10px 12px;
-}
-.ap-head {
+/* 工具卡内审批 */
+.tc-approval {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(180, 83, 9, 0.3);
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
 }
-.ap-risk {
-  font-size: 10px;
-  color: #b45309;
-  border: 1px solid rgba(180, 83, 9, 0.35);
-  border-radius: 999px;
-  padding: 1px 6px;
-}
-.ap-input {
-  margin: 8px 0;
-  max-height: 120px;
-  overflow: auto;
+.tc-approval-wait {
   font-size: 11px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 6px;
-  padding: 6px 8px;
-  white-space: pre-wrap;
+  color: #b45309;
 }
-.ap-actions {
+.tc-approval-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
 }
-.ap-done {
-  text-align: right;
+.tc-approval-done {
   font-size: 11px;
   color: #6b7280;
 }
