@@ -29,6 +29,9 @@ import type { AiEvent, AppStatus, PackSummary, SmartnessView, ToolInfo } from '.
 import HomeModules from './views/HomeModules.vue';
 import SpaceBrowser from './views/SpaceBrowser.vue';
 import WritingMode from './views/WritingMode.vue';
+import AppStatusBar from './components/AppStatusBar.vue';
+import ProductsDrawer from './components/ProductsDrawer.vue';
+import MemoryDrawer from './components/MemoryDrawer.vue';
 import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
 import { computeChangeMarkers, shouldDegrade, type ChangeMarker, type EditStatus } from './modules/changes';
 import {
@@ -439,6 +442,48 @@ const moduleStats = computed<Record<ModuleId, ModuleStat>>(() => {
 });
 
 const moduleStatsTotal = computed(() => Object.values(moduleStats.value).reduce((n, s) => n + s.count, 0));
+
+/** 状态栏两段长文案（拆组件后由父组件算好传下去） */
+const envText = computed(() => {
+  const st = appStatus.value;
+  if (!st) return '';
+  return `${st.provider}${st.model ? `/${st.model}` : ''} · token ${
+    st.tokenPresent ? `已配（${tokenSourceLabel.value}）` : '未配'
+  } · 沙箱 ${st.sandboxed ? '开' : '关'}`;
+});
+const configText = computed(() => {
+  const cp = appStatus.value?.configPath;
+  return `config ${cp ? `…${cp.slice(-30)}` : '—'}`;
+});
+const usageText = computed(() => (usage.value ? `用量 ${formatTokens(usage.value.total)}` : null));
+
+/** 产物抽屉的展示项（组件不碰业务函数） */
+const drawerBundleItems = computed(() =>
+  bundles.value.map((b) => ({
+    path: b.path,
+    title: b.title ?? bundleTitle(b),
+    time: mtimeLabel(b.mtime),
+    active: b.dir === currentBundle.value,
+  })),
+);
+const drawerVersionItems = computed(() =>
+  versions.value.map((v) => ({
+    v: v.v,
+    label: `v${v.v} · ${sourceLabel(v.source)}`,
+    time: v.at.slice(11, 16),
+    title: `${sourceLabel(v.source)} · ${v.at}`,
+  })),
+);
+
+function restoreVersionByNumber(v: number): void {
+  const hit = versions.value.find((x) => x.v === v);
+  if (hit) void restoreVersion(hit);
+}
+
+function onMemoryDecide(item: { id: string }, action: 'confirm' | 'reject' | 'forget'): void {
+  const hit = [...memoryPending.value, ...memoryActive.value].find((m) => m.id === item.id);
+  if (hit) void decideMemory(hit, action);
+}
 
 /** 模块卡点击：可用的进工作台；未上线的只提示，不假装能用（spec B6） */
 function enterModule(id: string): void {
@@ -2652,25 +2697,17 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       </template>
     </main>
 
-    <footer class="statusbar">
-      <span class="dot" :class="{ busy }" />
-      <span class="status-text">{{ status }}</span>
-      <span class="sep">|</span>
-      <span>{{ agentState }}</span>
-      <span v-if="usage" class="sep">|</span>
-      <span v-if="usage" class="muted">用量 {{ formatTokens(usage.total) }}</span>
-      <span v-if="workspace" class="sep">|</span>
-      <span v-if="workspace" class="muted" :title="workspace.spaceRoot">空间 {{ workspace.name }}</span>
-      <span class="spacer" />
-      <span v-if="appStatus" class="muted">
-        {{ appStatus.provider }}<template v-if="appStatus.model">/{{ appStatus.model }}</template> · token
-        {{ appStatus.tokenPresent ? `已配（${tokenSourceLabel}）` : '未配' }} · 沙箱 {{ appStatus.sandboxed ? '开' : '关' }}
-      </span>
-      <span class="sep">|</span>
-      <span class="muted pathhint" :title="appStatus?.configPath ?? ''">
-        config {{ appStatus?.configPath ? `…${appStatus.configPath.slice(-30)}` : '—' }}
-      </span>
-    </footer>
+    <AppStatusBar
+      :busy="busy"
+      :status="status"
+      :agent-state="String(agentState)"
+      :usage-text="usageText"
+      :space-name="workspace?.name"
+      :space-root="workspace?.spaceRoot"
+      :env-text="envText"
+      :config-text="configText"
+      :config-path="appStatus?.configPath ?? ''"
+    />
 
     <div v-if="onboarding !== 'none'" class="onboarding">
       <div class="ob-card">
@@ -2743,46 +2780,17 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       @grant="grantSpaceFile"
     />
 
-    <div v-if="productsOpen" class="drawer-overlay" @click.self="productsOpen = false">
-      <aside class="products-drawer" role="dialog" aria-label="产物">
-        <header class="drawer-head">
-          <strong>产物</strong>
-          <div class="drawer-head-actions">
-            <button class="mini" data-action="new-article-drawer" @click="newArticle(); productsOpen = false">＋ 新建</button>
-            <button class="mini" @click="productsOpen = false">关闭</button>
-          </div>
-        </header>
-        <div class="rail-list">
-          <button
-            v-for="b in bundles"
-            :key="b.path"
-            class="rail-item"
-            :class="{ active: b.dir === currentBundle }"
-            :title="b.path"
-            @click="openBundle(b.path); productsOpen = false"
-          >
-            <span class="rail-name">{{ b.title ?? bundleTitle(b) }}</span>
-            <span class="rail-time">{{ mtimeLabel(b.mtime) }}</span>
-          </button>
-          <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
-        </div>
-        <div v-if="versions.length > 0" class="rail-versions">
-          <div class="rail-sub">版本 {{ versions.length }}（保存即版本）</div>
-          <button
-            v-for="ver in versions.slice(-5).reverse()"
-            :key="ver.v"
-            class="rail-item"
-            data-action="version-item"
-            :title="`${sourceLabel(ver.source)} · ${ver.at}`"
-            @click="restoreVersion(ver)"
-          >
-            <span class="rail-name">v{{ ver.v }} · {{ sourceLabel(ver.source) }}</span>
-            <span class="rail-time">{{ ver.at.slice(11, 16) }}</span>
-          </button>
-        </div>
-        <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 版本 {{ versions.length }} · 工具 {{ toolList.length }}</footer>
-      </aside>
-    </div>
+    <ProductsDrawer
+      v-if="productsOpen"
+      :items="drawerBundleItems"
+      :versions="drawerVersionItems"
+      :drafts-count="currentDrafts.length"
+      :tool-count="toolList.length"
+      @open="openBundle($event); productsOpen = false"
+      @new="newArticle(); productsOpen = false"
+      @close="productsOpen = false"
+      @restore="restoreVersionByNumber"
+    />
 
     <!-- 保存三选一：有未决改动时不许静默覆盖（spec FR-6） -->
     <div v-if="saveConfirm" class="save-confirm-overlay" data-action="save-confirm" @click.self="cancelSave">
@@ -2846,44 +2854,15 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       </form>
     </div>
 
-    <div v-if="memoryOpen" class="drawer-overlay" @click.self="memoryOpen = false">
-      <aside class="products-drawer memory-drawer" role="dialog" aria-label="记忆">
-        <header class="drawer-head">
-          <strong>记忆</strong>
-          <div class="drawer-head-actions">
-            <button class="mini" @click="loadMemories">刷新</button>
-            <button class="mini" @click="memoryOpen = false">关闭</button>
-          </div>
-        </header>
-        <div class="memory-body">
-          <section class="memory-section">
-            <h3>待确认 {{ memoryPending.length }}</h3>
-            <div v-if="memoryPending.length === 0" class="memory-empty">没有待确认的记忆</div>
-            <div v-for="m in memoryPending" :key="m.id" class="memory-item">
-              <div class="memory-text">{{ m.text }}</div>
-              <div class="memory-meta">
-                {{ m.kind }} · {{ m.confidence }}<span v-if="m.sensitivity === 'sensitive'"> · sensitive</span>
-              </div>
-              <div class="memory-actions">
-                <button class="mini" :disabled="memoryBusy" @click="decideMemory(m, 'reject')">忽略</button>
-                <button class="primary" :disabled="memoryBusy" @click="decideMemory(m, 'confirm')">确认</button>
-              </div>
-            </div>
-          </section>
-          <section class="memory-section">
-            <h3>已记住 {{ memoryActive.length }}</h3>
-            <div v-if="memoryActive.length === 0" class="memory-empty">AI 还没有记住任何东西</div>
-            <div v-for="m in memoryActive" :key="m.id" class="memory-item">
-              <div class="memory-text">{{ m.text }}</div>
-              <div class="memory-meta">
-                {{ m.kind }} · {{ m.confidence }}<span v-if="m.sensitivity === 'sensitive'"> · sensitive</span>
-                <button class="mini memory-del" :disabled="memoryBusy" @click="decideMemory(m, 'forget')">删除</button>
-              </div>
-            </div>
-          </section>
-        </div>
-      </aside>
-    </div>
+    <MemoryDrawer
+      v-if="memoryOpen"
+      :pending="memoryPending"
+      :active="memoryActive"
+      :busy="memoryBusy"
+      @refresh="loadMemories"
+      @close="memoryOpen = false"
+      @decide="onMemoryDecide"
+    />
 
     <div v-if="settingsOpen" class="settings-overlay" @click.self="settingsOpen = false">
       <aside class="settings-panel" role="dialog" aria-label="设置">
@@ -3242,11 +3221,6 @@ button.ghost:disabled {
   border-color: var(--brand);
   color: var(--brand);
 }
-.rail-sub {
-  margin: 10px 12px 4px;
-  font-size: 10.5px;
-  color: #9ca3af;
-}
 .login-overlay {
   position: fixed;
   inset: 0;
@@ -3484,82 +3458,7 @@ button.ghost:disabled {
   justify-content: flex-end;
   background: rgba(0, 0, 0, 0.08);
 }
-.products-drawer {
-  width: 340px;
-  max-width: 86vw;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #fff;
-  border-left: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.06);
-}
-.drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  font-size: 13px;
-}
-.drawer-head-actions {
-  display: flex;
-  gap: 6px;
-}
-.memory-drawer {
-  width: 380px;
-}
-.memory-body {
-  flex: 1;
-  overflow: auto;
-  padding: 10px 12px 16px;
-}
-.memory-section h3 {
-  margin: 10px 0 6px;
-  font-size: 11.5px;
-  color: #6b7280;
-  font-weight: 600;
-}
-.memory-empty {
-  font-size: 11.5px;
-  color: #9ca3af;
-  padding: 6px 0;
-}
-.memory-item {
-  border: 1px solid rgba(0, 0, 0, 0.07);
-  border-radius: 8px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  background: #fff;
-}
-.memory-text {
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-.memory-meta {
-  margin-top: 4px;
-  font-size: 10.5px;
-  color: #9ca3af;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.memory-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 6px;
-}
-.memory-del {
-  margin-left: auto;
-}
 
-.drawer-foot {
-  padding: 8px 14px;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
-  font-size: 11px;
-  color: #9ca3af;
-}
 
 .chat {
   border-right: 1px solid var(--line);
@@ -3583,48 +3482,6 @@ button.ghost:disabled {
   letter-spacing: 0.04em;
   color: #9ca3af;
   border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-}
-.rail-list {
-  flex: 1;
-  overflow: auto;
-  padding: 6px;
-}
-.rail-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  text-align: left;
-  padding: 7px 9px;
-  border: 0;
-  border-left: 2px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-.rail-item:hover {
-  background: #f3f4f6;
-}
-.rail-item.active {
-  background: #fff7ed;
-  border-left-color: var(--brand);
-}
-.rail-name {
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rail-time {
-  font-size: 10px;
-  color: #9ca3af;
-}
-.rail-empty {
-  padding: 18px 10px;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: #9ca3af;
 }
 .rail-foot {
   flex: 0 0 30px;
@@ -4703,46 +4560,4 @@ button.ghost:disabled {
 }
 
 /* 状态栏 */
-.statusbar {
-  flex: 0 0 26px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  font-size: 10.5px;
-  color: var(--text-2);
-  border-top: 1px solid var(--line);
-  background: #fafafa;
-}
-.status-text {
-  max-width: 46%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dot {
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.dot.busy {
-  background: var(--brand);
-}
-.sep {
-  color: #d1d5db;
-}
-.spacer {
-  flex: 1;
-}
-.muted {
-  color: #9ca3af;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pathhint {
-  max-width: 30%;
-}
 </style>
