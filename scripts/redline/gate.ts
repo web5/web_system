@@ -28,8 +28,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml, YamlError } from "./lib/yaml-mini.ts";
 import type { YamlMap, YamlValue } from "./lib/yaml-mini.ts";
@@ -212,8 +212,72 @@ function buildObs(range: string): string {
 // ============================================================
 
 /**
+ * 判据比对用的**路径归一**（2026-12-10 R1 加固，堵 `..` 穿越绕过白名单）。
+ *
+ * 为什么必须有：下面 caseGlob 的 `*` 译成 `.*`（bash `case` 语义，`*` 跨 `/`），
+ * 于是路径 `apps/x/tests/e2e/cases/../../../src/y.js` 会**整体**命中白名单
+ * `apps/x/tests/e2e/cases/*.js` —— 白名单被 `..` 绕过，明文 `console.log`
+ * 照样 exit 0。这不是某条白名单写错，是 glob 语义 + 未归一的组合缺陷。
+ *
+ * 归一口径：绝对路径先转仓库根相对（TOP 由 `git rev-parse --show-toplevel` 给出，
+ * 且本进程已 `chdir(TOP)`），再 `posix.normalize` 压掉 `.`/`..`。
+ * 归一后上例变成 `apps/x/src/y.js`，不再命中 `cases/*.js` ⇒ 回到正常扫描并报错。
+ *
+ * 只用于**判据比对**，不用于 IO：读文件仍用调用方原始路径（`..`、绝对路径都能读，
+ * 换成归一后路径在其他 cwd 下反而可能读不到）。
+ */
+const normPathCache = new Map<string, string>();
+let topRealCache: string | null = null;
+function topReal(): string {
+  if (topRealCache !== null) return topRealCache;
+  try {
+    topRealCache = realpathSync(TOP).replace(/\\/g, "/");
+  } catch {
+    topRealCache = TOP.replace(/\\/g, "/");
+  }
+  return topRealCache;
+}
+
+function normMatchPath(file: string): string {
+  const cached = normPathCache.get(file);
+  if (cached !== undefined) return cached;
+  let p = file.replace(/\\/g, "/");
+  let real = "";
+  try {
+    real = realpathSync(p.startsWith("/") ? p : join(TOP, p)).replace(/\\/g, "/");
+  } catch {
+    real = "";
+  }
+  const top = topReal();
+  if (real !== "") {
+    if (real === top) p = "";
+    else if (real.startsWith(top + "/")) p = real.slice(top.length + 1);
+    else p = real;
+  } else {
+    for (const t of [TOP.replace(/\\/g, "/"), top]) {
+      if (p === t) { p = ""; break; }
+      if (p.startsWith(t + "/")) { p = p.slice(t.length + 1); break; }
+    }
+    if (p.startsWith("./")) p = p.slice(2);
+  }
+  const out = p === "" ? "" : posix.normalize(p);
+  normPathCache.set(file, out);
+  return out;
+}
+
+/**
  * bash `case` 的 glob：`*` 跨 `/`（与 gitignore / minimatch 都不同，必须自己实现），
  * `?` 单字符，`[...]` 字符类。
+ *
+ * ⚠️ `*` 跨 `/` 的**实际语义**（2026-12-10 rd-tester 盲审测清，写死在此免得后人误读）：
+ *   一条 `dir/*.js` 的白名单 = 「dir **子树任意深度**的 .js」，不是「dir 的直接子文件」。
+ *   实测 `cases/sub/deep.js`、`apps/ke/scripts/a/b/tool.js` 都被对应白名单豁免。
+ *   所以加白名单时要按「整棵子树」评估影响面；也正因如此，光靠路径字符串判据不足以
+ *   闭合所有绕过面（软链指向白名单外文件时路径串仍在白名单内，见残留风险 R-2）。
+ *
+ * 🔴 比对前一律先 normMatchPath：所有调用点传进来的 `s` 都是**路径**
+ * （R1 白名单 / scope include / match_path / R9 页面路径 …），归一在唯一的
+ * 匹配原语里做，新增调用方自动获得「`..` 穿越打不穿白名单」这个保护。
  */
 function caseGlob(pattern: string): RegExp {
   let re = "^";
@@ -240,7 +304,7 @@ function matchGlob(pattern: string, s: string): boolean {
     re = caseGlob(pattern);
     globCache.set(pattern, re);
   }
-  return re.test(s);
+  return re.test(normMatchPath(s));
 }
 
 function matchAnyGlob(patterns: string[], s: string): boolean {
@@ -845,7 +909,8 @@ function lineGatesFor(file: string, line: string, lineNo: string): void {
 // ⚠️ 本注释不要写成块注释：下面提到的 glob 里含「星号+斜杠」，会提前终止块注释。
 function triggerPathHit(t: YamlMap, file: string): boolean {
   const re = typeof t.match_re === "string" ? t.match_re : "";
-  if (re !== "") return cachedRe(re, "").test(file);
+  // 与 matchGlob 同一口径：路径判据一律看归一后的路径（`..` 穿越同样打不穿）
+  if (re !== "") return cachedRe(re, "").test(normMatchPath(file));
   const glob = typeof t.match_path === "string" ? t.match_path : "";
   if (glob !== "") return matchGlob(glob, file);
   return false;

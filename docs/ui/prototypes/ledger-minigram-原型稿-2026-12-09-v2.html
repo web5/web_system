@@ -1,0 +1,1780 @@
+<!DOCTYPE html>
+<!--
+  ═══════════════════════════════════════════════════════════════════════════
+  主从标注 / 本地原型重出说明（rd-product · 2026-12-09 · G0 原型凭证门第一阶段）
+  ───────────────────────────────────────────────────────────────────────────
+  · 主稿（产品意图真源 / ❄️只读不改）：
+      30-任务产物/2026-11-27-大橙子小程序语音记账功能设计/02-原型稿-语音记账-2026-11-27.html
+      1755 行 / md5 a0dad88f11274adabdd948e6419c0e01 / 14 屏 / data-anno D1–D8
+  · 本稿（kedou 宿主落地件 / 以旧稿重出）：以主稿为信息架构 + 交互真源，逐条落实 6 条 P0 拍板
+      C1 做语音主线（恢复旧稿语音 8 屏：S2 录音/S3 识别/S5 多笔/S7 没听清/S8 权限/S9 不可用/S11 隐私/S12 过期）
+      C2 宿主 kedou（科豆 AI）— 取代旧稿「大橙子」标题
+      C3 旧稿只读当意图真源、落地件另起（本稿即落地件，不改主稿）
+      C4 确认卡半屏抽屉（旧稿原生形态 drawer-mask + drawer）
+      D1 今日 12-09 新稿 ledger-minigram-原型稿-2026-12-09.html（md5 cee97846…）归档 _archive/ + 主从标注
+         —— 归档动作归属未定，本稿只列建议交 lead，不自行移动 / 删除原件
+      E1 以旧稿重出原型 + 重取 Proto:<sha> + Design: pass（本稿只出稿 + 机检自验，凭证由 lead 在独立质检 + 用户确认后取）
+  · 表 A 默认拍板：T1 半屏抽屉 / T2 删「本地临时文件自动重传」承诺改「重说·手输」/ T4 批量入口(S5) /
+      T5 data-anno（现盘 D1–D8 六类锚点，不臆造 D9/D10）/ T6 分类走字典(window.__LEDGER_CATS__) /
+      T7 不补 PATCH/DELETE / T8 3 批；S5 多笔屏保留（批量）。
+  · 措辞：本地原型重出 / 机检自验；不写「上线 / 发布 / 验收通过」。
+  · 零明文：全稿无任何真实凭据 / token；数据全为 mock。
+  · 机检：node ~/.workbuddy/skills/ux-prototype-designer/scripts/check-demo-panel.mjs <本稿>（交人前必跑）。
+  ═══════════════════════════════════════════════════════════════════════════
+-->
+<html lang="zh-CN" data-demo-role="user">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>科豆 AI(kedou) · 语音记账 交互原型（以旧稿重出）</title>
+<style>
+:root{
+  --brand:#F97316; --brand-txt:#C2410C; --brand-soft:#FFF7ED;
+  /* --brand-deep 是真机 app.wxss 里存在的 token，本稿**未消费**：入口圆钮用 --brand-txt(#C2410C)，
+     因为白字在 #E8620A 上只有 3.40:1、在 #C2410C 上是 5.18:1。保留定义只为「原型与真机 token 集一致」，
+     真机若坚持用 --brand-deep，须给钮上文字加粗 + 深色 text-shadow 才够读。 */
+  --brand-deep:#E8620A;
+  --brand-50:#FFF7ED; --brand-100:#FFEDD5; --brand-400:#FB923C; --red:#E5484D; --red-soft:#FDECEC;
+  --page-bg:#FBF7F2; --card:#FFFFFF; --t1:#1A1A1F; --t2:#5B6270; --t3:#8A90A0;
+  --line:rgba(20,30,60,.08); --danger:#C0392B; --warn:#8A5A12; --ok:#0F6E56;
+  --teal:#0B7A79; --r-card:16px; --r-chip:999px;
+  --s1:8px; --s2:16px; --s3:24px; --s4:32px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#EFEAE4;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--t1);
+  display:flex;gap:32px;padding:32px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+.phone{width:375px;height:780px;background:#fff;border-radius:40px;position:relative;overflow:hidden;
+  box-shadow:0 12px 40px rgba(20,30,60,.16);flex:0 0 auto;
+  /* translateZ(0) 是**定位地基**，不是性能优化，别删：
+     .voicebar-wrap 用 position:fixed 脱离 .screen 的滚动（见下方 .voicebar-wrap 注释）。而 fixed 默认锚
+     浏览器视口，整台手机会跟着视口走 —— 所以必须让 .phone 成为 fixed 的包含块。CSS 包含块规则里
+     transform / filter / will-change / perspective / contain 任一非 none 就能让该元素接管 fixed 子元素。
+     本文件 .stage / .screen 原本**都没有**这些属性（实测：整条祖先链 transform 全 none），所以不加这行
+     fixed 就等于锚到视口、圆钮会飞出手机框 118px。加这行后实测：圆心距手机框底 70px、水平中线 187.5px，
+     与改前的 absolute 几何逐像素一致；滚动位移 0。 */
+  transform:translateZ(0)}
+.notch{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:flex-end;justify-content:space-between;
+  padding:0 20px 6px;font-size:12px;color:var(--t1);z-index:40;background:#fff}
+.notch b{font-weight:500}
+.capsule{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:var(--r-chip);padding:2px 10px;height:24px;font-size:12px;color:var(--t2)}
+.stage{position:absolute;top:44px;left:0;right:0;bottom:0;overflow:hidden}
+.screen{position:absolute;inset:0;display:none;overflow-y:auto;background:var(--page-bg)}
+.screen.active{display:block}
+/* 录音态是「下半屏面板压在账本上」，账本要留在下面可见 ⇒ 这两条是配套的：
+   · #screen-ledger.behind：账本照常渲染，但**不加 .active**（全文件有断言按 .screen.active 判当前屏，
+     两个 .active 会让它取到 DOM 里靠前的 screen-ledger，把「现在在哪一屏」判错）；
+     加 z-index:0 是为了给它自成层叠上下文，把账本里 z-index:30 的入口 FAB 与 z-index:25 的 .scrim 一起关在底下，
+     别穿过录音面板。🔴 这条是**承重墙、不是可调的数值**：数字大小看不出它的作用（25 > 2 却被压住，靠的就是这层上下文）。
+     实测反证（临时删掉 z-index:0 后截图）：.vb-mic 刺穿深色面板、白色渐隐带糊上面板下沿；恢复后两处同时消失。
+   · #screen-record：底色要透（默认 .screen 是 --page-bg 实底），否则下面的账本还是看不见。 */
+#screen-ledger.behind{display:block;z-index:0}
+#screen-record{background:transparent}
+.navbar{position:sticky;top:0;z-index:20;height:48px;display:flex;align-items:center;padding:0 12px;background:#fff;border-bottom:1px solid var(--line)}
+.navbar .back{width:32px;height:32px;display:grid;place-items:center;color:var(--t1);font-size:18px}
+.navbar .ttl{flex:1;text-align:center;font-size:16px;font-weight:500;margin-right:32px}
+.body{padding:16px 16px 176px}
+.hero{background:#fff;border-radius:var(--r-card);padding:20px;border:1px solid var(--line)}
+.hero .row{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.hero .lbl{font-size:13px;color:var(--t2)}
+/* B2（2026-11-30 拍板）：MVP 账目量小，**不做月份切换** ⇒ 卡面只留当期「11月」。
+   原来并排放「11月 | 10月」而 10月 点不动，等于制造假入口：用户点一下没反应，会怀疑整个原型是死的。
+   保留 .month-switch / .on 这套样式不动（视觉与改前逐像素一致），只是不再渲染第二个月份。
+   ⚠ 本段没有 cursor:pointer，本就不承诺可点；以后要真做切换再连同 cursor 一起加。 */
+.month-switch{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--t2)}
+.month-switch span{padding:2px 8px;border-radius:var(--r-chip)}
+.month-switch .on{background:var(--brand-soft);color:var(--brand-txt)}
+.amt{font-size:30px;font-weight:500;letter-spacing:-.5px}
+.amt small{font-size:16px;font-weight:400;margin-right:2px}
+.dual{display:flex;gap:24px}
+.dual .k{font-size:12px;color:var(--t3);margin-bottom:2px}
+.dual .v{font-size:17px;font-weight:500}
+.income .v{color:var(--ok)}
+.day{margin-top:var(--s3)}
+.day-h{display:flex;justify-content:space-between;font-size:12px;color:var(--t3);padding:0 4px 8px}
+.day-h b{color:var(--t2);font-weight:500}
+.item{display:flex;align-items:center;gap:12px;background:#fff;padding:14px 14px;border-radius:12px;margin-bottom:8px;border:1px solid var(--line)}
+.item .ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font-size:15px;background:var(--brand-soft);color:var(--brand-txt);flex:0 0 auto}
+.item .tx{flex:1;min-width:0}
+.item .tx b{font-size:14px;font-weight:500;display:block}
+.item .tx span{font-size:12px;color:var(--t3)}
+.item .money{font-size:15px;font-weight:500;white-space:nowrap}
+.item .money.plus{color:var(--ok)}
+.item.flash{outline:2px solid var(--brand);outline-offset:-2px;background:var(--brand-soft)}
+.swipe-hint{font-size:11px;color:var(--t3);text-align:right;padding:2px 6px 0}
+/* 渐隐带要钉在屏底：必须 fixed 才不随列表滚走；包含块是 .phone 的 transform（见文件顶部 .phone 注释）而非视口 ⇒ bottom:0 与 FAB 定位基准同线。
+   与上方 .body 底 padding 176px **配套**：带子固定后恒占屏底 168px，留 120px 时最后一行距屏底仅 120px、陷在 0.86~1.0 浓雾区 48px 处被糊；168 + 8px 余量 = 176。只改一条各自失效。
+   🔴 这里的 z-index:25 是**层叠上下文内**的 25，不是全局 25：.scrim 的祖先 #screen-ledger.behind 带 z-index:0，
+      整条带子被关在 level 0 里 ⇒ 录音态仍稳稳压在 .rec-dim(1) / .rec-stage(2) **底下**（否则这片白色雾会把深色
+      面板糊掉）。所以 .behind 的 z-index:0 一旦删掉，带子和 FAB 会一起穿过面板 —— 实测反证见 .behind 注释。 */
+.scrim{position:fixed;left:0;right:0;bottom:0;height:168px;pointer-events:none;z-index:25;background:linear-gradient(180deg,rgba(251,247,242,0),rgba(251,247,242,.86) 46%,rgba(251,247,242,.98) 72%,rgba(251,247,242,1))}
+/* ── 语音入口 · B 案：居中圆钮（FAB）── 2026-11-27 产品拍板「入口形态，选B · 右下圆钮（FAB）
+   但是按钮放中间吧」⇒ 本稿入口由满宽底条（A 案）改为 **58×58 水平居中圆钮**。
+   几何（数值即实现依据，别手改）：
+     · FAB 58×58 圆、left:50% + translateX(-50%)、bottom = 41px + safe-area。
+     · 为什么是 41 而不是随手给：录音态麦克风 .mic-btn 是 72×72、bottom:34px ⇒ 圆心距屏底 34+36 = 70px；
+       FAB 58 高、bottom:41 ⇒ 圆心距屏底 41+29 = 70px。两圆心重合 ⇒ 按下 FAB 进录音态时**钮不跳位**。
+     · 为什么是 fixed（2026-11-27 修）：原来写的是 absolute，落在 .screen **内部**；而 .screen 自己就是
+       滚动容器（overflow-y:auto），所以列表一滚、FAB 跟着走 —— 实测滚到底上移 154px、压住「房租」48px、
+       「水费」2px。会跟着滚走的悬浮按钮不成立为 FAB，故改 fixed。
+       ⚠ fixed 默认锚浏览器视口，必须靠祖先 transform 把它拴回手机框 —— 已在 .phone 上加
+       translateZ(0)（见文件顶部 .phone 注释）。**这两个改动是配套的，删一个就退化成「钮飞到视口底部」。**
+       实测（改后）：滚动位移 0.00px；圆心距手机框底 70px、水平中线 187.5px，与改前逐像素一致。
+     · 不与 tabBar 争位（已查证，非推断）：apps/kedou-ai-minigram/app.json 的 tabBar.list 只有 2 项
+       （发现 / 我的），账本视图不在 tabBar 内、页面底部本来就没有 tabBar。
+   三态（data-voice-state）语义不许丢 —— 这是设计决策，不是纯机械改：
+     · on    = 橙色 FAB，按住即进录音；
+     · off   = 置灰（#B9C0CC，沿用原值）+ 点开 FAB 正上方小浮层（原 .vb-hint 提示 + .vb-manual 手动记）；
+     · guest = 置灰 + 点开小浮层（提示 + 去登录）。
+   置灰仍是「提前置灰、不是按了才报错」（V5）；但 off 态不再用 pointer-events:none 挡死点击 ——
+   那样浮层永远点不开，等于把「手动记」这条兜底入口删了。 */
+.voicebar-wrap{position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(41px + env(safe-area-inset-bottom,0px));z-index:30;
+  display:flex;flex-direction:column;align-items:center;gap:8px}
+.voicebar{width:58px;height:58px;border-radius:50%;background:var(--brand-txt);color:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  font-size:10.5px;font-weight:500;letter-spacing:.3px;cursor:pointer;user-select:none;-webkit-user-select:none;
+  -webkit-tap-highlight-color:transparent;box-shadow:0 6px 18px rgba(194,65,12,.30);
+  transition:transform .08s ease,background .12s,box-shadow .12s}
+.voicebar:active{transform:scale(.95)}
+.vb-mic{width:15px;height:15px;border:2px solid currentColor;border-radius:50%;position:relative;flex:0 0 auto}
+.vb-mic::after{content:"";position:absolute;left:50%;top:100%;width:2px;height:5px;background:currentColor;transform:translateX(-50%)}
+/* off / guest 的小浮层：默认不显示，点 FAB 才浮出来（.voicebar-wrap.pop-on）。
+   浮在 FAB 正上方（flex column 顺序 = 浮层在上、圆钮在下），不遮挡列表 —— 因为它是浮层不是常驻条。 */
+.vb-pop{display:none;flex-direction:column;align-items:stretch;gap:6px;width:186px;background:#fff;
+  border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:0 8px 22px rgba(20,30,60,.16)}
+.voicebar-wrap.pop-on .vb-pop{display:flex}
+.vb-manual{display:none;height:34px;padding:0 14px;border-radius:var(--r-chip);background:var(--brand-soft);
+  border:1px solid var(--brand);color:var(--brand-txt);font-size:13px;font-weight:500;
+  align-items:center;justify-content:center;cursor:pointer}
+.vb-hint{display:none;font-size:12px;color:var(--t2);text-align:center;line-height:1.5}
+.vb-lbl-guest{display:none}
+.add-btn{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--brand-txt);font-size:20px;border:1px solid var(--line);background:#fff;margin-left:auto}
+.hint{font-size:12px;color:var(--t3);line-height:1.6;padding:8px 4px}
+.empty-wrap{padding:48px 24px;text-align:center}
+.empty-wrap .big{font-size:15px;font-weight:500;margin-bottom:8px}
+.empty-wrap .sub{font-size:13px;color:var(--t2);line-height:1.7;margin-bottom:20px}
+.sample{border:1px dashed var(--brand);background:var(--brand-soft);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--brand-txt);display:inline-block}
+.sk{background:#E7ECF5;border-radius:8px;height:14px;margin-bottom:10px}
+.sk.w60{width:60%}.sk.w40{width:40%}.sk.w80{width:80%}
+.card-white{background:#fff;border-radius:var(--r-card);border:1px solid var(--line);padding:20px;margin-bottom:12px}
+.err-ico{width:44px;height:44px;border-radius:50%;background:#FBE9E7;color:var(--danger);display:grid;place-items:center;font-size:20px;margin:0 auto 12px}
+.btn{height:48px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:500;width:100%;border:none}
+.btn.primary{background:var(--brand-txt);color:#fff}
+.btn.ghost{background:#fff;border:1px solid var(--line);color:var(--t1)}
+.btn.small{height:36px;font-size:13px;width:auto;padding:0 16px;border-radius:8px}
+.btn[disabled]{opacity:.45}
+.login-wall{padding:56px 24px;text-align:center}
+.login-wall .t{font-size:15px;font-weight:500;margin:16px 0 8px}
+.login-wall .d{font-size:13px;color:var(--t2);line-height:1.7;margin-bottom:24px}
+.priv-t{font-size:17px;font-weight:500;line-height:1.5;color:var(--t1)}
+.priv-list{margin-top:14px}
+.priv-item{font-size:14px;color:var(--t1);line-height:1.7;padding:11px 0;border-top:1px solid var(--line)}
+.priv-item:first-child{border-top:none;padding-top:2px}
+.priv-item b{color:var(--brand-txt);font-weight:500;margin-right:6px}
+/* ── 录音态：下半屏面板（2026-11-27 拍板「语音录入的时候，不用整个界面都遮挡，半屏就好了吧？」）──
+   本文件原来整屏是 .rec-stage{inset:0;background:#0E1526}（不透明实底、盖满），现改为两层：
+     · .rec-dim   = 整屏轻压暗 + **真拦点击**（录音中不能误触账本），本身不画内容；
+     · .rec-stage = 下半屏面板（原全屏舞台缩到 50%），操作区（弧带 / 状态文字 / 麦克风圆钮）全在面板内。
+   🔴 两层必须分开：弧带中性底是半透明，若靠父层整屏暗幕提供底色，面板高度一改合成链就断，
+      对比度无法从像素反推（上一轮就是漏算一层 42% scrim 把 10.75 报错的）。面板自带实色底后，
+      弧带对比只依赖面板色，与屏高、与底下账本内容都无关。
+   面板高度 = 50%。⚠ 50% 的包含块是 .stage（top:44px ⇒ 高 = 屏高 − 44），不是手机外框：
+   屏高 780 ⇒ 736，面板实高 368px。旧注释此处写「780px 屏 ⇒ 390px」，按外框算的、与实测差 22px，已按实测更正。
+   下界由几何定死：弧带顶 = 麦克风圆心距屏底 70 + 外半径 132 = 距屏底 202px，面板必须高于它。
+   实测 368px 时弧带顶距面板上沿 368 − 202 = 166px，正好放得下「正在听…」+ 波形 + 提示。
+   🟡 但 50% 随屏高**线性缩**，短屏会掉到 368 以下、文案压到彼此身上（屏高 667 ⇒ 面板 311.5，实测三处重叠：
+      rec-s×rec-notice 高 9.69 / wave×rec-tip 高 17 / wave×rec-notice 高 3.5）。故追加 min-height:368px 兜底 ——
+      368 就是 736 档的实测值，在 780 / 844 档是**零改动**（面板 368 / 400 均 ≥ 368，弧带与麦克风一动不动）；
+      换成 380 之类会把 780 档面板顶到 380、弧带与麦克风整体上移 12px，52 条断言里的 412 / 674 / 780 全红。
+      ✗ 不是 min(50%, 368px)：那是「取小」，短屏上把面板压得更矮，方向反了。
+   🔴 368 必须跟着 env() 一起长（2026-11-28 00:2x 修，真机安全区才会触发）：
+      四处 bottom 都补了 env() ⇒ 有安全区时它们整体上移 34px，但 min-height 是**固定 368** ⇒
+      内容上移、面板不长，文字撞进波形。实测 inset=34 时 wave×rec-notice 由 −8.81 翻成 **+19.19**（盖住 19px），
+      780 / 812 / 667 / 640 四档全中；844 因面板实高 400 > 368 恰好躲过。
+      改成 calc(368px + env(…,0px)) 后：inset=0 时逐值还原 368（十档零改动），inset=34 时面板长到 402、
+      五档重叠全部回到 −8.81（与 inset=0 同值）。headless env 恒 0 ⇒ 这条**只在真机 / CDP 覆盖下可见**。 */
+.rec-dim{position:absolute;inset:0;background:rgba(26,26,31,.14);z-index:1}
+.rec-stage{position:absolute;left:0;right:0;bottom:0;height:50%;min-height:calc(368px + env(safe-area-inset-bottom,0px));background:rgba(14,21,38,.92);
+  border-radius:20px 20px 0 0;backdrop-filter:blur(6px);
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  padding:12px 20px 0;color:#fff;z-index:2}
+/* 🔴 面板必须自己吃掉弧带的溢出（2026-11-27 半屏改造带出来的缺陷修复）。
+   溢出源头是下方 .arc-svg 的 bottom:-74px —— 那是既有设计，弧心要靠它才落在「距屏底 70px」= 麦克风圆心，
+   动它（或动 viewBox / 两条 path）会直接破弧带与按钮的同心几何，所以溢出只能就地裁、不能靠改 svg 消。
+   .rec-stage 是 absolute+height:50%，弧带的溢出逃出面板后进了祖先滚动容器 #screen-record 的
+   scrollable overflow ⇒ 该屏 scrollHeight 比 clientHeight 多 74px，录音态能被滚走 74px（面板顶 412→338、
+   麦克风 674→600、.rec-dim 底 780→706），手机最下面 74px 露出账本。
+   为什么裁在 .rec-stage 而不是给它父层 #screen-record 加 overflow:hidden：后者按规范只裁「画到框外」的像素，
+   滚动位移已经发生在 #screen-record 自己的滚动盒内、且 .rec-stage 是 absolute 定位子元素，实测面板仍被推到 338
+   （无效）。裁在 .rec-stage 上是把溢出的来源就地剪掉，父容器的可滚范围随之归零，面板在任何 scrollTop 下都不动。 */
+#screen-record .rec-stage{overflow:hidden}
+.wave{display:flex;align-items:center;gap:4px;height:32px;margin-bottom:0}
+.wave i{display:block;width:4px;height:16px;min-height:12px;border-radius:2px;background:var(--brand);animation:wv 1.1s infinite ease-in-out;animation-fill-mode:both}
+@keyframes wv{0%,100%{height:10px}50%{height:32px}}
+/* 面板内文案：舞台从「整屏居中」改为「下半屏顶部起排」后，这几段间距必须收紧，
+   否则「正在听… / 波形」会撞到下方 .rec-notice（距面板底 238px ⇒ 距面板上沿 390−238 = 152px）。
+   实测（见回执）：收紧后波形底距 .rec-notice 顶仍有正余量。 */
+.rec-t{font-size:22px;font-weight:500;letter-spacing:1px;margin-bottom:4px}
+.rec-s{font-size:13px;color:rgba(255,255,255,.6);margin-bottom:6px}
+.rec-hit{display:flex;flex-direction:column;align-items:center;cursor:pointer}
+/* 🔴 面板内「距屏底」不变式（2026-11-27 真机安全区适配）：下面 4 个 bottom 值**共用同一条安全区基线**
+   （与账本屏入口 FAB .voicebar-wrap 是同一条），必须同时带 env(safe-area-inset-bottom) 或同时不带：
+     .mic-btn    bottom: 34px  → 麦克风圆心距屏底 34 + 36 = 70
+     .arc-svg    bottom: -74px → 弧心距屏底 144 − 74 = 70，与上一条**同心**全靠这个 −74
+     .rec-tip    bottom: 212px → 提示文字距屏底 212（弧带外沿顶 202 之上 10px）
+     .rec-notice bottom: 238px → 两行小字距屏底 238（弧带外沿顶之上 36px）
+   只给 .mic-btn 补 env() 会让按钮上移而弧带不动 ⇒ **脱同心**，比不补更糟；只给弧带补则弧带穿进按钮。
+   故四处一律 calc(<原值> + env(safe-area-inset-bottom,0px))。
+   验收判据：headless 下 env() 退化为 0，calc() 必须算出与原值逐值相等的 34px / −74px / 212px / 238px
+   （实测 getComputedStyle 确为 34px / -74px / 212px / 238px，且弧心与圆心仍同为距屏底 70）。 */
+.rec-tip{position:absolute;bottom:calc(212px + env(safe-area-inset-bottom,0px));font-size:12px;color:rgba(255,255,255,.45)}
+/* ── S2 录音态：底部圆形按住按钮 + 正上方 180° 弧带 ──
+   （2026-11-27 第二次改版：旧的横条式手势区整体替换为「圆弧两半」，即微信语音输入那种形态）
+   几何（前端照做，数值即实现依据）：麦克风按钮直径 72px、水平居中、距屏底 34px；
+   弧带与按钮**同心**（圆心 = 按钮圆心，距屏底 70px），180° 半圆，环带厚度 44px，
+   中心线半径 110px → 内半径 88px / 外半径 132px；以过圆心的垂直线切成左右两半：
+   左半弧（180°→90°）文案「取消」，右半弧（90°→0°）文案「接受」。
+   三态：中性 = 两半都是中性灰、环内中央显示「录音中 00:0X」；
+        dx ≤ -56 = 左半弧高亮（红/警示色）+ 以弧心放大、中央换「松手取消」；
+        dx ≥ +56 = 右半弧高亮（品牌橙 `--brand:#F97316`）+ 以弧心放大、中央换「松手结束」。
+   手势：按住按钮 → 横移 → 往左松手 = 取消；往右松手 = 结束并接受；
+   **中性松手（不移动）同样等于结束并接受** —— 微信「松手即发送」的心智、也是最高频意图，
+   不许让中性松手变成「什么都不发生」。左右滑只是「改主意」的显式路径。
+   历史（旧说法只在这一处保留，便于对照源码）：老形态是「松开 结束 · 上滑 取消」，取自
+   apps/kedou-ai-minigram/services/asr.ts cancelAsr() 的注释「取消本次录音（上滑取消 / 页面卸载 / 系统打断）」。
+   2026-11-27 拍板改为左右双向：弧带左右各有明确目标半弧，取消 / 接受都是看得见的显式动作；
+   手指往上离开屏幕则「滑出去就没语义」。✕ 取消 保留在顶部做兜底（只取消这一句、不落账）。
+   阈值：真机建议右滑阈值小于左滑（右 +32px / 左 −56px），因为右手单手持机时拇指向右滑会被屏幕右边缘截断；
+   原型演示统一 56px（判定在 JS 的 barSetDx / recSlideEnd，本文件不实现不对称阈值）。
+   实现：内联 SVG 两条**弧 path**（#arcL 左半 / #arcR 右半），各是一条闭合的环形扇区 d，
+   靠 .active class 切填充色与放大；**不用 CSS 圆锥渐变铺扇形**（截图会出锯齿，也没法单独给半弧加 class 做高亮）。 */
+.arc-wrap{position:absolute;inset:0;pointer-events:none;z-index:2}
+/* 288 = 外半径 132 × 2 + 24 余量；viewBox 1:1 映射像素，弧心 (144,144)。
+   bottom:-74 让弧心距屏底 144-74 = 70px = 按钮圆心高度 —— 弧带与按钮严格同心。 */
+.arc-svg{position:absolute;left:50%;bottom:calc(-74px + env(safe-area-inset-bottom,0px));width:288px;height:288px;margin-left:-144px;
+  pointer-events:none;overflow:visible}
+.arc-band{fill:rgba(255,255,255,.10);stroke:rgba(255,255,255,.18);stroke-width:1;
+  transform-box:view-box;transform-origin:144px 144px;transition:fill .12s,stroke .12s,transform .1s}
+.arc-band.active{transform:scale(1.06)}   /* 放大以弧心 (144,144) 为原点：半径 110 → 116.6，仍同心 */
+#arcL.active{fill:var(--red);stroke:rgba(255,255,255,.42)}   /* willCancel：左半弧 取消红（真机 --red #E5484D） */
+#arcR.active{fill:var(--brand);stroke:rgba(255,255,255,.42)}  /* willAccept：右半弧 品牌橙（真机 --brand #F97316） */
+.arc-lbl{fill:rgba(255,255,255,.76);font-size:14px;font-weight:500;letter-spacing:1px;text-anchor:middle}
+/* 🔴 激活态标签必须改深色：白字在 #F97316 上只有 2.80:1、在 #E5484D 上 3.91:1，均低于 WCAG AA 4.5:1。
+   改深褐 #4A2003（on 橙）/ #2B0406（on 红）后达标，且不改变 token 本身。
+   中性态标签保持 76% 白字 —— 注意它压在**弧带上**，而弧带是 rgba(255,255,255,.10) 叠在 #0E1526 上
+   ⇒ 实际底色是 #262C3C，不是 #0E1526。按**渲染像素**实测（截图像素取样，非读声明正算）：
+     中性 76% 白 on #262C3C = 8.68:1（文字像素 #CBCCD0）；左激活 #2B0406 on #E5484D = 4.78:1；
+     右激活 #4A2003 on #F97316 = 5.00:1 —— 三处均过 AA。
+   ⚠️ 本行原写「复算 10.75:1（纯白 18.20:1）」，那是「对 #0E1526 裸底」的正着算，漏了 .arc-band 的
+   10% 白覆盖层；已按实测 8.68:1 更正（数值仍是 AA 通过，但错的数不许留）。
+   ⚠️ 这两条必须排在上面 .arc-lbl 之后，否则被 .arc-lbl 的 fill 覆盖掉（本文件曾因此写了无效规则）。 */
+#arcWrap[data-drag="cancel"] .arc-lbl.l{fill:#2B0406;font-weight:700}
+#arcWrap[data-drag="accept"] .arc-lbl.r{fill:#4A2003;font-weight:700}
+/* 环内中央文案：中性显示计时「录音中 00:0X」，滑到左右两态换成「松手取消 / 松手结束」 */
+.arc-hub{position:absolute;left:50%;bottom:114px;width:96px;margin-left:-48px;text-align:center;
+  font-size:11px;line-height:13px;letter-spacing:.3px;color:rgba(255,255,255,.82);pointer-events:none;z-index:4}
+.arc-hub .st{display:none}
+#arcWrap[data-drag="cancel"] .arc-hub .ck,#arcWrap[data-drag="accept"] .arc-hub .ck{display:none}
+#arcWrap[data-drag="cancel"] .arc-hub .st,#arcWrap[data-drag="accept"] .arc-hub .st{display:block}
+#arcWrap[data-drag="cancel"] .arc-hub{color:#FF9A9E}
+#arcWrap[data-drag="accept"] .arc-hub{color:#FFC08A}
+/* 底部圆形麦克风按钮：直径 72px、水平居中、距屏底 34px；按住期间保持按下态（略下沉 + 微缩） */
+.mic-btn{position:absolute;left:50%;bottom:calc(34px + env(safe-area-inset-bottom,0px));width:72px;height:72px;margin-left:-36px;border-radius:50%;
+  background:rgba(249,115,22,.20);border:2px solid var(--brand);display:grid;place-items:center;
+  color:#fff;cursor:pointer;pointer-events:auto;z-index:3;user-select:none;-webkit-user-select:none;
+  -webkit-tap-highlight-color:transparent;box-shadow:0 6px 20px rgba(249,115,22,.26);
+  transition:transform .08s ease,background .12s,border-color .12s}
+.mic-btn .mic-ico{width:26px;height:26px;display:block}   /* 独立麦克风图标：.vb-mic 放大后只剩一个圆圈，读不出话筒 */
+.mic-btn:active{transform:translateY(2px) scale(.96);background:rgba(249,115,22,.34)}
+#arcWrap[data-drag="cancel"] .mic-btn{border-color:var(--red);background:rgba(229,72,77,.32);box-shadow:0 6px 20px rgba(229,72,77,.34)}
+#arcWrap[data-drag="accept"] .mic-btn{border-color:var(--brand);background:rgba(249,115,22,.36);box-shadow:0 6px 20px rgba(249,115,22,.34)}
+.rec-bar b{font-weight:500}
+/* 弧带顶到距屏底 202px（= 按钮圆心 70 + 外半径 132），按钮上方那两行小字整体上移 44px，
+   否则会和半圆环压在一起、截图糊成一团。 */
+.rec-notice{position:absolute;left:0;right:0;bottom:calc(238px + env(safe-area-inset-bottom,0px));text-align:center;font-size:12px;color:rgba(255,255,255,.62);line-height:1.6;padding:0 20px}
+.rec-notice u{text-decoration:none;border-bottom:1px solid rgba(255,255,255,.45);cursor:pointer;color:rgba(255,255,255,.8)}
+.drawer-mask{position:absolute;inset:0;background:rgba(14,21,38,.42);display:none;z-index:50}
+.drawer-mask.on{display:block}
+.drawer{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:20px 20px 0 0;padding:12px 16px 24px;max-height:88%;overflow-y:auto}
+.handle{width:36px;height:4px;border-radius:2px;background:#DDE3EE;margin:0 auto 14px}
+.raw{font-size:12px;color:var(--t3);line-height:1.6;margin-bottom:14px;background:var(--page-bg);border-radius:8px;padding:8px 10px}
+.raw b{color:var(--t2);font-weight:400}
+.amount-in{display:flex;align-items:center;justify-content:center;gap:4px;padding:8px 0 4px}
+.amount-in .cur{font-size:24px;color:var(--t2)}
+.amount-in .num{font-size:44px;font-weight:500;letter-spacing:-1px}
+.amount-in .num.focus{box-shadow:0 2px 0 var(--brand)}
+.seg{display:flex;background:var(--page-bg);border-radius:10px;padding:3px;margin:0 auto 16px;width:180px}
+.seg div{flex:1;text-align:center;font-size:13px;padding:7px 0;border-radius:8px;color:var(--t2)}
+.seg div.on{background:#fff;color:var(--t1);font-weight:500;box-shadow:0 1px 3px rgba(20,30,60,.08)}
+.field{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line);font-size:14px}
+.field .v{color:var(--t2)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.chip{padding:8px 14px;border-radius:var(--r-chip);background:var(--page-bg);font-size:13px;color:var(--t2);border:1px solid transparent}
+.chip.on{background:var(--brand-soft);color:var(--brand-txt);border-color:var(--brand);font-weight:500}
+.fold-line{display:flex;align-items:center;gap:8px;font-size:14px;padding:10px 0;border-top:1px solid var(--line)}
+.fold-line .tag{background:var(--brand-soft);color:var(--brand-txt);padding:3px 10px;border-radius:var(--r-chip);font-size:13px}
+.fold-line .chg{color:var(--teal);font-size:13px;margin-left:auto}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:var(--r-chip);background:#FFF3E0;color:var(--warn);margin-left:6px}
+.actions{display:flex;gap:8px;margin-top:16px}
+.actions .btn{flex:1}
+/* A（2026-11-30 拍板）：多笔屏主按钮**吸底**。改前实测「按钮底边 779.13 / 屏高 736」⇒ 43.13px 掉在首屏外，
+   要滚一下才点得到「全部记上」，而这一屏的全部动作就是按它。
+   🔴 实现刻意**不用 position:sticky**，改成「屏 = flex 竖列 / .body 是唯一滚动区 / .actions 是滚动区外的固定项」：
+     sticky 的语义是「元素仍留在文档流里，但被钉在滚动口底边」⇒ 它**必然盖住视口最底部那一条**。
+     实测改前那条带上正好是「想改金额请重说一句」（687.94–715.13）；一旦吸底，这条提示在首屏会被按钮整条吃掉，
+     而「3 处提示本轮不许动」⇒ 不能为了按钮把提示做成被遮挡。flex 结构里按钮与滚动区**不重叠**，谈不上压住谁。
+   ⚠ `.mcard` 的高度 / 字号 / padding 一律没动（那条被判区域，省 24px 改它性价比最差）：
+     卡高改前改后都是 49px，间距仍 8px，6 张仍 6 张、第 6 张仍标「未记」。
+   env(safe-area-inset-bottom) 按本文件自己的规矩带（见 .rec-stage 段：凡贴底的东西都必须跟安全区一起走）。 */
+#screen-multi.active{display:flex;flex-direction:column;overflow:hidden}
+/* 🔴 这条不是风格问题，是实测红过的：flex 项默认 flex-shrink:1，内容超高时**导航条会被压缩**
+   （48 → 41.55px，实测），吸底反而把标题栏挤变形。⇒ 上下两端固定、只让中间滚。 */
+#screen-multi .navbar{flex:0 0 auto}
+#screen-multi .body{flex:1 1 auto;min-height:0;overflow-y:auto}
+#screen-multi .actions{flex:0 0 auto;margin-top:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));
+  background:var(--page-bg);box-shadow:0 -8px 14px -10px rgba(20,30,60,.28)}
+/* 硬约束②：列表必须留 padding-bottom。本结构里吸底条在滚动区外、物理上压不到卡，
+   这 24px 是双保险 —— 万一以后有人把按钮改回叠在滚动区里，它保证最后一张卡 / 合计行能滚出按钮的覆盖带。 */
+#multiList{padding-bottom:24px}
+.multi-h{font-size:13px;color:var(--t2);margin-bottom:10px}
+.mcard{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;position:relative}
+.mcard .top{display:flex;align-items:baseline;justify-content:space-between;padding-right:56px}
+.mcard .a{font-size:20px;font-weight:500}
+.mcard .c{font-size:13px;color:var(--t2)}
+.mcard .del{position:absolute;right:10px;top:10px;font-size:12px;color:var(--t3);padding:4px 6px;border-radius:6px;background:var(--page-bg)}
+/* C（2026-11-30 拍板 · 20 号方案 C）：超过 5 笔上限、没有记的那部分 —— 一行说明，**不是一张卡**。
+   刻意不给 border / border-radius / 背景：卡片 = 会记的账，这一行 = 没记的话，两者视觉上必须不同类，
+   否则用户会去点它（2026-11-30 走查 M2）。
+   也不给金额 / 名称：那个数不在记账链路里，显示出来会让用户拿它去对照真实账（20 号 §7 原则二）。
+   ⚠ B（9307）那两条 .mcard[data-skipped] 规则随影子卡一起删除 —— 第 6 笔不再是 .mcard。 */
+.skiprow{display:flex;align-items:baseline;cursor:default;
+  padding:10px 2px 10px 0;margin:-2px 0 8px;border-top:1px solid var(--line)}
+.skiprow .sk-t{font-size:13px;color:var(--t2)}
+.skiprow .sk-t b{font-weight:600;color:var(--t1)}
+.form-row{margin-bottom:16px}
+.form-row label{display:block;font-size:12px;color:var(--t3);margin-bottom:6px}
+.form-row .input{height:44px;border:1px solid var(--line);border-radius:10px;display:flex;align-items:center;padding:0 12px;font-size:15px;background:#fff}
+.form-row .input.err{border-color:var(--danger)}
+/* B4：金额为 0/空 时数字闪一下焦点线 —— 与确认卡 `.amount-in .num.focus`（box-shadow:0 2px 0 var(--brand)）
+   **同一条观感**，不新增设计语言。单独起名 .blink 而不是复用 .focus：.num.focus 选择器带 .num，
+   直接复用会连带把 44px 字号的规则套到手输框上。900ms 后由 JS 摘掉 ⇒ 只有一次，不做常驻高亮。 */
+.form-row .input.blink{box-shadow:0 2px 0 var(--brand)}
+.form-row .msg{font-size:12px;color:var(--danger);margin-top:6px}
+.anno-only{display:none}
+[data-demo-anno="on"] .anno-only{display:block}
+[data-demo-anno="on"] [data-anno]{outline:1px dashed var(--brand);outline-offset:2px;position:relative}
+[data-demo-anno="on"] [data-anno]::after{content:attr(data-anno);position:absolute;top:-11px;left:-2px;font-size:10px;padding:0 5px;background:var(--brand-txt);color:#fff;border-radius:4px;z-index:60}
+.toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:rgba(14,21,38,.86);color:#fff;font-size:13px;
+  padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:70;max-width:280px;text-align:center}
+.toast.on{opacity:1}
+.only-loading,.only-empty,.only-error,.only-forbidden{display:none}
+[data-demo-state]:not([data-demo-state="normal"]) .only-normal{display:none}
+[data-demo-state="loading"] .only-loading{display:block}
+[data-demo-state="empty"] .only-empty{display:block}
+[data-demo-state="error"] .only-error{display:block}
+[data-demo-state="forbidden"] .only-forbidden{display:block}
+/* 入口改成悬浮 FAB 后，「隐藏入口」只能藏整个 wrap（藏 .voicebar 会留下一个空浮层容器）。
+   loading / error 不给入口（那两态的主出口是重试）；forbidden（未登录）不再隐藏 ——
+   guest 态要留一个置灰 FAB，点击才谈得上「引导登录」、「手动记」也才够得着。 */
+[data-demo-state="loading"] .voicebar-wrap,[data-demo-state="error"] .voicebar-wrap{display:none}
+
+/* ── 屏内子态：S7 没听清 / 网络失败（V11）、S8 权限三因分流（权限恢复即续） ── */
+.only-unclear,.only-offline,.only-scope,.only-scope-ok,.only-system{display:none}
+[data-demo-state="unclear"] .only-unclear{display:block}
+[data-demo-state="offline"] .only-offline{display:block}
+[data-demo-state="scope"] .only-scope{display:block}
+[data-demo-state="scope-ok"] .only-scope-ok{display:block}
+[data-demo-state="system"] .only-system{display:block}
+
+/* 状态隔离（X5 / X7）：祖先 display:none 时按钮自身的 computed display 仍是 flex，
+   量出来 0×0 但 Tab / 读屏仍会列出它。不在本态的分支里的按钮显式 display:none，只留本态控件。
+   S7（没听清 / 网络断）同屏两态，任一时刻只应剩该态那两个按钮。 */
+#screen-auth:not([data-demo-state="scope"]) .only-scope .btn{display:none}
+#screen-auth:not([data-demo-state="scope-ok"]) .only-scope-ok .btn{display:none}
+#screen-fail:not([data-demo-state="unclear"]) .only-unclear .btn{display:none}
+#screen-fail:not([data-demo-state="offline"]) .only-offline .btn{display:none}
+
+/* ── 语音入口三态（V5：不可用时提前置灰，不是按了才报错） ──
+   off / guest 都是「置灰 + 点开小浮层」。⚠ 不再用 pointer-events:none 挡死圆钮：
+   那样浮层永远点不开，等于把「手动记」这条兜底入口删了（浮层里就是它）。 */
+.voicebar-wrap[data-voice-state="off"] .voicebar{background:#B9C0CC;box-shadow:0 6px 18px rgba(20,30,60,.14)}
+.voicebar-wrap[data-voice-state="off"] .vb-manual{display:flex}
+.voicebar-wrap[data-voice-state="off"] .vb-hint{display:block}
+.voicebar-wrap[data-voice-state="guest"] .voicebar{background:#B9C0CC;box-shadow:0 6px 18px rgba(20,30,60,.14)}
+.voicebar-wrap[data-voice-state="guest"] .vb-mic{display:none}
+.voicebar-wrap[data-voice-state="guest"] .vb-lbl-on{display:none}
+.voicebar-wrap[data-voice-state="guest"] .vb-lbl-guest{display:inline}
+.voicebar-wrap[data-voice-state="guest"] .vb-manual{display:flex}
+.voicebar-wrap[data-voice-state="guest"] .vb-hint{display:block}
+
+/* ── 手输备注占位（V4：默认空，不预填 ASR 原文） ── */
+.input[contenteditable]:empty::before{content:attr(data-placeholder);color:var(--t3)}
+
+/* ── S8 设置页返回后的成功态 ── */
+.ok-ico{width:44px;height:44px;border-radius:50%;background:#E6F7F2;color:var(--ok);display:grid;place-items:center;font-size:20px;margin:0 auto 12px}
+
+html[data-demo-role="guest"] [data-need-role="user"]{display:none}
+html[data-demo-role="user"] [data-need-role="guest"]{display:none}
+[data-demo-ctl]{position:fixed;right:16px;bottom:16px;width:300px;max-height:calc(100vh - 32px);overflow-y:auto;
+  background:#FBFCFF;border:1px dashed #9DB2D6;border-radius:14px;padding:12px;font-size:12px;color:#28303F;z-index:200;
+  box-shadow:0 8px 28px rgba(20,30,60,.12)}
+[data-demo-ctl].collapsed{width:44px;height:44px;padding:0;overflow:hidden;border-radius:22px;display:grid;place-items:center;cursor:pointer}
+[data-demo-ctl].collapsed .dc-full{display:none}
+.dc-tag{display:inline-block;font-size:10px;padding:1px 6px;border:1px solid #9DB2D6;border-radius:4px;color:#4A6EA8;margin-bottom:8px}
+.dc-h{font-size:13px;font-weight:500;margin:0 0 2px}
+.dc-sub{color:#5B6270;line-height:1.5}
+.dc-sep{height:1px;background:rgba(20,30,60,.1);margin:10px 0}
+.dc-lab{font-size:11px;color:#6B7280;margin-bottom:6px;letter-spacing:.4px}
+.dc-btn{display:block;width:100%;text-align:left;background:#fff;border:1px solid rgba(20,30,60,.12);border-radius:8px;
+  padding:7px 9px;margin-bottom:5px;font-size:12px;color:#28303F;cursor:pointer;line-height:1.4}
+.dc-btn:hover{border-color:#4A6EA8}
+.dc-btn.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-txt);font-weight:500}
+.dc-btn .why{display:block;color:#6B7280;font-size:11px;font-weight:400;margin-top:2px}
+.dc-row{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
+.dc-row button{flex:1;min-width:52px;background:#fff;border:1px solid rgba(20,30,60,.12);border-radius:8px;padding:6px 4px;font-size:12px;cursor:pointer;color:#28303F}
+.dc-row button.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-txt);font-weight:500}
+.dc-foot{display:flex;gap:6px;margin-top:8px}
+.dc-foot button{flex:1;background:#fff;border:1px solid rgba(20,30,60,.12);border-radius:8px;padding:6px;font-size:11px;cursor:pointer;color:#28303F}
+@media print{[data-demo-ctl]{display:none}}
+@media (max-width:760px){body{padding:16px;gap:16px}[data-demo-ctl]{position:static;width:100%;max-height:none}}
+</style>
+</head>
+<body>
+
+<div class="phone">
+  <div class="notch"><b>9:41</b><div class="capsule"><span>···</span><span>◎</span></div></div>
+  <div class="stage">
+
+    <!-- S1 账本页 -->
+    <div class="screen active" id="screen-ledger" data-demo-state="normal">
+      <div class="navbar">
+        <div class="back" onclick="toast('原型：返回发现页')">‹</div>
+        <div class="ttl">语音记账</div>
+        <div class="add-btn" data-need-role="user" data-anno="D6" onclick="go('manual')">＋</div>
+      </div>
+
+      <div class="only-normal" data-need-role="user">
+        <div class="body">
+          <div class="hero">
+            <div class="row">
+              <div class="lbl">本月支出</div>
+              <div class="month-switch"><span class="on">11月</span></div>
+            </div>
+            <div class="amt"><small>¥</small>1,286.50</div>
+            <div class="dual income" style="margin-top:14px">
+              <div><div class="k">本月收入</div><div class="v">¥12,000.00</div></div>
+              <div><div class="k">本月结余</div><div class="v" style="color:var(--t1)">¥10,713.50</div></div>
+            </div>
+          </div>
+
+          <div class="day">
+            <div class="day-h"><b>今天 11月27日</b><span>支出 ¥53.50</span></div>
+            <div class="item" onclick="go('edit')">
+              <div class="ic">餐</div>
+              <div class="tx"><b>午饭</b><span>中午 · 语音</span></div>
+              <div class="money">-35.00</div>
+            </div>
+            <div class="item" onclick="go('edit')">
+              <div class="ic" style="background:#E6F7F7;color:var(--teal)">交</div>
+              <div class="tx"><b>打车</b><span>上午 · 语音</span></div>
+              <div class="money">-18.50</div>
+            </div>
+            <div class="swipe-hint">点条目可改 · 删也在里面</div>
+          </div>
+
+          <div class="day">
+            <div class="day-h"><b>昨天 11月26日</b><span>支出 ¥128.00</span></div>
+            <div class="item" onclick="go('edit')">
+              <div class="ic">购</div>
+              <div class="tx"><b>超市</b><span>晚上 · 语音</span></div>
+              <div class="money">-128.00</div>
+            </div>
+          </div>
+
+          <div class="day">
+            <div class="day-h"><b>11月25日</b><span>支出 ¥1,105.00</span></div>
+            <div class="item" onclick="go('edit')">
+              <div class="ic" style="background:#FFF3E0;color:var(--warn)">居</div>
+              <div class="tx"><b>房租</b><span>上午 · 手输</span></div>
+              <div class="money">-1,100.00</div>
+            </div>
+            <div class="item" onclick="go('edit')">
+              <div class="ic" style="background:#FFF3E0;color:var(--warn)">居</div>
+              <div class="tx"><b>水费</b><span>上午 · 手输</span></div>
+              <div class="money">-5.00</div>
+            </div>
+          </div>
+        </div>
+        <div class="scrim"></div>
+        <div class="voicebar-wrap" data-voice-state="on" data-anno="D8">
+          <div class="vb-pop">
+            <div class="vb-hint">语音暂时用不了，先手动记</div>
+            <div class="vb-manual" onclick="go('manual')">手动记</div>
+          </div>
+          <div class="voicebar" onclick="barTap(this)" aria-label="按住说话记账"><span class="vb-mic"></span><span class="vb-lbl-on">按住说</span><span class="vb-lbl-guest">登录</span></div>
+        </div>
+      </div>
+
+      <div class="only-empty" data-need-role="user">
+        <div class="empty-wrap">
+          <div class="big">还没有一笔账</div>
+          <div class="sub">按底下那个橙色的圆钮说一句，或者直接手输。<br>比如「午饭三十五」。</div>
+          <!-- B1（2026-11-30 拍板）：空账本有两条真路可走 —— 语音 & 手输。原来按钮叫「试试这句」却跳手输，
+               等于用语音的措辞卖手输的入口。文案改成「手输试试」，跳转仍是 go('manual')（不变）。 -->
+          <div class="sample" onclick="go('manual')">手输试试 → 午饭三十五</div>
+          <div class="hint" style="margin-top:28px">记错了不用怕：每一笔都能改，也能删。</div>
+        </div>
+        <div class="scrim"></div>
+        <div class="voicebar-wrap" data-voice-state="on" data-anno="D8">
+          <div class="vb-pop">
+            <div class="vb-hint">语音暂时用不了，先手动记</div>
+            <div class="vb-manual" onclick="go('manual')">手动记</div>
+          </div>
+          <div class="voicebar" onclick="barTap(this)" aria-label="按住说话记账"><span class="vb-mic"></span><span class="vb-lbl-on">按住说</span><span class="vb-lbl-guest">登录</span></div>
+        </div>
+      </div>
+
+      <div class="only-loading" data-need-role="user">
+        <div class="body">
+          <div class="card-white"><div class="sk w40"></div><div class="sk w60" style="height:28px"></div><div class="sk w80"></div></div>
+          <div class="card-white"><div class="sk w60"></div><div class="sk w80"></div><div class="sk w40"></div></div>
+          <div class="card-white"><div class="sk w40"></div><div class="sk w60"></div></div>
+        </div>
+      </div>
+
+      <div class="only-error" data-need-role="user">
+        <div class="empty-wrap">
+          <div class="err-ico">!</div>
+          <div class="big">账本没加载出来</div>
+          <div class="sub">网络不太好的样子。你记的账都还在服务器上，没丢。</div>
+          <div class="btn primary" style="max-width:200px;margin:0 auto" onclick="toast('原型：重新拉取')">重试</div>
+        </div>
+      </div>
+
+      <div class="only-forbidden">
+        <div class="login-wall" data-need-role="guest">
+          <div class="big" style="font-size:15px;font-weight:500">登录后才能记账</div>
+          <div class="d">账目跟着账号走，换手机也在。<br>微信一键登录，不需要注册。</div>
+          <div class="btn primary" onclick="setRole('user');toast('原型：微信登录（真机调 wx.login）')">微信一键登录</div>
+          <div class="hint" style="margin-top:20px">不想登录？先看看能记什么 —— <span style="color:var(--brand-txt)" onclick="go('manual')">手动记一笔试试</span></div>
+        </div>
+        <div class="voicebar-wrap voicebar-wrap-guest" data-voice-state="guest">
+          <div class="vb-pop">
+            <div class="vb-hint">登录后就能按住说</div>
+            <div class="vb-manual" onclick="go('auth')">去登录</div>
+          </div>
+          <div class="voicebar" onclick="barTap(this)" aria-label="登录后可用语音记账"><span class="vb-lbl-guest">登录</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- S2 录音中 -->
+    <div class="screen" id="screen-record" data-demo-state="normal">
+      <div class="rec-dim"></div>
+      <div class="rec-stage">
+        <div style="position:absolute;top:12px;right:16px;font-size:13px;color:rgba(255,255,255,.7);z-index:6" onclick="cancelRec()">✕ 取消</div>
+        <div id="recInterrupt" style="position:absolute;inset:0;background:#0E1526;display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;z-index:5">
+          <div style="font-size:16px;font-weight:500;margin-bottom:8px">被打断了</div>
+          <div style="font-size:13px;color:rgba(255,255,255,.65);line-height:1.7;margin-bottom:24px">来了电话，或者切到了后台。<br>这句<b>没记上</b>，重说一次就行。</div>
+          <div style="display:flex;gap:10px;width:100%;max-width:240px">
+            <button class="btn ghost" onclick="go('manual')" style="flex:1;background:transparent;color:#fff;border-color:rgba(255,255,255,.3)">手动记</button>
+            <button class="btn primary" onclick="restartRec()" style="flex:1">重说</button>
+          </div>
+        </div>
+        <div class="rec-t">正在听…</div>
+        <div class="rec-s">说「午饭三十五」这样就行</div>
+        <div class="rec-hit" id="recHit">
+          <div class="wave" id="wave"></div>
+        </div>
+        <div class="rec-tip">最长 60 秒，到点自动停</div>
+        <!-- 事前告知（S2 原来没有，只有 S11 有）：录音要上传才能识别，按之前就得让人知道。
+             此处**只**说「会上传识别」，不承诺删除 —— 端侧删除目前 0 落地，见 S11 同款口径。 -->
+        <div class="rec-notice">这段录音会上传识别 · 只用来生成这一笔账 · <u onclick="toast('原型：打开隐私说明')">隐私</u></div>
+        <!-- 录音态手势区（2026-11-27 第二次改版）：底部圆形麦克风按钮 + 正上方 180° 弧带，
+             左半弧「取消」/ 右半弧「接受」。按住按钮 → 横移 → 往左松手 = 取消，往右松手 = 结束并接受，
+             不移动直接松手 = 结束并接受（中性=接受）。
+             barSlid 卫兵：手势松手后浏览器会补发一个 click，不清掉会把这次录音又续成识别中。
+             ✕ 取消 仍保留在顶部做兜底 —— 不能只靠手势。
+             几何：弧带圆心 = 按钮圆心（距屏底 70px）；中心线半径 110（内 88 / 外 132）、厚 44、180°。
+             按钮沿用 id="recBar"：touchstart / touchmove / touchend / touchcancel / mousedown 五个监听不动。 -->
+        <div class="arc-wrap" id="arcWrap" data-drag="mid">
+          <svg class="arc-svg" viewBox="0 0 288 288" aria-hidden="true">
+            <!-- 左半弧：外弧 r=132 由 (12,144) 扫 90° 到 (144,12)，落内弧 (144,56)，
+                 再沿内弧 r=88 回到 (56,144) 闭合 —— 即 180°→90° 那半圈环带 -->
+            <path id="arcL" class="arc-band" d="M12 144A132 132 0 0 1 144 12L144 56A88 88 0 0 0 56 144Z"></path>
+            <!-- 右半弧：外弧 r=132 由 (276,144) 扫 90° 到 (144,12)，落内弧 (144,56)，
+                 再沿内弧 r=88 到 (232,144) 闭合 —— 即 90°→0° 那半圈环带 -->
+            <path id="arcR" class="arc-band" d="M276 144A132 132 0 0 0 144 12L144 56A88 88 0 0 1 232 144Z"></path>
+            <text class="arc-lbl l" x="66" y="71">取消</text>
+            <text class="arc-lbl r" x="222" y="71">接受</text>
+          </svg>
+          <div class="arc-hub"><span class="ck" id="rbClock">录音中 00:00</span><span class="st" id="rbState"></span></div>
+          <div class="mic-btn" id="recBar" onclick="barClick()">
+            <svg class="mic-ico" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="2.6" width="6" height="10.8" rx="3" fill="#fff"></rect>
+              <path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"></path>
+              <path d="M12 17.8v3.4" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"></path>
+            </svg>
+          </div>
+        </div>
+        <div class="anno-only" style="position:absolute;top:52px;left:0;right:0;text-align:center"><span style="font-size:11px;color:rgba(255,255,255,.32)" onclick="simInterrupt()">演示：模拟来电中断</span></div>
+        <div class="anno-only" style="position:absolute;top:70px;left:0;right:0;text-align:center;padding:0 20px"><span style="font-size:11px;color:rgba(255,255,255,.32);line-height:1.5">横移超过 56px（限幅 ±56）判定：左 → cancelRec()（= 源码 cancelAsr()，「取消本次录音」）；右 → 结束并接受，走「松开结束」那条既有路径进识别中。<b style="color:rgba(255,255,255,.45)">不移动直接松手 = 结束并接受</b>。✕ 取消（顶部）是兜底入口。左滑与 ✕ 都只取消这一句、不落账。真机建议右滑阈值更小（+32px），因右滑行程会被屏幕右边缘截断。</span></div>
+      </div>
+    </div>
+
+    <!-- S3 识别中 -->
+    <div class="screen" id="screen-recognizing" data-demo-state="normal" data-anno="A-S3">
+      <div class="navbar"><div class="back" onclick="abortRec()">‹</div><div class="ttl">正在识别</div></div>
+      <div class="body">
+        <div class="card-white" style="text-align:center;padding:40px 20px">
+          <div class="wave" style="justify-content:center;margin-bottom:20px"><i></i><i style="animation-delay:.1s"></i><i style="animation-delay:.2s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.4s"></i></div>
+          <div style="font-size:14px;font-weight:500;margin-bottom:6px">正在把你说的话转成账</div>
+          <div style="font-size:12px;color:var(--t3)">通常 1–2 秒</div>
+        </div>
+        <div class="hint" style="text-align:center">这一步不会把账直接记进去，识别完先给你看一眼。</div>
+      </div>
+    </div>
+
+    <!-- S4 确认卡（半屏抽屉 · 与真机形态一致） -->
+    <div class="screen" id="screen-confirm" data-demo-state="normal" style="overflow:hidden">
+      <div style="padding:16px">
+        <div class="hero"><div class="row"><div class="lbl">本月支出</div><div class="month-switch"><span class="on">11月</span></div></div><div class="amt"><small>¥</small>1,286.50</div></div>
+        <div class="item" style="margin-top:16px"><div class="ic">餐</div><div class="tx"><b>早饭</b><span>上午 · 语音</span></div><div class="money">-12.00</div></div>
+        <div class="item"><div class="ic" style="background:#E6F7F7;color:var(--teal)">交</div><div class="tx"><b>地铁</b><span>上午 · 语音</span></div><div class="money">-6.00</div></div>
+        <div class="item"><div class="ic">购</div><div class="tx"><b>超市</b><span>昨天 · 语音</span></div><div class="money">-128.00</div></div>
+      </div>
+      <div class="drawer-mask on" onclick="toast('原型：有未保存改动时会二次确认再关')"></div>
+      <div class="drawer" style="z-index:60;max-height:86%">
+        <div class="handle"></div>
+        <div class="raw"><b>你刚说：</b>“午饭三十五”</div>
+        <div class="amount-in"><span class="cur">¥</span><span class="num focus" data-anno="D1">35.00</span></div>
+        <!-- A（9304 · 2026-11-30 拍板）：方向**真能点**。改前这组 .seg 是死文本、chips 恒为支出 9 类、
+             全原型「工资」出现 0 次 ⇒ 收入方向根本没有入口，等于功能缺一块。
+             ⚠ 只改 #screen-confirm 这一屏；S4b / S4c / S6 里的同款 .seg 仍是视觉件（各有自己的用例，不在本次 scope）。
+             ⚠ 方向**不新增颜色语义**：收入态只把 .on 的白底挪过去，不加红/绿表达收支。 -->
+        <div class="seg" id="confirmDir" data-dir="expense"><div class="on" data-dir="expense" onclick="setDir('expense')">支出</div><div data-dir="income" onclick="setDir('income')">收入</div></div>
+        <div class="fold-line" onclick="toggleChips()">
+          <!-- 2026-11-30（21 号 §3.4b）：这个静态 tag **降级为「JS 未执行时的兜底」**。
+               JS 一跑起来，tag 就由 syncTag() 覆盖成当前 .on 的 chip —— syncTag 是它**唯一**的写入者
+               （DRY 的自然结果，不再为了「两个写入者」而硬造第二个）。
+               ⚠ 静态值写「餐饮/food」而**不是**「—」：JS 没跑时至少还显示一个真类目，比一个空破折号有用。
+               判定力不靠这行静态文本 —— V3′ 带**篡改自检**（改完 tag 且不重渲染 ⇒ 必须红），见断言脚本。 -->
+          <span class="tag" id="confirmCat" data-cat="food">餐饮</span>
+          <!-- B5：确认卡这一处**只做视觉**（补 › 暗示可改），不做真交互 —— 真交互只在手输屏 S6 落地。
+               ⚠ 说清现状：这里的 › 与右侧「改 ›」指向同一个 toggleChips()，点开的是**分类**候选，
+               不改日期。不谎称它能改日期。 -->
+          <span style="color:var(--t3);font-size:13px">11月27日 周五 中午 ›</span>
+          <span class="chg">改 ›</span>
+        </div>
+        <!-- 分类 chips **由一份数据（CATS 数组）渲染**，不许把「支出 9 个」和「收入 1 个」各写一遍死 DOM：
+             加类目 = 往 CATS 里加一行，渲染代码零改动。切方向时整组重渲染（renderChips）。 -->
+        <div class="chips" id="chips" style="display:none"></div>
+        <!-- 类目三态提示（2026-11-30，21 号 §4.1 / R2）：**独立节点**、**不挂在 #chips 内部**。
+             挂进 #chips 会继承它的 display:none，断言就得先 toggle —— 多一个前置状态就多一个伪绿面。
+             语义专一：绝不复用 #midHint（那个的语义是「没听出类别」，复用会让空态读到一个语义错的节点）。
+             三态里前两态（缺键 / 空数组）都打开它，#chips 保持隐藏；有项时它隐藏、正常渲染 chips。 -->
+        <div id="chipsEmpty" style="display:none;font-size:12px;color:var(--t3);padding:4px 0 0">该类目暂不可用，请稍后重试</div>
+        <!-- 2026-11-30：删掉括号里那句「不选也有保底」。删掉 `|| CATS.expense` 兜底之后，
+             那句话已经不再为真 —— 留着它，用户会以为不选也会落到某个类目上。
+             **只删这一句，不动时段部分**（rd-product-time 在同批改时段口径，别撞车）。 -->
+        <div id="midHint" style="display:none;font-size:12px;color:var(--warn);padding:4px 0 0">没听出类别，点一下选</div>
+        <div class="field" style="padding-top:10px"><span style="color:var(--t3);font-size:13px">备注（可留空）</span><span class="v" contenteditable="true" style="border-bottom:1px dashed rgba(20,30,60,.2);padding:2px 4px;min-width:72px;text-align:right">午饭</span></div>
+        <div class="actions">
+          <button class="btn ghost" style="flex:0 0 96px" onclick="go('record')">重说</button>
+          <button class="btn primary" onclick="saved(this)">记上了</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:12px">
+          <span style="font-size:13px;color:var(--teal)" onclick="go('manual')">改成手动输入</span>
+          <span style="font-size:12px;color:var(--t3)" onclick="go('ledger')">先不记</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ S4b 确认卡 · 日期只到「月」（U13）═════════════════════════════════════════
+         真源逐字：`31-裁定-U13U14日期组合规则-2026-11-27` §5.1 U13-1 行
+           输入 `11月晚上交的物业费二百` → amount_cents=20000 / date_raw="11月晚上" /
+           date_precision="month" / time_raw="" / occurredAtMs=null / dateFromFallback=false
+         端侧连带（同节末段，逐字）：日期行匹配 ^\d{1,2}月 · 哪天？$（本例即「11月 · 哪天？」）；
+           存在「就记今天」入口；「记上」主按钮**不可点**，用户点选具体日期后才可点（13 V13②）。
+         落库 occurred_at_ms 是用户点选的那一天，**不是当月 1 号、也不是今天**（M31）。
+         为什么单独成屏而不是 S4 的屏内子态：这张卡相对 S4 有 5 处字段级差异（金额 200/分类 居家/
+         raw 句/日期行/主按钮可点性），做子态等于把半屏抽屉整段复制三份、却只换一行日期；
+         独立成屏才能被屏直达深链（#confirmMonth）单独截图提审。编号 S4b 表示它是 S4 的日期变体。 -->
+    <div class="screen" id="screen-confirm-month" data-demo-state="normal" style="overflow:hidden">
+      <div style="padding:16px">
+        <div class="hero"><div class="row"><div class="lbl">本月支出</div><div class="month-switch"><span class="on">11月</span></div></div><div class="amt"><small>¥</small>1,286.50</div></div>
+        <div class="item" style="margin-top:16px"><div class="ic">餐</div><div class="tx"><b>早饭</b><span>上午 · 语音</span></div><div class="money">-12.00</div></div>
+        <div class="item"><div class="ic" style="background:#E6F7F7;color:var(--teal)">交</div><div class="tx"><b>地铁</b><span>上午 · 语音</span></div><div class="money">-6.00</div></div>
+      </div>
+      <div class="drawer-mask on" onclick="toast('原型：有未保存改动时会二次确认再关')"></div>
+      <div class="drawer" style="z-index:60;max-height:86%">
+        <div class="handle"></div>
+        <div class="raw"><b>你刚说：</b>“11月晚上交的物业费二百”</div>
+        <div class="amount-in"><span class="cur">¥</span><span class="num">200.00</span></div>
+        <div class="seg"><div class="on">支出</div><div>收入</div></div>
+        <div class="fold-line" onclick="toggleById('s4bPick')">
+          <span class="tag">居家</span>
+          <span id="s4bDate" style="color:var(--warn);font-size:13px" data-date-raw="11月晚上" data-date-precision="month" data-date-from-fallback="false" data-occurred-at-ms="">11月 · 哪天？</span>
+          <span class="chg">选 ›</span>
+        </div>
+        <div class="chips" id="s4bPick" style="display:none">
+          <div class="chip" onclick="pickDate('s4bDate','s4bPick','11月25日 周三','s4bSave','1795536000000')">11月25日 周三</div>
+          <div class="chip" onclick="pickDate('s4bDate','s4bPick','11月24日 周二','s4bSave','1795449600000')">11月24日 周二</div>
+          <div class="chip" onclick="pickDate('s4bDate','s4bPick','11月20日 周五','s4bSave','1795104000000')">11月20日 周五</div>
+          <div class="chip" onclick="toast('原型：拉起微信日历')">打开日历…</div>
+        </div>
+        <div id="s4bHint" class="date-hint" style="font-size:12px;color:var(--warn);padding:4px 0 0;line-height:1.6">你只说了「11月晚上」，没说哪天 —— 先选一天，才记得上。</div>
+        <div class="actions">
+          <button class="btn ghost" style="flex:0 0 96px" onclick="go('record')">重说</button>
+          <button class="btn primary" id="s4bSave" disabled onclick="saved(this)">记上了</button>
+        </div>
+        <div style="text-align:center;margin-top:12px">
+          <span style="font-size:13px;color:var(--brand-txt);cursor:pointer" onclick="pickDate('s4bDate','s4bPick','今天 11月27日 周五','s4bSave','1795708800000')">就记今天</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:12px">
+          <span style="font-size:13px;color:var(--teal)" onclick="go('manual')">改成手动输入</span>
+          <span style="font-size:12px;color:var(--t3)" onclick="go('ledger')">先不记</span>
+        </div>
+        <div class="hint anno-only">判定：date_precision === 'month' 且 occurredAtMs === null 时，日期行只能是「N月 · 哪天？」，不许编一个日期糊上去；主按钮 disabled，选日后才 removeAttribute('disabled')。落库用点选的那天，不是 1 号。</div>
+      </div>
+    </div>
+
+    <!-- ══ S4c 确认卡 · 日期没识别出来（fallback）════════════════════════════════════
+         真源逐字：`11-记账Agent与落地科豆AI-2026-11-27` M58 ——
+           「fallback 时把**确认卡的日期行**置为「未识别，点这里选」，复用「缺金额进编辑态」那套
+            交互（E3），**零新增组件、不多一轮**。适用于剩余两类 fallback：`上上周X`、裸 `N号`」。
+         ⚠ 措辞以 M58 为准：是「未识别，点这里选」，**不是**「日期没听清」（两份判据打架处，
+           按「后写优先」以 M58 为准）。
+         样例句取自 `11` M75 反例⑤ `上上周晚上三买菜30`：amount_cents === 3000（30 元）、分类照抽、
+           **整笔不丢** —— 日期 fallback ≠ 整笔丢弃（14 X31 口径）。
+         交互复用：点日期行就地展开候选（= 缺金额进编辑态那一套），不换屏、不多一轮。 -->
+    <div class="screen" id="screen-confirm-nodate" data-demo-state="normal" style="overflow:hidden">
+      <div style="padding:16px">
+        <div class="hero"><div class="row"><div class="lbl">本月支出</div><div class="month-switch"><span class="on">11月</span></div></div><div class="amt"><small>¥</small>1,286.50</div></div>
+        <div class="item" style="margin-top:16px"><div class="ic">餐</div><div class="tx"><b>早饭</b><span>上午 · 语音</span></div><div class="money">-12.00</div></div>
+        <div class="item"><div class="ic" style="background:#E6F7F7;color:var(--teal)">交</div><div class="tx"><b>地铁</b><span>上午 · 语音</span></div><div class="money">-6.00</div></div>
+      </div>
+      <div class="drawer-mask on" onclick="toast('原型：有未保存改动时会二次确认再关')"></div>
+      <div class="drawer" style="z-index:60;max-height:86%">
+        <div class="handle"></div>
+        <div class="raw"><b>你刚说：</b>“上上周晚上三买菜30”</div>
+        <div class="amount-in"><span class="cur">¥</span><span class="num">30.00</span></div>
+        <div class="seg"><div class="on">支出</div><div>收入</div></div>
+        <div class="fold-line" onclick="toggleById('s4cPick')">
+          <span class="tag">餐饮</span>
+          <span id="s4cDate" style="color:var(--t3);font-size:13px" data-date-raw="" data-date-precision="none" data-date-from-fallback="true" data-occurred-at-ms="">未识别，点这里选</span>
+          <span class="chg">选 ›</span>
+        </div>
+        <div class="chips" id="s4cPick" style="display:none">
+          <div class="chip" onclick="pickDate('s4cDate','s4cPick','今天 11月27日 周五','s4cSave','1795708800000')">今天 11月27日 周五</div>
+          <div class="chip" onclick="pickDate('s4cDate','s4cPick','昨天 11月26日 周四','s4cSave','1795622400000')">昨天 11月26日 周四</div>
+          <div class="chip" onclick="pickDate('s4cDate','s4cPick','前天 11月25日 周三','s4cSave','1795536000000')">前天 11月25日 周三</div>
+          <div class="chip" onclick="pickDate('s4cDate','s4cPick','11月24日 周二','s4cSave','1795449600000')">11月24日 周二</div>
+        </div>
+        <div id="s4cHint" class="date-hint" style="font-size:12px;color:var(--warn);padding:4px 0 0;line-height:1.6">刚那句「上上周晚上三买菜30」，时间说法没听准，但金额和分类都抽到了 —— 这笔<b>不丢</b>，30 元照记。</div>
+        <div class="field" style="padding-top:10px"><span style="color:var(--t3);font-size:13px">备注（可留空）</span><span class="v" contenteditable="true" style="border-bottom:1px dashed rgba(20,30,60,.2);padding:2px 4px;min-width:72px;text-align:right">买菜</span></div>
+        <div class="actions">
+          <button class="btn ghost" style="flex:0 0 96px" onclick="go('record')">重说</button>
+          <!-- 🔴 日期没定不许落库（`16-前置测试用例` T-27 期望第 5 条逐字「主按钮禁用（view.primaryDisabled === true）
+               —— 日期没定不许落库」；与 `31` §5.1 U13-1 的 month 档同档，共同点是「我方不知道该是哪天」）。
+               默认 disabled；选完日期（点候选 chip 或「就记今天」）由 pickDate() 的 btnId 参数 removeAttribute('disabled')。 -->
+          <button class="btn primary" id="s4cSave" disabled onclick="saved(this)">记上了</button>
+        </div>
+        <div style="text-align:center;margin-top:12px">
+          <span style="font-size:13px;color:var(--brand-txt);cursor:pointer" onclick="pickDate('s4cDate','s4cPick','今天 11月27日 周五','s4cSave','1795708800000')">就记今天</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:12px">
+          <span style="font-size:13px;color:var(--teal)" onclick="go('manual')">改成手动输入</span>
+          <span style="font-size:12px;color:var(--t3)" onclick="go('ledger')">先不记</span>
+        </div>
+        <div class="hint anno-only">判定：dateFromFallback === true 且 date_precision === 'none' 时，日期行只能是「未识别，点这里选」；金额 30 元与分类照常抽出、整笔不丢。<b>未选日期时主按钮 disabled（T-27 期望第 5 条：日期没定不许落库）</b>——fallback 与 month 同档，因为共同点是「我方不知道该是哪天」，允许直接点会把 `上上周三` 静默落成今天（差两周）。「就记今天」保证一键能记上、整笔不丢，但必须是用户显式选的那一下。</div>
+      </div>
+    </div>
+
+    <!-- S5 多笔确认 -->
+    <div class="screen" id="screen-multi" data-demo-state="normal">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">确认一下</div></div>
+      <div class="body" style="padding-bottom:24px">
+        <div class="card-white">
+          <!-- B（9307 · 2026-11-30 拍板）：演示态补到 6 笔，第 6 笔标「未记」。
+               改前只有 2 笔，而 B3 已经把文案改成「一次最多记 5 笔，超过只记前 5 笔，并告诉你还有几笔没记」——
+               文案承诺了一条规则，屏上却看不出这条规则长什么样 ⇒ 走查的人只能读字、看不到形态。
+               第 6 笔的语义：**只记前 5 笔**，它不进合计、不进按钮计数，也不是「移除」（本来就没记）。
+               ⚠ 2026-11-30 改走 C（折叠尾条）：第 6 笔不再进 #multiList，removeCard 也就没有「要排除的卡」了。 -->
+          <!-- C 主稿（走路 1，有 dropped_count）：「听清 6 笔」是不变量（= 5 + dropped_count），
+                 「这次记 5 笔」随删卡变（= keep.length）。
+                 降级稿（若无 dropped_count）：`这 <b>5 笔</b>对吗？删掉不要的再一起记上` -->
+          <div class="multi-h" id="multiTitle">听清 <b>6 笔</b>，这次记 <b>5 笔</b>，删掉不要的再一起记上</div>
+          <div class="raw"><b>你刚说：</b>“打车十八，奶茶十五，早饭十二，午饭三十五，停车八块，水果六块”</div>
+          <div id="multiList" data-heard-count="6">
+            <div class="mcard">
+              <div class="top"><span class="a">¥18.00</span><span class="c">交通 · 今天中午</span></div>
+              <div class="del" onclick="removeCard(this)">移除</div>
+            </div>
+            <div class="mcard">
+              <div class="top"><span class="a">¥15.00</span><span class="c">餐饮 · 今天中午</span></div>
+              <div class="del" onclick="removeCard(this)">移除</div>
+            </div>
+            <div class="mcard">
+              <div class="top"><span class="a">¥12.00</span><span class="c">餐饮 · 今天中午</span></div>
+              <div class="del" onclick="removeCard(this)">移除</div>
+            </div>
+            <div class="mcard">
+              <div class="top"><span class="a">¥35.00</span><span class="c">餐饮 · 今天中午</span></div>
+              <div class="del" onclick="removeCard(this)">移除</div>
+            </div>
+            <div class="mcard">
+              <div class="top"><span class="a">¥8.00</span><span class="c">交通 · 今天中午</span></div>
+              <div class="del" onclick="removeCard(this)">移除</div>
+            </div>
+            <!-- C（折叠尾条）：超过 5 笔的那部分**不是卡**，是一行说明，位置不变（5 张卡之后、合计行之前）。
+                 🔴 不许有金额、不许有 ¥、不许有 data-skip-amount —— 一个被丢弃的条目不允许有第二个数据源
+                 （20 号 §7 原则二）。data-dropped-count 只供可追溯，不参与渲染。 -->
+            <div class="skiprow" data-dropped-count="1">
+              <span class="sk-t">还有 <b>1 笔</b>没记</span>
+            </div>
+            <div class="field" style="border-top:none"><span style="color:var(--t3);font-size:13px">合计</span><span style="font-weight:500" id="multiTotal">¥88.00</span></div>
+          </div>
+          <div class="hint" id="multiSkipHint" style="padding-top:8px">超过 5 笔的部分没有记。想记剩下的，点「重说」再讲一遍。</div>
+          <div id="multiEmpty" style="display:none;padding:16px 0 4px;text-align:center">
+            <div style="font-size:14px;font-weight:500;margin-bottom:6px">都删完了</div>
+            <div style="font-size:12px;color:var(--t2);line-height:1.6">没有要记的就不提交空账。<br>点「重说」再讲一遍。</div>
+            <!-- 20 号 §6.5（必做，V7b 依赖）：删到最后一张时 .skiprow 随 #multiList 一起隐藏，
+                 这条信息必须在这里接住，否则用户以为「都删干净了」而那一笔从未记账。
+                 真实现里由 dropped_count > 0 决定是否渲染；原型是单一场景，静态写 1 笔。 -->
+            <div id="emptyDropped" style="font-size:12px;color:var(--t3);margin-top:6px">另外还有 1 笔没记。</div>
+          </div>
+        </div>
+        <!-- B3（2026-11-30 拍板）：口径按 14 号 prompt 终稿 —— 超 5 笔**只取前 5 笔** + confidence 压 0.6。
+             原来写「超过会让你分两次说」，是旧口径（等于承诺再问一轮），与终稿不符；更要紧的是旧文案
+             让用户以为「多说的那几笔还在路上」，而实现是静默丢掉 ⇒ 必须把「只记前 5 笔 + 告诉你还剩几笔」说白。
+             第二行是多笔**不做就地改金额**的兜底出口（防这张屏被做成编辑表单）。 -->
+        <div class="hint" data-anno="D3">一次最多记 5 笔，超过只记前 5 笔，并告诉你还有几笔没记。</div>
+        <div class="hint" style="padding-top:0">想改金额请重说一句，避免在卡上直接编辑。</div>
+      </div>
+      <!-- A（2026-11-30 拍板）：主按钮从 .body 里**搬出来**，成为 #screen-multi 的第二个 flex 项。
+           位置从「滚动流的末尾」变成「滚动区外的屏底」—— 这才是「吸底」而按钮不遮挡任何内容的唯一结构。
+           三处提示（#multiSkipHint / D3 规则句 / 「想改金额」）**保持原样留在 .body 里**，只是从此可以随列表一起滚。 -->
+      <div class="actions">
+        <button class="btn ghost" style="flex:0 0 108px" onclick="go('record')">重说</button>
+        <button class="btn primary" id="multiBtn" onclick="saved(this)">全部记上（5）</button>
+      </div>
+    </div>
+
+    <!-- S6 手输 -->
+    <div class="screen" id="screen-manual" data-demo-state="normal">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">手动记一笔</div></div>
+      <div class="body" style="padding-bottom:24px">
+        <div class="card-white">
+          <div class="form-row">
+            <label>金额</label>
+            <div class="input" id="manualAmt" style="font-size:20px;font-weight:500" contenteditable="true" data-anno="D7">35</div>
+            <!-- B4（2026-11-30 拍板）：0 元账目不是一笔账。留空或填 0 ⇒ 就地红字 + 输入框描红，
+                 **不跳转、不落库**（改前源码零校验，0 元能直接提交并 toast「记上了」= 假成功）。 -->
+            <div class="msg" id="manualAmtMsg" style="display:none">金额要大于 0</div>
+            <div class="hint anno-only" style="padding:6px 0 0">判定：金额留空或 = 0 ⇒ 红字「金额要大于 0」+ 输入框描红，**不跳转、不落库**；> 0 恢复原「记上了」。</div>
+          </div>
+          <div class="form-row">
+            <label>备注（可留空）</label>
+            <div class="input" id="manualNote" data-field="note" contenteditable="true" data-placeholder="比如：午饭"
+                 data-maxlen="30" style="color:var(--t2)" oninput="limitNote(this)"></div>
+            <div class="hint anno-only" style="padding:6px 0 0">≤30 字；默认空 —— 不预填 ASR 原文，免得把识别错字带进账里。</div>
+          </div>
+          <div class="form-row">
+            <label>类型</label>
+            <div class="seg" style="width:100%;margin:0"><div class="on">支出</div><div>收入</div></div>
+          </div>
+          <div class="form-row">
+            <label>分类</label>
+            <div class="chips" style="margin:0">
+              <div class="chip on">餐饮</div><div class="chip">交通</div><div class="chip">购物</div>
+              <div class="chip">居家</div><div class="chip">娱乐</div><div class="chip">医疗</div>
+              <div class="chip">教育</div><div class="chip">人情</div><div class="chip">其他</div>
+            </div>
+          </div>
+          <div class="form-row" style="margin-bottom:0">
+            <label>时间</label>
+            <!-- B5（2026-11-30 拍板，轻量版）：这一处做**真交互** —— 点开三个快选项（今天/昨天/前天），
+                 选中回填本行；不做日历控件。初始值「今天」——**只到日，不带时分**（82 号 §4.8：手输屏是「选日期」不是「选时刻」）。 -->
+            <div class="input" id="manualDate" style="justify-content:space-between;cursor:pointer"
+                 onclick="toggleById('manualDatePick')">
+              <span id="manualDateText">今天</span><span style="color:var(--t3)">›</span>
+            </div>
+            <div class="chips" id="manualDatePick" style="display:none;margin-top:8px">
+              <div class="chip" onclick="pickManualDate('今天', this)">今天</div>
+              <div class="chip" onclick="pickManualDate('昨天', this)">昨天</div>
+              <div class="chip" onclick="pickManualDate('前天', this)">前天</div>
+            </div>
+          </div>
+        </div>
+        <button class="btn primary" onclick="manualSubmit(this)">记上了</button>
+      </div>
+    </div>
+
+    <!-- S7 没听清 / 网络失败（同屏两态：数据态不同，恢复路径完全不同） -->
+    <div class="screen" id="screen-fail" data-demo-state="unclear" data-demo-default="unclear">
+      <div class="navbar">
+        <div class="back" onclick="go('ledger')">‹</div>
+        <div class="ttl"><span class="only-unclear">没听清</span><span class="only-offline">网络断了</span></div>
+      </div>
+      <div class="body">
+
+        <div class="only-unclear">
+          <div class="card-white" style="text-align:center;padding:32px 20px">
+            <div class="err-ico">?</div>
+            <div style="font-size:15px;font-weight:500;margin-bottom:8px">这句没听清</div>
+            <div style="font-size:13px;color:var(--t2);line-height:1.7">可能周围有点吵，或者说得太快。<br>这句<b>没有记上</b>，可以直接重说。</div>
+          </div>
+          <div class="card-white" data-anno="D4">
+            <div style="font-size:12px;color:var(--t3);margin-bottom:6px">上次识别到</div>
+            <div style="font-size:14px;color:var(--t2)">“嗯……那个”（没有金额）</div>
+            <div style="font-size:12px;color:var(--warn);margin-top:8px">没解析出金额，所以没替你记 —— 不会记成 0 元。</div>
+          </div>
+          <div class="actions" style="margin-top:8px">
+            <button class="btn ghost" onclick="go('manual')">手动记</button>
+            <button class="btn primary" onclick="go('record')">重说</button>
+          </div>
+          <div class="hint anno-only">判定：上传后 ASR 返回空 / 无金额 → 环境态。文案不许暗示"重试就好"，要让人知道这句没记。</div>
+        </div>
+
+        <div class="only-offline">
+          <div class="card-white" style="text-align:center;padding:32px 20px">
+            <div class="err-ico" style="background:#E7ECF5;color:var(--t2)">!</div>
+            <div style="font-size:15px;font-weight:500;margin-bottom:8px">网络断了，这句不是没听清</div>
+            <div style="font-size:13px;color:var(--t2);line-height:1.7">这句<b>没记上</b>。连上网络后重说一次，或直接手动记。</div>
+          </div>
+          <div class="card-white">
+            <div style="font-size:12px;color:var(--t3);margin-bottom:6px">录音状态</div>
+            <div style="font-size:14px;color:var(--t2)">录音文件只在你手机的临时目录，由微信框架管理</div>
+            <div style="font-size:12px;color:var(--ok);margin-top:8px">重说一次，或者直接手动记上这一笔。</div>
+          </div>
+          <div class="actions" style="margin-top:8px">
+            <button class="btn ghost" onclick="go('manual')">手动记</button>
+            <button class="btn primary" onclick="go('record')">重说</button>
+          </div>
+          <div class="hint anno-only">判定：request/upload 抛网络错误（非 4xx）→ 网络态。不承诺保留本地临时文件、不承诺自动重传（T2 / 11 M44 档 1）；恢复路径只有「重说 / 手输」。把网络问题说成"环境吵"，用户会一遍遍重说。</div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- S8 权限被拒 · 三因分流（小程序授权层已拒 / 设置页回来已开 / iOS 系统层没给微信） -->
+    <div class="screen" id="screen-auth" data-demo-state="scope" data-demo-default="scope" data-anno="A-S8">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">需要麦克风</div></div>
+      <div class="body">
+
+        <div class="only-scope">
+          <div class="card-white" style="padding:32px 20px">
+            <div style="font-size:15px;font-weight:500;margin-bottom:8px">麦克风没打开，语音记不了账</div>
+            <div style="font-size:13px;color:var(--t2);line-height:1.8">
+              刚才点的是「不允许」。<b>再按也不会弹窗了</b>，需要到设置里打开。<br>
+              录音只用于识别这一次的账，我们的识别服务不保存音频文件。
+            </div>
+          </div>
+          <button class="btn primary" onclick="simOpenSetting()">去设置打开麦克风</button>
+          <div style="text-align:center;margin-top:16px"><span style="font-size:13px;color:var(--brand-txt)" onclick="go('manual')">先手动记</span></div>
+          <div class="hint anno-only" style="margin-top:20px">判定：wx.getSetting → authSetting['scope.record'] === false → wx.openSetting 拉起设置页。别在这里重复调 getRecorderManager，系统不会二次弹窗。</div>
+        </div>
+
+        <div class="only-scope-ok">
+          <div class="card-white" style="padding:32px 20px;text-align:center">
+            <div class="ok-ico">✓</div>
+            <div style="font-size:15px;font-weight:500;margin-bottom:8px">麦克风已打开</div>
+            <div style="font-size:13px;color:var(--t2);line-height:1.8">权限开好了，按住说就行；这一句请重新说一次。</div>
+          </div>
+          <button class="btn primary" onclick="go('record')">按住说 →</button>
+          <div style="text-align:center;margin-top:16px"><span style="font-size:13px;color:var(--brand-txt)" onclick="go('manual')">先手动记</span></div>
+          <div class="hint anno-only" style="margin-top:20px">判定：onShow 后复查 authSetting['scope.record'] === true → 自动续（接着刚才被打断的那次录音上下文）。不让用户开完权限还得自己找回来路。</div>
+        </div>
+
+        <div class="only-system">
+          <div class="card-white" style="padding:32px 20px">
+            <div style="font-size:15px;font-weight:500;margin-bottom:8px">微信没有麦克风权限</div>
+            <div style="font-size:13px;color:var(--t2);line-height:1.8">
+              设置页里找不到麦克风开关，说明是手机系统层面关掉的。<br>
+              到「手机设置 › 微信 › 麦克风」里打开，回来就能用。
+            </div>
+          </div>
+          <button class="btn primary" onclick="go('manual')">先手动记</button>
+          <div class="hint" style="margin-top:20px">系统权限微信改不了，页面上不给假按钮 —— 省得点了没反应更让人恼。</div>
+          <div class="hint anno-only">判定：openSetting 的可设置项里没有麦克风项 → 判定为系统层。WX 无权改系统权限，所以这一态不给一键跳转，只如实说路径。</div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- S11 隐私授权（首次点麦克风先撞隐私接口） -->
+    <div class="screen" id="screen-privacy" data-demo-state="normal" data-anno="A-S11">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">开始之前</div></div>
+      <div class="body">
+        <div class="card-white" style="padding:26px 20px">
+          <div class="priv-t">开始前，需要你同意两件事</div>
+          <div class="priv-list">
+            <div class="priv-item"><b>①</b>用麦克风把你说的话转成文字</div>
+            <!-- 【A 版 · 当前启用】不承诺删除。依据（可复跑）：apps/kedou-ai-minigram/services/asr.ts
+                 `grep -c "unlink"` = 0、`grep -o "discardAudio(" | wc -l` = 0 ⇒ 端侧 4 条删除一条都没落地，
+                 「识别完即删除」的口径当前为假，而这一屏本身就是提审材料，故只承诺「上传用于识别」。
+                 【B 版（承诺删除）· 暂不启用】仅当 `21-asr清理修复卡-2026-11-27` 的 4 条端侧删除
+                 全部落地后，才可切回承诺删除的措辞（届时第 ② 条恢复「识别后即删除」的承诺口径）。 -->
+            <div class="priv-item"><b>②</b>这段录音会上传到我们服务器，用于识别成账目
+              <div style="font-size:12px;color:var(--t3);line-height:1.6;margin-top:4px">我们的识别服务不保存音频文件，只留识别出的文字</div>
+            </div>
+          </div>
+          <div class="hint anno-only" style="margin-top:14px">工程口径：录音经 base64 → 网关 → ai-service → 腾讯云一句话识别；<code>asr.service.ts</code> 全程不写盘，仅有内存 buffer（判据 V9b）。端侧 <code>getRecorderManager</code> 的 <code>onStop.tempFilePath</code> 是临时文件，识别后必须 <code>unlink</code>（判据 V9a）。</div>
+        </div>
+        <button class="btn primary" onclick="agreePrivacy()">同意并继续</button>
+        <div style="text-align:center;margin-top:14px"><span style="font-size:13px;color:var(--brand-txt)" onclick="go('manual')">不同意，先手动记</span></div>
+        <div class="hint" style="text-align:center;margin-top:20px">不同意也能用，手动记一笔就行</div>
+      </div>
+    </div>
+
+    <!-- S9 语音服务不可用 -->
+    <div class="screen" id="screen-unavailable" data-demo-state="normal" data-anno="A-S9">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">语音暂时用不了</div></div>
+      <div class="body">
+        <div class="card-white" style="padding:32px 20px">
+          <div style="font-size:15px;font-weight:500;margin-bottom:8px">语音识别暂时用不了</div>
+          <div style="font-size:13px;color:var(--t2);line-height:1.8">不是你的问题，可以先用下面的方式手动记。</div>
+        </div>
+        <button class="btn primary" onclick="go('manual')">先手动记</button>
+        <div class="hint anno-only" style="margin-top:20px">工程口径（不进用户界面）：进页面先打 <code>GET /api/ai/asr/health</code>，返回 <code>configured=false</code> 或请求失败 → 麦克风直接置灰，不让用户按了才报错。录音上传失败按 <code>body.code</code> 分流：<code>code=4000</code>（音频不合格/太长/没听清）→ 提示重说；<code>code=5000</code> 且 message 命中「未配置 / 未开通」→ 同一降级，只留手动记。注意 HTTP 状态恒为 200，判断依据只能是 body.code，不能看 status。</div>
+      </div>
+    </div>
+
+    <!-- S10 编辑一筆 -->
+    <div class="screen" id="screen-edit" data-demo-state="normal">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">改这一笔</div></div>
+      <div class="body" style="padding-bottom:24px">
+        <div class="card-white">
+          <div class="raw"><b>原始语音：</b>“午饭三十五” · 录音于 11月27日 12:27</div>
+          <div class="amount-in"><span class="cur">¥</span><span class="num focus">35.00</span></div>
+          <div class="seg"><div class="on">支出</div><div>收入</div></div>
+          <div class="chips">
+            <div class="chip on">餐饮</div><div class="chip">交通</div><div class="chip">购物</div>
+            <div class="chip">居家</div><div class="chip">娱乐</div><div class="chip">医疗</div>
+            <div class="chip">教育</div><div class="chip">人情</div><div class="chip">其他</div>
+          </div>
+          <div class="field"><span style="color:var(--t3);font-size:13px">时间</span><span class="v">11月27日 周五 中午 ›</span></div>
+          <div class="field"><span style="color:var(--t3);font-size:13px">备注</span><span class="v" contenteditable="true" style="border-bottom:1px dashed rgba(20,30,60,.2);padding:2px 4px">午饭</span></div>
+        </div>
+        <button class="btn primary" onclick="saved(this)">保存</button>
+        <button class="btn ghost" style="margin-top:8px;color:var(--danger)" onclick="if(confirm('删掉这一笔？删了可以在 30 天内找回。')){toast('已删除');go('ledger')}">删除这一笔</button>
+      </div>
+    </div>
+
+    <!-- S12 登录已过期（上传时 token 过期） -->
+    <div class="screen" id="screen-expired" data-demo-state="normal" data-anno="A-S12">
+      <div class="navbar"><div class="back" onclick="go('ledger')">‹</div><div class="ttl">登录已过期</div></div>
+      <div class="body">
+        <div class="card-white" style="padding:32px 20px">
+          <div style="font-size:15px;font-weight:500;margin-bottom:8px">登录已过期，这句还没记上</div>
+          <div style="font-size:13px;color:var(--t2);line-height:1.8">这句<b>没记上</b>。重新登录后请重说一次，或者直接手动记。</div>
+        </div>
+        <button class="btn primary" onclick="go('record')">重新登录 · 重说</button>
+        <div style="text-align:center;margin-top:16px"><span style="font-size:13px;color:var(--brand-txt)" onclick="go('manual')">先手动记</span></div>
+        <div style="font-size:11px;color:var(--t3);text-align:center;margin-top:20px;line-height:1.6">录音文件只在你手机的临时目录，由微信框架管理</div>
+        <div class="hint anno-only" style="margin-top:18px">401 → 重新登录 → 重说一次 / 手输（T2 / 11 M44 档 1：上传前临时文件已删，不承诺本地自动重传）。禁止静默失败。</div>
+      </div>
+    </div>
+
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<!-- ===== 原型演示控件（评审台，不是产品 UI） ===== -->
+<div data-demo-ctl id="dc">
+  <div class="dc-full">
+    <span class="dc-tag">演示控件</span>
+    <div class="dc-h">语音记账 · 原型（以旧稿重出 · kedou 宿主）</div>
+    <div class="dc-sub">目标端：科豆 AI 微信小程序（HTML 模壳）· 以旧稿重出 2026-12-09<br>意图真源：02-语音记账-2026-11-27（只读）· 数据全为 mock · 待确认 <b id="annoCount">0</b> 项</div>
+
+    <div class="dc-sep"></div>
+    <div class="dc-lab">场景（一点即到）</div>
+    <div id="presetList">
+      <button class="dc-btn" data-dc-preset="p1">说一句「午饭三十五」· 确认卡<span class="why">主路径：确认卡默认折叠成一行，3 秒能点完</span></button>
+      <button class="dc-btn" data-dc-preset="p2">第一次打开 · 空账本<span class="why">空态是否教会用户怎么说第一句</span></button>
+      <button class="dc-btn" data-dc-preset="p3">一句两笔 ·「打车十八，奶茶十五」<span class="why">多笔堆叠是否能逐张移除、不误导合计</span></button>
+      <button class="dc-btn" data-dc-preset="p4">环境太吵 · 没听清<span class="why">失败是否说清「没记成」，而不是假装成功</span></button>
+      <button class="dc-btn" data-dc-preset="p5">拒绝了麦克风权限<span class="why">拒绝后是否有唯一恢复入口 + 手输兜底</span></button>
+      <button class="dc-btn" data-dc-preset="p6">语音暂时用不了（服务不可用）<span class="why">不是用户能修的问题，别再让他反复重试</span></button>
+      <button class="dc-btn" data-dc-preset="p7">未登录用户进来<span class="why">登录墙是否给出「先看看」的出口</span></button>
+      <button class="dc-btn" data-dc-preset="p8">账本加载失败<span class="why">失败态是否明确「账没丢」，只有一条恢复路径</span></button>
+      <button class="dc-btn" data-dc-preset="p9">没听出类别 · 分类要自己点<span class="why">分类没命中时，是提示用户点一下，而不是默默归到「其他」</span></button>
+      <button class="dc-btn" data-dc-preset="p10">第一次点麦克风 · 隐私授权<span class="why">第一次点麦克风先撞隐私授权时，会不会以为是坏了</span></button>
+      <button class="dc-btn" data-dc-preset="p11">登录已过期 · 这句还没记上<span class="why">录音上传时 token 过期，用户要知道这句没记上、且能重说 / 手输</span></button>
+      <button class="dc-btn" data-dc-preset="p12">网络断了（不是没听清）<span class="why">把网络问题说成环境吵，用户会一遍遍重说</span></button>
+      <button class="dc-btn" data-dc-preset="p13">语音不可用 · 按钮置灰<span class="why">语音服务不可用时，是提前置灰，而不是按了才报错</span></button>
+      <button class="dc-btn" data-dc-preset="p14">权限被拒后去设置打开<span class="why">拒绝了不会再弹窗，只能引导设置页；开完回来要自动续</span></button>
+      <button class="dc-btn" data-dc-preset="p15">iOS 系统没给微信麦克风<span class="why">设置页没有麦克风开关时要能说清去手机设置，而不是死循环</span></button>
+      <button class="dc-btn" data-dc-preset="p16">只说月份 ·「11月晚上交的物业费二百」<span class="why">没说到哪天：日期行「11月 · 哪天？」+ 选日之前主按钮不可点</span></button>
+      <button class="dc-btn" data-dc-preset="p17">日期没识别出来 ·「上上周晚上三买菜30」<span class="why">日期 fallback 不等于整笔丢弃：30 元照记，日期行置「未识别，点这里选」</span></button>
+    </div>
+
+    <div class="dc-sep"></div>
+    <div class="dc-lab">角色</div>
+    <div class="dc-row" id="roleRow"></div>
+
+    <div class="dc-lab">数据态（仅账本页生效）</div>
+    <div class="dc-row" id="stateRow"></div>
+
+    <div class="dc-sep"></div>
+    <div class="dc-lab">屏直达（14 屏）</div>
+    <div id="screenList"></div>
+
+    <div class="dc-foot">
+      <button data-dc-reset onclick="resetDemo()">复位</button>
+      <button onclick="toggleAnno()">标注层</button>
+      <button data-dc-toggle onclick="togglePanel()">收起 (H)</button>
+    </div>
+    <div class="dc-sub" style="margin-top:8px;color:#8A90A0">快捷键：H 收起 · ← → 上下屏</div>
+  </div>
+</div>
+
+<!-- ══ 类目字典：**运行时真源**（2026-11-30 拍板「走字典」，以 `21` §0.1 R3 为准）═════════════
+     独立 script 区块，**必须**排在下面主脚本 `var CATS = window.__LEDGER_CATS__` 之前。
+     内容逐项等于 `14-…prompt` §1 的 10 个 code（顺序 + code + 中文名全等）—— 这是断言 V2′/V4′ 的
+     期望值来源。M0 接后端时，整块由接口返回的同形数据替换，渲染侧代码零改动。
+     🔴 三条硬契约，任何一条破掉，「注入对抗」立刻退化成假绿：
+       ① 下游 `var CATS = window.__LEDGER_CATS__` 是**直接引用**：不 Object.assign 拷贝、不深拷贝、不 freeze；
+          ⚠ 也**刻意不写** `|| { …再抄一份 10 项… }` 这种兜底：那个 `||` 右侧就是**第二份真源**，
+          它只会在「注入脚本没跑」时才生效，而那种情况下整页 JS 本来就已经坏了 ——
+          用一份能悄悄过期的副本去兜一个不会发生的场景，代价是永久多一处要同步的地方。
+          （`21` §4.1 表格里写的是 `|| {…}`；本批按 team-lead 2026-11-30 最终裁定「常量就是第四份快照」
+          改为纯直接引用，差异已报给 team-lead。引用一断由断言守卫 G6 硬失败，不会静默。）
+       ② 全文件不得出现 `CATS = …` 重新赋值（引用一断，注入就落不到渲染器上）；
+       ③ 断言脚本里有一条守卫 `window.CATS === window.__LEDGER_CATS__`，为假直接 GUARD-FAIL 退出。
+          —— 没有这条守卫，「引用同一性」只是文档里的一句话。 -->
+<script>
+window.__LEDGER_CATS__ = {
+  expense: [
+    ['餐饮', 'food'], ['交通', 'transport'], ['购物', 'shopping'], ['居家', 'home'],
+    ['娱乐', 'fun'], ['医疗', 'medical'], ['教育', 'edu'], ['人情', 'social'], ['其他', 'other']
+  ],
+  income: [['工资', 'salary']]
+};
+</script>
+<script>
+const DEMO = {
+  screens: {
+    ledger:      { el: 'screen-ledger',      label: 'S1 账本页',        group: '主路径' },
+    record:      { el: 'screen-record',      label: 'S2 录音中',        group: '主路径' },
+    recognizing: { el: 'screen-recognizing', label: 'S3 识别中',        group: '主路径' },
+    confirm:     { el: 'screen-confirm',     label: 'S4 确认卡 high',   group: '主路径' },
+    confirmMonth:{ el: 'screen-confirm-month', label: 'S4b 只说月份',    group: '主路径' },
+    confirmNodate:{ el: 'screen-confirm-nodate', label: 'S4c 日期未识别', group: '主路径' },
+    multi:       { el: 'screen-multi',       label: 'S5 多笔确认',      group: '分支' },
+    manual:      { el: 'screen-manual',      label: 'S6 手动输入',      group: '分支' },
+    fail:        { el: 'screen-fail',        label: 'S7 没听清',        group: '异常' },
+    auth:        { el: 'screen-auth',        label: 'S8 权限被拒',      group: '异常' },
+    privacy:     { el: 'screen-privacy',     label: 'S11 隐私授权',     group: '异常' },
+    unavailable: { el: 'screen-unavailable', label: 'S9 服务不可用',    group: '异常' },
+    edit:        { el: 'screen-edit',        label: 'S10 改 / 删',      group: '分支' },
+    expired:     { el: 'screen-expired',     label: 'S12 登录已过期',   group: '异常' }
+  },
+  presets: [
+    { id:'p1', label:'说一句「午饭三十五」· 确认卡', role:'user', screen:'confirm', state:'normal',
+      why:'主路径：确认卡默认折叠成一行，3 秒能点完' },
+    { id:'p2', label:'第一次打开 · 空账本', role:'user', screen:'ledger', state:'empty',
+      why:'空态是否教会用户怎么说第一句' },
+    { id:'p3', label:'一句六笔 · 超 5 笔只记前 5 笔', role:'user', screen:'multi', state:'normal',
+      why:'多笔堆叠是否能逐张移除、不误导合计（第 6 笔灰掉标「未记」）' },
+    { id:'p4', label:'环境太吵 · 没听清', role:'user', screen:'fail', state:'unclear',
+      why:'失败是否说清「没记成」，而不是假装成功' },
+    { id:'p5', label:'拒绝了麦克风权限', role:'user', screen:'auth', state:'scope',
+      why:'拒绝后是否有唯一恢复入口 + 手输兜底' },
+    { id:'p6', label:'语音暂时用不了（服务不可用）', role:'user', screen:'unavailable', state:'normal',
+      why:'不是用户能修的问题，别再让他反复重试' },
+    { id:'p7', label:'未登录用户进来', role:'guest', screen:'ledger', state:'forbidden',
+      why:'登录墙是否给出「先看看」的出口' },
+    { id:'p8', label:'账本加载失败', role:'user', screen:'ledger', state:'error',
+      why:'失败态是否明确「账没丢」，只有一条恢复路径' },
+    { id:'p9', label:'没听出类别 · 分类要自己点', role:'user', screen:'confirm', state:'normal',
+      why:'分类没命中时，是提示用户点一下，而不是默默归到「其他」' },
+    { id:'p10', label:'第一次点麦克风 · 隐私授权', role:'user', screen:'privacy', state:'normal',
+      why:'第一次点麦克风先撞隐私授权时，会不会以为是坏了' },
+    { id:'p11', label:'登录已过期 · 这句还没记上', role:'user', screen:'expired', state:'normal',
+      why:'录音上传时 token 过期，用户要知道这句没记上、且能重说 / 手输' },
+    { id:'p12', label:'网络断了（不是没听清）', role:'user', screen:'fail', state:'offline',
+      why:'把网络问题说成环境吵，用户会一遍遍重说' },
+    { id:'p13', label:'语音不可用 · 按钮置灰', role:'user', screen:'ledger', state:'normal',
+      why:'语音服务不可用时，是提前置灰，而不是按了才报错' },
+    { id:'p14', label:'权限被拒后去设置打开', role:'user', screen:'auth', state:'scope',
+      why:'拒绝了不会再弹窗，只能引导设置页；开完回来要自动续' },
+    { id:'p15', label:'iOS 系统没给微信麦克风', role:'user', screen:'auth', state:'system',
+      why:'设置页没有麦克风开关时要能说清去手机设置，而不是死循环' },
+    { id:'p16', label:'只说月份 ·「11月晚上交的物业费二百」', role:'user', screen:'confirmMonth', state:'normal',
+      why:'没说到哪天：日期行必须是「11月 · 哪天？」，且选日之前主按钮不可点' },
+    { id:'p17', label:'日期没识别出来 ·「上上周晚上三买菜30」', role:'user', screen:'confirmNodate', state:'normal',
+      why:'日期 fallback 不等于整笔丢弃：30 元与分类照记，只把日期行置「未识别，点这里选」' }
+  ],
+  states: { normal:'正常', empty:'空态', loading:'加载中', error:'加载失败', forbidden:'未登录' },
+  roles: { user:'已登录用户', guest:'未登录用户' }
+};
+
+const ORDER = Object.keys(DEMO.screens);
+let cur = 'ledger';
+var recTimer = null;   // 「识别中 → 确认卡」的模拟延迟句柄；任何切屏都要先掐掉，否则取消后会被拽回确认卡
+
+function go(key, skipHash) {
+  if (!DEMO.screens[key]) return;
+  if (recTimer) { clearTimeout(recTimer); recTimer = null; }   // 先清后切：离开识别屏即作废这次识别
+  cur = key;
+  document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); });
+  var el = document.getElementById(DEMO.screens[key].el);
+  if (!el) return;
+  el.classList.add('active');
+  // 录音态 = 下半屏面板压在账本上 ⇒ 账本留在下面可见、但由 .rec-dim 那层拦掉点击。
+  // ⚠ 账本只加 .behind、不加 .active：全文件有断言按 document.querySelector('.screen.active').id
+  //    判「当前在哪一屏」，两个 .active 会让它取到 DOM 里靠前的 screen-ledger，判据就假了。
+  var ledBehind = document.getElementById('screen-ledger');
+  if (ledBehind) ledBehind.classList.toggle('behind', key === 'record');
+  // 有屏内子态的屏（S7 / S8）用它声明的默认子态，其它屏回到 normal
+  if (key !== 'ledger') el.setAttribute('data-demo-state', el.getAttribute('data-demo-default') || 'normal');
+  el.scrollTop = 0;
+  // A（吸底）配套：多笔屏改造后它的滚动容器是屏内的 .body，不再是被 .screen 本身
+  // ⇒ 不跟着归零的话，「离开再回来还停在半中间」是改造前不存在的新行为（实测 改前=0 / 改后=99）。
+  // 其它屏的 .body 不可滚，这一句对它们是空操作。
+  var bd = el.querySelector('.body');
+  if (bd) bd.scrollTop = 0;
+  document.querySelectorAll('[data-dc-screen]').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-dc-screen') === key);
+  });
+  if (!skipHash) location.hash = key;
+  // 录音计时只在 S2 跑：进 S2 归零重计，离开即停（底条中段「录音中 · 00:0X」的唯一数据源）
+  if (key === 'record') startRecClock(); else stopRecClock();
+  closeDrawer();
+}
+
+function applyState(st) {
+  document.querySelectorAll('[data-dc-state]').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-dc-state') === st);
+  });
+  var led = document.getElementById('screen-ledger');
+  led.setAttribute('data-demo-state', st);
+  if (cur !== 'ledger') go('ledger');
+}
+
+function setRole(r) {
+  document.documentElement.setAttribute('data-demo-role', r);
+  document.querySelectorAll('[data-dc-role]').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-dc-role') === r);
+  });
+  var led = document.getElementById('screen-ledger');
+  if (r === 'guest') led.setAttribute('data-demo-state', 'forbidden');
+  else if (led.getAttribute('data-demo-state') === 'forbidden') led.setAttribute('data-demo-state', 'normal');
+  setVoiceState(r === 'guest' ? 'guest' : 'on');
+}
+
+function applyPreset(id) {
+  var p = DEMO.presets.filter(function (x) { return x.id === id; })[0];
+  if (!p) return;
+  setRole(p.role);
+  go(p.screen);
+  if (p.screen === 'ledger') applyState(p.state);
+  // 屏内子态一律显式写死，不靠"继承上一个场景"，否则场景之间互相污染
+  setVoiceState(id === 'p13' ? 'off' : (p.role === 'guest' ? 'guest' : 'on'));
+  var fs = document.getElementById('screen-fail');
+  if (fs) fs.setAttribute('data-demo-state', id === 'p12' ? 'offline' : 'unclear');
+  var au = document.getElementById('screen-auth');
+  if (au) au.setAttribute('data-demo-state', id === 'p15' ? 'system' : 'scope');
+  if (id === 'p9') {
+    var c = document.getElementById('chips');
+    if (c) {
+      c.style.display = 'flex';
+      Array.prototype.forEach.call(c.children, function (x) { x.classList.toggle('on', x.textContent === '其他'); });
+    }
+    var mh = document.getElementById('midHint');
+    if (mh) mh.style.display = 'block';
+  }
+  document.querySelectorAll('[data-dc-preset]').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-dc-preset') === id);
+  });
+  toast(p.why);
+}
+
+function resetDemo() { privAgreed = false; applyPreset('p1'); }   // 复位同时重置隐私一次性标记，保证能反复演示
+function togglePanel() { document.getElementById('dc').classList.toggle('collapsed'); }
+function toggleAnno() {
+  var h = document.documentElement;
+  h.setAttribute('data-demo-anno', h.getAttribute('data-demo-anno') === 'on' ? 'off' : 'on');
+}
+// ── A（9304）：方向 + 分类 chips，一份数据驱动 ────────────────────────────────
+// 类目口径取 14 号 prompt §1 的 10 个 code（other/food/transport/shopping/home/fun/medical/edu/social/salary），
+// 中文名与该文一致（「居家」不是「居住」）。收入方向当前只有 salary 一类。
+// 为什么用数据而不是两份死 DOM：加类目/改类目名只动字典一行；写两份 DOM 时改一处必然漏另一处。
+// 🔴 2026-11-30「走字典」：这里是**直接引用**运行时真源（上面那个独立 script 区块里的对象），
+//    不是拷贝、不是 freeze。注入 `window.__LEDGER_CATS__.expense = [...]` 就是在改 CATS.expense 本身。
+//    ⚠ 全文件不许再出现 `CATS = …` —— 一重新赋值引用就断，注入不再落到渲染器上（断言 V4′d 会变假绿，
+//    靠断言脚本里 `window.CATS === window.__LEDGER_CATS__` 那条守卫兜住）。
+var CATS = window.__LEDGER_CATS__;
+var CONFIRM_DIR = 'expense';
+// 当前选中的类目 code。M0 接字典后由**模型返回的 category_code** 写入；原型里没有模型，
+// 落回该方向首项（= 今天的行为）。留这个变量是为了 renderChips 那句不再写死 i === 0。
+var CONFIRM_SELECTED = null;
+
+// 🔴 类目数据的**唯一入口**（2026-11-30，21 号 §4.1「单一入口」）：
+//   M0 接字典时只改这一个函数体，renderChips / setDir / 首帧零改动。
+//   返回值语义刻意定成「**恒为数组**」，而不是 null：
+//     · 缺该方向  → []（`CATS[dir]` 是 undefined）
+//     · 该方向是空数组 → []（R2：`!CATS[dir]` 挡不住 `[]`，[] 是 truthy）
+//     · 该方向不是数组 → []
+//   为什么不返 null：null 会让下游 `list.length` / `list.forEach` 直接 TypeError（白屏级），
+//   而「有没有项」用 `!list.length` 判就够了 —— 一个值型，一个空型，别混。
+function getCats(dir) {
+  var list = CATS[dir];
+  return Array.isArray(list) ? list : [];
+}
+
+function renderChips(dir) {
+  var box = document.getElementById('chips');
+  if (!box) return;
+  var list = getCats(dir);                  // 单一入口；缺键 / 空数组都得到 []
+  box.innerHTML = '';                       // 整组重渲染：绝不「追加」，否则切回来会叠出 10 个
+  // 🔴 先清空**再**返回（21 号 §4.1）：只 return 不清空，会残留上一个方向的 chips ——
+  //    「点了没反应还看着旧选项」比全空更误导，用户会拿旧选项当真。
+  if (!list.length) {
+    // 缺键与空数组在这里已经不可区分（都成了 []），所以用 CATS[dir] 原值判类型，只为一句话说得准。
+    console.warn('[chips] 方向「' + dir + '」没有可用类目（' + (CATS[dir] === undefined ? '字典缺该键' : '该方向是空数组') + '），已清空并降级。');
+    return;
+  }
+  var selected = (CONFIRM_SELECTED && list.some(function (p) { return p[1] === CONFIRM_SELECTED; }))
+    ? CONFIRM_SELECTED : list[0][1];
+  CONFIRM_SELECTED = selected;
+  list.forEach(function (pair) {
+    var c = document.createElement('div');
+    c.className = 'chip' + (pair[1] === selected ? ' on' : '');   // 选中 = CONFIRM_SELECTED，不是数组第 0 项
+    c.textContent = pair[0];
+    c.setAttribute('data-cat', pair[1]);             // 供走查/断言追溯中文名 ↔ code
+    box.appendChild(c);
+  });
+}
+
+// #confirmCat 的**唯一写入者**：跟随当前 .on 的那个 chip。
+// 由 setDir 与**首帧**共用（首帧不走 setDir：那会触发 toast，进屏就弹「改成支出」是明显 bug）。
+// ⚠ 唯一写入者 = DRY 的自然结果，不是「只有一个写入者所以判定力弱」：
+//    判定力由断言脚本里 V3′ 的**篡改自检**保证（改完 tag 且不重渲染 ⇒ 必须红）。
+function syncTag(dir) {
+  var tag = document.getElementById('confirmCat');
+  if (!tag) return;
+  var on = document.querySelector('#chips .chip.on');
+  if (!on) {                                   // 该方向没有可用类目：不留上一次的值（否则 tag 说的是别的方向的类目）
+    tag.textContent = '—';
+    tag.setAttribute('data-cat', '');
+    return;
+  }
+  tag.textContent = (on.textContent || '').trim();
+  tag.setAttribute('data-cat', on.getAttribute('data-cat') || '');
+}
+
+// 空方向的提示节点（缺键 / 空数组两态共用）。语义专一，不复用 #midHint。
+function showChipsEmpty(on) {
+  var el = document.getElementById('chipsEmpty');
+  if (el) el.style.display = on ? 'block' : 'none';
+}
+// 切方向：只挪 .on 的白底（不新增颜色语义），同步 fold-line 上的类目 tag，并整组重渲染 chips。
+// ⚠ 不自动展开 chips —— 展开会改变抽屉高度，确认卡的首屏形态是别的用例的判据。
+function setDir(dir) {
+  // 🔴 2026-11-30（21 号 §4.1）：**不许静默 return**。
+  //    旧写法 `if (!CATS[dir]) return;` 在字典缺该方向时：不渲染、不提示、连 data-dir 都不更新
+  //    ⇒ 用户看到「点了没反应」，比「借用另一个方向」更难查（后者是静默错账的源头）。
+  //    **也不许把守卫整条删掉**：删了之后 list.forEach(undefined) 会 TypeError，等于把静默故障换成 pageerror。
+  //    只有第三条路：照常切方向 + 清空 chips + 一行提示（#chipsEmpty）+ 警告（renderChips 里的 console.warn）。
+  var list = getCats(dir);                       // 恒为数组；缺键 / 空数组都是 []（R2 一起挡住）
+  CONFIRM_DIR = dir;
+  var seg = document.getElementById('confirmDir');
+  if (seg) {
+    seg.setAttribute('data-dir', dir);
+    Array.prototype.forEach.call(seg.children, function (d) {
+      d.classList.toggle('on', d.getAttribute('data-dir') === dir);
+    });
+  }
+  renderChips(dir);
+  syncTag(dir);                                  // tag 跟随当前 .on 的 chip，不再取 CATS[dir][0]
+  showChipsEmpty(!list.length);                   // 缺键 / 空数组 ⇒ 打开 #chipsEmpty
+  // 说真话：这里原来写死「工资」。income 一旦有第二个类目、或运营把「工资」改名成「薪水」，
+  // 写死的那句就开始骗人 —— 所以读当前方向首项的**中文名**（pair[0]）。
+  toast(!list.length ? '该类目暂不可用，请稍后重试'
+       : (dir === 'income' ? '改成收入 · 类目为「' + list[0][0] + '」' : '改成支出'));
+}
+function toggleChips() {
+  var c = document.getElementById('chips');
+  c.style.display = c.style.display === 'none' ? 'flex' : 'none';
+}
+function closeDrawer() { /* 本稿为独立屏，非真实抽屉 */ }
+
+var tId;
+function toast(msg) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(tId);
+  tId = setTimeout(function () { t.classList.remove('on'); }, 2200);
+}
+let privAgreed = false;   // 本次会话的一次性标记；刷新即重置（不用 localStorage，避免永久记住）
+
+// 语音入口三态：on 正常 / off 语音不可用（提前置灰）/ guest 未登录
+// 置灰两态点的不是「录音」，而是点开 FAB 上方的小浮层（提示 + 下一步动作）；
+// 这是原 .vb-hint / .vb-manual 在新形态下的落点，语义（提前置灰、给兜底出口）不变。
+function setVoiceState(st) {
+  var list = document.querySelectorAll('#screen-ledger .voicebar-wrap:not(.voicebar-wrap-guest)');
+  Array.prototype.forEach.call(list, function (w) {
+    w.setAttribute('data-voice-state', st);
+    w.classList.remove('pop-on');       // 切态先把浮层收回去，免得灰钮换了浮层还挂着
+  });
+}
+function barTap(el) {
+  var w = el && el.closest ? el.closest('.voicebar-wrap') : null;
+  var st = w ? (w.getAttribute('data-voice-state') || 'on') : 'on';
+  if (st === 'off' || st === 'guest') {   // 置灰态：开/关小浮层（含「手动记」/「去登录」）
+    if (w) w.classList.toggle('pop-on');
+    return;
+  }
+  startRec();
+}
+// 权限设置页往返：真机是 wx.openSetting → 用户操作 → onShow 复查；原型用 1.2s 模拟回来
+function simOpenSetting() {
+  toast('原型：wx.openSetting 拉起设置页');
+  setTimeout(function () {
+    var au = document.getElementById('screen-auth');
+    if (!au || cur !== 'auth') return;
+    if (au.getAttribute('data-demo-state') !== 'scope') return;
+    au.setAttribute('data-demo-state', 'scope-ok');
+    toast('麦克风已打开 —— 请重说一次，直接按住说');
+  }, 1200);
+}
+// 手输备注：≤30 字，硬截断并保住光标
+function limitNote(el) {
+  var max = parseInt(el.getAttribute('data-maxlen'), 10) || 30;
+  if (el.textContent.length <= max) return;
+  el.textContent = el.textContent.slice(0, max);
+  var r = document.createRange(), s = window.getSelection();
+  r.selectNodeContents(el);
+  r.collapse(false);
+  s.removeAllRanges();
+  s.addRange(r);
+}
+
+// ── 手输屏两处交互（B4 金额校验 / B5 时间快选；2026-11-30 拍板，只动前端原型，不涉及后端）──
+// B4：金额留空或 = 0 ⇒ 就地红字 + 输入框描红，**不跳转、不落库**。
+//     改前这里是裸 saved()：0 元能直接提交并 toast「记上了」—— 假成功比报错更糟。
+//     判据用 !(val > 0)：NaN（空 / 只有小数点）、0、负数一并挡住，不用另写三支。
+function manualSubmit(btn) {
+  var inp = document.getElementById('manualAmt');
+  var msg = document.getElementById('manualAmtMsg');
+  var raw = inp ? (inp.textContent || '').replace(/[^0-9.]/g, '') : '';
+  var val = raw ? parseFloat(raw) : NaN;
+  if (!(val > 0)) {
+    if (msg) msg.style.display = 'block';
+    if (inp) {
+      inp.classList.add('err');                      // 复用 .form-row .input.err（--danger 描边）
+      inp.classList.add('blink');                    // 复用 .num.focus 的焦点线观感，900ms 一次
+      setTimeout(function () { inp.classList.remove('blink'); }, 900);
+    }
+    toast('金额要大于 0');
+    return;                                          // return 在 saved()/go() 之前 ⇒ 不跳转
+  }
+  if (msg) msg.style.display = 'none';
+  if (inp) inp.classList.remove('err');
+  // B（9307）：成功提示里的日期必须跟手输屏当前选中的那个走 —— 选「昨天」还提示「今天」是错账提示，
+  //   比不提示更糟（用户以为记到今天，实际记到昨天，事后找不到）。pickManualDate 已把选择写进 data-date-label。
+  saved(btn, manualDateLabel());
+}
+// 手输屏当前日期标签：没选过就是今天（与 #manualDateText 初始值「今天」同源 —— 只到日、不带时分），不另存状态。
+function manualDateLabel() {
+  var t = document.getElementById('manualDateText');
+  return (t && t.getAttribute('data-date-label')) || '今天';
+}
+// B5 轻量版：时间行只给三个快选项（今天 / 昨天 / 前天），**不做日历控件**。
+//   原型基准日固定 11月27日，与账本页「今天 11月27日 / 昨天 11月26日 / 11月25日」同源。
+var MANUAL_DATE_ABS = { '今天': '11月27日', '昨天': '11月26日', '前天': '11月25日' };
+function pickManualDate(day, chip) {
+  var t = document.getElementById('manualDateText');
+  var box = document.getElementById('manualDatePick');
+  if (!t || !MANUAL_DATE_ABS[day]) return;
+  // 82 号 §4.8：这里**只换日期**。原实现要从已有文本里回捞钟点（hm 正则 + 一个写死的旧时刻兜底），
+  // 那是「时间精度到分」留下的尾巴 —— 已被整两行删除，手输屏不再自带时分。
+  t.textContent = day;
+  t.setAttribute('data-date-label', day);                // 供走查/断言追溯
+  t.setAttribute('data-date-abs', MANUAL_DATE_ABS[day]);
+  if (box) {
+    Array.prototype.forEach.call(box.children, function (c) { c.classList.toggle('on', c === chip); });
+    box.style.display = 'none';                          // 选完即收，与确认卡 pickDate 同一手感
+  }
+  toast('日期改成 ' + MANUAL_DATE_ABS[day]);
+}
+
+// ── 以下 4 个是确认卡（S4b/S4c）与 S2 底条的**纯交互胶水**，都不改录音状态机 ──
+// 就地展开/收起一组候选（S4c 的「点这里选」= 复用缺金额进编辑态那套，零新增组件）
+function toggleById(id) {
+  var e = document.getElementById(id);
+  if (e) e.style.display = e.style.display === 'none' ? 'flex' : 'none';
+}
+// 日期点选：写卡面 → 精度转 day → 收候选 → 放开「记上」主按钮（13 V13②：选日之前主按钮不可点）
+function pickDate(dateId, chipId, text, btnId, ms) {
+  var d = document.getElementById(dateId);
+  if (d) {
+    d.textContent = text;
+    d.setAttribute('data-date-precision', 'day');
+    d.setAttribute('data-date-from-fallback', 'false');
+    d.setAttribute('data-occurred-at-ms', ms || '');
+    d.style.color = 'var(--t2)';
+  }
+  var c = document.getElementById(chipId);
+  if (c) c.style.display = 'none';
+  var dr = d && d.closest ? d.closest('.drawer') : null;   // 选了具体日子，「哪天？」这类提示就撤掉
+  if (dr) Array.prototype.forEach.call(dr.querySelectorAll('.date-hint'), function (h) { h.style.display = 'none'; });
+  if (btnId) { var b = document.getElementById(btnId); if (b) b.removeAttribute('disabled'); }
+  toast('日期：' + text);
+}
+// ── S2 底条横向手势（2026-11-27 改版：上/下 → 左/右）──
+//   往左松手（dx ≤ -56）= willCancel → 调既有的 cancelRec()（这一句不记、不落账）
+//   往右松手（dx ≥ +56）= willAccept → 走既有的「松开结束」那条路径（进识别中 → 确认卡）
+//   🔴 中性松手（|dx| < 56）同样 = willAccept —— 微信「松手即发送」的心智，最高频意图，
+//      不许让它变成「什么都不发生」。左右滑只是「改主意」的显式路径。
+//   🔴 barSlid 卫兵：手势松手后浏览器会补发一个 click，不清掉会把这次录音又续成识别中；
+//      现在**两个方向都置位**（原来只有取消方向置位）。
+var barX0 = null, barSlid = false, barDx = 0, barState = 'mid';
+var RB_MAX = 56;   // 原型演示阈值统一 56px；真机建议右滑阈值更小（右 +32 / 左 −56），见 CSS 注释
+
+function barPaint() {
+  var L = document.getElementById('arcL'), R = document.getElementById('arcR'),
+      W = document.getElementById('arcWrap'), S = document.getElementById('rbState');
+  if (L) L.classList.toggle('active', barState === 'cancel');   // willCancel：左半弧高亮（红）+ 放大
+  if (R) R.classList.toggle('active', barState === 'accept');   // willAccept：右半弧高亮（品牌橙）+ 放大
+  if (W) W.setAttribute('data-drag', barState);                 // mid/cancel/accept：只切中央文案，不参与判定
+  if (S) {
+    // 中性态交给 #rbClock 的计时（「录音中 00:0X」），只有两态才写这句
+    S.textContent = barState === 'cancel' ? '松手取消'
+                  : (barState === 'accept' ? '松手结束' : '');
+  }
+}
+function barSetDx(dx) {
+  barDx = Math.max(-RB_MAX, Math.min(RB_MAX, dx));   // 限幅 [-56, +56]
+  var k = document.getElementById('rbKnob');
+  if (k) k.style.transform = 'translateX(' + barDx + 'px)';
+  var st = barDx <= -RB_MAX ? 'cancel' : (barDx >= RB_MAX ? 'accept' : 'mid');
+  if (st !== barState) { barState = st; barPaint(); }
+}
+function barReset() {
+  barDx = 0; barState = 'mid';
+  var k = document.getElementById('rbKnob');
+  if (k) k.style.transform = 'translateX(0px)';
+  barPaint();
+}
+function recSlideDown(e) {
+  var t = (e.touches && e.touches[0]) || e;
+  barX0 = t.clientX; barSlid = false; barReset();
+  if (!e.touches) {   // 鼠标：move/up 挂到 document，否则指针一离开底条就收不到（真机 touch 无此问题）
+    document.addEventListener('mousemove', recSlideMove);
+    document.addEventListener('mouseup', recSlideEnd);
+  }
+}
+function recSlideMove(e) {
+  var t = (e.touches && e.touches[0]) || e;
+  if (barX0 === null) return;
+  barSetDx(t.clientX - barX0);
+}
+function recSlideEnd() {
+  var ended = barState;          // 松手瞬间的判定结果（先记住，再复位视觉）
+  var hadPress = barX0 !== null;
+  barX0 = null;
+  document.removeEventListener('mousemove', recSlideMove);
+  document.removeEventListener('mouseup', recSlideEnd);
+  barReset();                    // 视觉复位，下一次按住从中间开始
+  if (!hadPress) return;
+  barSlid = true;                // 🔴 两个方向都置位：手势后浏览器补发的 click 一律吃掉
+  if (ended === 'cancel') { toast('这次没记'); cancelRec(); return; }
+  acceptRec();                   // accept 与 mid（中性松手）都走「结束并接受」
+}
+function barAbort() {            // touchcancel / 系统打断：只复位视觉，不判定接受也不判定取消
+  barX0 = null;
+  document.removeEventListener('mousemove', recSlideMove);
+  document.removeEventListener('mouseup', recSlideEnd);
+  barReset();
+}
+function barClick() {
+  if (barSlid) { barSlid = false; return; }   // 手势松手后浏览器补发的 click，别让它把这次识别又续上
+  acceptRec();
+}
+function acceptRec() {           // 复用既有的「松开结束 → 识别中 → 确认卡」路径，不另写状态机
+  var h = document.getElementById('recHit');
+  if (h) h.click();
+}
+document.getElementById('recBar').addEventListener('touchstart', recSlideDown, { passive: true });
+document.getElementById('recBar').addEventListener('touchmove', recSlideMove, { passive: true });
+document.getElementById('recBar').addEventListener('touchend', recSlideEnd);
+document.getElementById('recBar').addEventListener('touchcancel', barAbort);
+document.getElementById('recBar').addEventListener('mousedown', recSlideDown);
+
+// 底条中段计时「录音中 · 00:0X」：只在 S2 存活；离开 S2 由 go() 停表
+var recSec = 0, recTick = null;
+function renderRecClock() {
+  var e = document.getElementById('rbClock');
+  if (e) e.textContent = '录音中 00:' + String(Math.min(recSec, 59)).padStart(2, '0');
+}
+function startRecClock() {
+  stopRecClock();
+  recSec = 0; renderRecClock();
+  recTick = setInterval(function () { recSec++; renderRecClock(); }, 1000);
+}
+function stopRecClock() {
+  if (recTick) { clearInterval(recTick); recTick = null; }
+  recSec = 0;
+}
+
+function startRec() {
+  var it = document.getElementById('recInterrupt');
+  if (it) it.style.display = 'none';
+  if (!privAgreed) { go('privacy'); return; }
+  go('record');
+}
+function agreePrivacy() { privAgreed = true; go('record'); }
+
+// dateLabel 是这个可选参数唯一的作用：让提示语跟屏内当前选择走（手输屏用；其它调用点不传 = 今天）
+function saved(btn, dateLabel) {
+  if (btn) {
+    if (btn.getAttribute('data-busy') === '1') return;
+    btn.dataset.label = btn.textContent;   // 按屏记住点击前的原文案，回来照原样还原
+    btn.setAttribute('data-busy', '1');
+    btn.setAttribute('disabled', 'disabled');
+    btn.textContent = '记着呢…';
+    setTimeout(function () {
+      btn.removeAttribute('data-busy');
+      btn.removeAttribute('disabled');
+      btn.textContent = btn.dataset.label || (btn.id === 'multiBtn' ? '全部记上（5）' : '记上了');
+    }, 1400);
+  }
+  go('ledger');
+  setTimeout(function(){ toast('记上了，已在' + (dateLabel || '今天') + '最上面'); }, 120);
+}
+
+function cancelRec() { go('ledger'); setTimeout(function(){ toast('已取消，这句没记'); }, 100); }
+function abortRec() { go('ledger'); setTimeout(function(){ toast('已取消，这句没记'); }, 100); }
+function restartRec() {
+  var it = document.getElementById('recInterrupt');
+  if (it) it.style.display = 'none';
+  go('record');
+}
+function simInterrupt() {
+  var it = document.getElementById('recInterrupt');
+  if (it) it.style.display = 'flex';
+}
+
+function removeCard(el) {
+  var card = el.closest('.mcard');
+  if (card) card.remove();
+  // C（2026-11-30 拍板，走路 1）：第 6 笔**不再是 .mcard**、也不在 #multiList 里
+  //   ⇒ 「会记的卡」= 屏上所有 .mcard，不再需要 :not([data-skipped]) 把自己排除（那是 B 9307 影子卡的写法）。
+  //   「听清 N 笔」的 N 来自 #multiList 的 data-heard-count（= keep + dropped_count）。
+  //   🔴 不能靠 all + 1 猜：溢出 3 笔时会猜成 6，真值是 8（20 号 §6.1 的警告）。
+  //   也刻意**不再保留** `var all = …` —— C 之后它没有第二个用途，留着就是一条「算了没人读」的死数据。
+  var listEl = document.getElementById('multiList');
+  var heard  = Number(listEl && listEl.getAttribute('data-heard-count')) || 0;
+  var keep = document.querySelectorAll('#multiList .mcard');
+  var sum = 0;
+  Array.prototype.forEach.call(keep, function (c) {
+    var t = c.querySelector('.a') ? c.querySelector('.a').textContent : '';
+    sum += parseFloat(t.replace(/[^0-9.]/g, '')) || 0;
+  });
+  var tot = document.getElementById('multiTotal');
+  if (tot) tot.textContent = '¥' + sum.toFixed(2);
+  var title = document.getElementById('multiTitle');
+  if (title) title.innerHTML = '听清 <b>' + heard + ' 笔</b>，这次记 <b>' + keep.length + ' 笔</b>，删掉不要的再一起记上';
+  var btn = document.getElementById('multiBtn');
+  if (btn) {
+    btn.textContent = '全部记上（' + keep.length + '）';
+    if (keep.length === 0) btn.setAttribute('disabled', 'disabled');
+    else btn.removeAttribute('disabled');
+  }
+  if (keep.length === 0) {
+    var e = document.getElementById('multiEmpty');
+    if (e) e.style.display = 'block';
+    var l = document.getElementById('multiList');
+    if (l) l.style.display = 'none';
+  }
+  toast('已移除这一笔');
+}
+
+// 只认「波形 + 麦克风」这块的点击；取消 / 中断层 / 重说 都在容器外，不再被冒泡误触发
+document.getElementById('recHit').addEventListener('click', function () {
+  var it = document.getElementById('recInterrupt');
+  if (it && it.style.display === 'flex') return;
+  go('recognizing');
+  recTimer = setTimeout(function () {
+    if (cur !== 'recognizing') return;   // 二次保险：人已经离开了识别屏，就别再把确认卡糊上来
+    recTimer = null;
+    go('confirm');
+  }, 1100);
+});
+
+(function build() {
+  var w = document.getElementById('wave');
+  for (var i = 0; i < 9; i++) {
+    var b = document.createElement('i');
+    b.style.animationDelay = (-i * 0.13) + 's';
+    w.appendChild(b);
+  }
+  var pl = document.getElementById('presetList');
+  DEMO.presets.forEach(function (p) {
+    var btn = pl.querySelector('[data-dc-preset="' + p.id + '"]');
+    if (btn) btn.onclick = function () { applyPreset(p.id); };
+  });
+  var rr = document.getElementById('roleRow');
+  Object.keys(DEMO.roles).forEach(function (r) {
+    var b = document.createElement('button');
+    b.setAttribute('data-dc-role', r);
+    b.textContent = DEMO.roles[r];
+    b.onclick = function () { setRole(r); };
+    rr.appendChild(b);
+  });
+  var sr = document.getElementById('stateRow');
+  Object.keys(DEMO.states).forEach(function (s) {
+    var b = document.createElement('button');
+    b.setAttribute('data-dc-state', s);
+    b.textContent = DEMO.states[s];
+    b.onclick = function () { applyState(s); };
+    sr.appendChild(b);
+  });
+  var sl = document.getElementById('screenList');
+  ORDER.forEach(function (k) {
+    var b = document.createElement('button');
+    b.className = 'dc-btn';
+    b.setAttribute('data-dc-screen', k);
+    b.textContent = DEMO.screens[k].label + ' · ' + DEMO.screens[k].group;
+    b.onclick = function () { go(k); };
+    sl.appendChild(b);
+  });
+  document.getElementById('annoCount').textContent = document.querySelectorAll('[data-anno]').length;
+  if (location.hash && DEMO.screens[location.hash.slice(1)]) go(location.hash.slice(1), true);
+  else applyPreset('p1');
+})();
+
+// A（9304）：chips 必须由 CATS 渲染，首屏不渲染就是空的（DOM 里已无写死的 9 个 chip）。
+// 放在这里是因为 script 在全部 .screen 之后，DOM 已就绪；早于此调用会拿不到 #chips。
+renderChips(CONFIRM_DIR);
+// 2026-11-30：首帧**必须**同步 tag。renderChips 只写 chips、不碰 #confirmCat —— 这正是
+// 「静态值 vs chips 首项」不一致的成因（字典把「交通」排首位时 tag 仍说「餐饮」）。
+// 🔴 首帧**不走 setDir**：setDir 末尾有 toast，进屏就弹「改成支出」是明显 bug。
+//    所以抽 syncTag(dir) 由 setDir 与首帧共用（21 号 §3.4b 的前提：syncTag 是 tag 唯一写入者）。
+syncTag(CONFIRM_DIR);
+showChipsEmpty(!getCats(CONFIRM_DIR).length);
+// 自检：引用一断，V4′d 的注入就不再落到渲染器上（那时断言比的是自己的期望值 ⇒ 恒绿假象）。
+// 放在首帧之后，任何一步把 CATS 换掉都会在控制台留下痕迹。
+if (CATS !== window.__LEDGER_CATS__) {
+  console.error('[cats] CATS 已不是 window.__LEDGER_CATS__ 的引用 —— 注入对抗会退化成假绿，必须修。');
+}
+
+window.addEventListener('hashchange', function () {
+  var k = location.hash.slice(1);
+  if (DEMO.screens[k] && k !== cur) go(k, true);
+});
+document.addEventListener('keydown', function (e) {
+  // P2-1（309 判据 5）：输入框/contenteditable 内让行快捷键，避免输入 h/方向键误收面板、误跳屏
+  if (e.target && (e.target.isContentEditable || (e.target.matches && e.target.matches('input,textarea,[contenteditable="true"]')))) return;
+  if (e.key === 'h' || e.key === 'H') togglePanel();
+  if (e.key === 'ArrowRight') go(ORDER[(ORDER.indexOf(cur) + 1) % ORDER.length]);
+  if (e.key === 'ArrowLeft') go(ORDER[(ORDER.indexOf(cur) - 1 + ORDER.length) % ORDER.length]);
+});
+</script>
+</body>
+</html>

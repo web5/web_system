@@ -8,15 +8,15 @@
 
 | 指标 | 数量 |
 |---|---|
-| feature 总数 | 85 |
-| 有 requirements.md | 26 |
-| 有 design.md | 57 |
+| feature 总数 | 86 |
+| 有 requirements.md | 27 |
+| 有 design.md | 58 |
 | 仅 api-design | 10 |
 | 仅 page-spec | 7 |
 | 仅原型 | 3 |
 | 仅 inventory | 1 |
 | 空目录 | 0 |
-| 文件总数 | 155 |
+| 文件总数 | 159 |
 
 > 「文件总数」口径：`specs/<feature>/` 下递归的 `.md` 文件数（不含 `.sdd-baseline.json`、`prototype.html`、`.sql` 等非 md 产物）。
 
@@ -24,7 +24,7 @@
 
 > 形态判定与 `scripts/audit-specs.mjs` 同源（`scripts/lib/spec-rules.mjs`），不另立口径。
 
-### 有 design（57）
+### 有 design（58）
 
 | Feature | 状态 | 文件 | 最后更新 |
 |---|---|---|---|
@@ -58,6 +58,7 @@
 | [`iam-multi-system`](./iam-multi-system/) | 待评审 | requirements.md · design.md | 2026-11-06 |
 | [`kedou-ai-minigram`](./kedou-ai-minigram/) | 已实现 | requirements.md · design.md · page-spec-chat-en-style.md … +2 | 2026-11-06 |
 | [`kit-sop-enforcement`](./kit-sop-enforcement/) | 已实现 | design.md | 2026-11-06 |
+| [`ledger-minigram`](./ledger-minigram/) | 实施中 | requirements.md · design.md · api-design.md … +1 | — |
 | [`llm-models-unify`](./llm-models-unify/) | 待评审 | design.md · page-spec.md | 2026-11-06 |
 | [`module-env-ownership`](./module-env-ownership/) | 已实现 | design.md · api-design.md | 2026-11-06 |
 | [`mp-platform`](./mp-platform/) | 待评审 | design.md · api-design.md | 2026-11-06 |

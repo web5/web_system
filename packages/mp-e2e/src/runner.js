@@ -1,11 +1,14 @@
 /**
- * 统一 runner：用例发现 / 顺序执行 / 四态汇总 / exit code
+ * 统一 runner：用例发现 / 顺序执行 / 五态汇总 / exit code
  *
- * 四态语义：
- *   PASS     断言全过
- *   FAIL     任一断言失败（exit 1）
- *   BLOCKED  被 README「已知限制」明文条目挡住且确认非产品 bug（不计失败，exit 0）
- *   SKIP     环境不可用（launch 返回 null），runner 统一判（exit 0；MP_E2E_REQUIRE_ENV=1 时 exit 2）
+ * 五态语义（9817 方案①：新增 UNDETERMINED，对齐 41 §3.9 第三态「不可判定(原因)」）：
+ *   PASS          断言全过
+ *   FAIL          任一断言失败（exit 1）
+ *   UNDETERMINED  不可判定（环境阻断）：断言 message 命中白名单 code
+ *                 （41002/4040/4010/1146），跑了但环境塌了，这笔不判（exit 0 默认；
+ *                 MP_E2E_UNDETERMINED_AS_FAIL=1 时 exit 1）。🔴 FAIL 优先于本态，防洗白真 bug
+ *   BLOCKED       被 README「已知限制」明文条目挡住且确认非产品 bug（不计失败，exit 0）
+ *   SKIP          环境不可用（launch 返回 null），runner 统一判（exit 0；MP_E2E_REQUIRE_ENV=1 时 exit 2）
  *
  * 执行模型：版本一致性（git 身份，默认只打印；设 MP_E2E_EXPECT_SHA 才是硬判据）
  * → preflight（keys-guard + pages-guard + 试 launch）→ 顺序扫 casesDir/*.js
@@ -24,7 +27,34 @@ const { currentPath, stackPaths, pageData, waitForData, tabBarSelected } = requi
 const { getStorage, setStorage, removeStorage } = require('./storage');
 const { assertEqual, assertOk } = require('./assert');
 
-/** 步骤级执行：PASS/FAIL，不因单条失败中断（迁移自 helper.js L174–187） */
+/**
+ * 环境阻断 code 白名单（9817 / 41 §3.9）：只认这 4 个已知环境 code。
+ * 🔴 4000 = DTO 校验真失败、5000 = 先查后端日志再定、其余 = 未命中白名单 → 一律维持 FAIL，
+ * 防把真 bug 洗白成 UNDETERMINED（Q2 硬约束）。
+ */
+const ENV_BLOCK_CODES = ['41002', '4040', '4010', '1146'];
+// 只认带 code 标签的写法（body.code=4040 / code:4010 / "code":1146 …），
+// 避免把金额/笔数里的裸 4040 误判成环境阻断（message 特征）。
+const CODE_TOKEN_RE = /(?:body\s*\.\s*)?code['"]?\s*[:=]\s*['"]?(\d{1,6})['"]?/gi;
+
+/**
+ * 从一条 FAIL message 里识别环境阻断 code；命中白名单返回 code 字符串，否则 null。
+ * 保守规则：message 中只要出现任一「非白名单」code 标签（如 expected code=0 的 0），
+ * 即视为含真失败语义 → 返回 null，维持 FAIL（防洗白）。
+ */
+function detectEnvBlockedCode(message) {
+  if (typeof message !== 'string' || !message) return null;
+  const found = [];
+  CODE_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = CODE_TOKEN_RE.exec(message)) !== null) found.push(m[1]);
+  if (found.length === 0) return null;
+  // 任一命中非白名单 → 保守 FAIL
+  if (found.some((c) => !ENV_BLOCK_CODES.includes(c))) return null;
+  return ENV_BLOCK_CODES.includes(found[0]) ? found[0] : null;
+}
+
+/** 步骤级执行：PASS / FAIL / UNDETERMINED，不因单条失败中断（迁移自 helper.js L174–187） */
 async function run(name, fn) {
   const t0 = Date.now();
   try {
@@ -34,10 +64,31 @@ async function run(name, fn) {
     return { name, status: 'PASS', message: '' };
   } catch (e) {
     const ms = Date.now() - t0;
+    const message = String(e && e.message ? e.message : e);
+    const code = detectEnvBlockedCode(message);
+    if (code) {
+      console.log(`  🚦 UNDETERMINED(环境阻断:${code})  ${name}  (${ms}ms)`);
+      return { name, status: 'UNDETERMINED', code, message };
+    }
     console.log(`  ❌ FAIL  ${name}  (${ms}ms)`);
-    console.log(`     ${String(e && e.message ? e.message : e)}`);
-    return { name, status: 'FAIL', message: String(e && e.message ? e.message : e) };
+    console.log(`     ${message}`);
+    return { name, status: 'FAIL', message };
   }
+}
+
+/**
+ * 步骤级 UNDETERMINED（9817 显式上报，仿 ctx.blocked 的声明式用法）。
+ * 非白名单 code 一律降级 FAIL——防止把 4000/5000/其他真失败洗白成环境阻断。
+ */
+function undetermined(name, code, message) {
+  const c = String(code == null ? '' : code);
+  if (!ENV_BLOCK_CODES.includes(c)) {
+    console.log(`  ❌ FAIL  ${name}（非白名单 code=${c || '空'}，不得标记 UNDETERMINED）`);
+    return { name, status: 'FAIL', message: `非白名单 code=${c || '空'}；${message || ''}` };
+  }
+  console.log(`  🚦 UNDETERMINED(环境阻断:${c})  ${name}`);
+  if (message) console.log(`     ${message}`);
+  return { name, status: 'UNDETERMINED', code: c, message: message || '' };
 }
 
 /** 步骤级 BLOCKED（承接 E3 手工 BLOCKED 先例）：须附理由+证据，见 README 附录 A §3.4 口径 */
@@ -54,27 +105,30 @@ function skipped(name, message) {
   return { name, status: 'SKIP', message: message || '' };
 }
 
-const STATUS_ICON = { PASS: '✅', FAIL: '❌', BLOCKED: '⚠️', SKIP: '⏭️' };
+const STATUS_ICON = { PASS: '✅', FAIL: '❌', UNDETERMINED: '🚦', BLOCKED: '⚠️', SKIP: '⏭️' };
 
-/** 四态汇总（泛化自 helper.js L189–194，补 BLOCKED/SKIP 渲染与计数行） */
+/** 五态汇总（泛化自 helper.js L189–194，补 UNDETERMINED/BLOCKED/SKIP 渲染与计数行） */
 function summary(results) {
   console.log('\n================ 汇总 ================');
   for (const r of results) {
-    console.log(`  ${STATUS_ICON[r.status] || ''} [${r.status}] ${r.name}${r.message ? ' —— ' + r.message.split('\n')[0] : ''}`);
+    const codeTag = r.status === 'UNDETERMINED' && r.code ? `(环境阻断:${r.code})` : '';
+    console.log(`  ${STATUS_ICON[r.status] || ''} [${r.status}${codeTag}] ${r.name}${r.message ? ' —— ' + r.message.split('\n')[0] : ''}`);
   }
   const count = (s) => results.filter((r) => r.status === s).length;
   console.log(
-    `  合计 ${results.length}：PASS ${count('PASS')} / FAIL ${count('FAIL')} / BLOCKED ${count('BLOCKED')} / SKIP ${count('SKIP')}`,
+    `  合计 ${results.length}：PASS ${count('PASS')} / FAIL ${count('FAIL')} / UNDETERMINED ${count('UNDETERMINED')} / BLOCKED ${count('BLOCKED')} / SKIP ${count('SKIP')}`,
   );
 }
 
 /**
- * 由步骤结果推导用例级状态：
- * 任一 FAIL → FAIL；全 BLOCKED → BLOCKED；含 SKIP（用例级环境失败）→ SKIP；其余 PASS。
+ * 由步骤结果推导用例级状态（9817 改四态为五态）：
+ * 任一 FAIL → FAIL（真失败优先，防洗白）；否则任一 UNDETERMINED → UNDETERMINED；
+ * 全 BLOCKED → BLOCKED；含 SKIP（用例级环境失败）→ SKIP；其余 PASS。
  */
 function deriveCaseStatus(steps, fallback) {
   if (fallback) return fallback; // 用例模块自身抛错 / launch 失败
   if (steps.some((s) => s.status === 'FAIL')) return 'FAIL';
+  if (steps.some((s) => s.status === 'UNDETERMINED')) return 'UNDETERMINED';
   if (steps.length > 0 && steps.every((s) => s.status === 'BLOCKED')) return 'BLOCKED';
   return 'PASS';
 }
@@ -126,6 +180,35 @@ function blockedAsFailExitCode(results, env = process.env) {
   return 1;
 }
 
+/**
+ * 整卡 UNDETERMINED 开关（README 第④章，exit code 比照 BLOCKED）：
+ * 有用例 status=UNDETERMINED（环境阻断，无有效 PASS/FAIL）时，默认仅 warning + exit 0；
+ * 设 MP_E2E_UNDETERMINED_AS_FAIL=1 则打 console.error 并计失败 exit 1。
+ * 与 blockedAsFailExitCode 对称，避免「环境塌了却全绿」的假阳性。
+ * @param {Array<{status: string, steps?: Array<{status: string}>}>} results 用例级结果
+ * @param {object} env 注入环境变量（默认 process.env），便于纯函数单测
+ * @returns {number} 0（默认/无 UNDETERMINED）或 1（开关打开且有 UNDETERMINED）
+ */
+function undeterminedAsFailExitCode(results, env = process.env) {
+  const hits = results.filter(
+    (r) => r.status === 'UNDETERMINED' && Array.isArray(r.steps) && r.steps.length > 0,
+  );
+  if (hits.length === 0) return 0;
+
+  if (env.MP_E2E_UNDETERMINED_AS_FAIL !== '1') {
+    console.warn(`[mp-e2e] warning: ${hits.length} 张用例判「不可判定（环境阻断）」——默认不计失败；`);
+    console.warn('[mp-e2e] 如需计入失败，设置 MP_E2E_UNDETERMINED_AS_FAIL=1（README 第④章）');
+    return 0;
+  }
+
+  for (const r of hits) {
+    const codes = [...new Set(r.steps.filter((s) => s.code).map((s) => s.code))].join(',');
+    console.error(`[mp-e2e] 不可判定（环境阻断）：${r.name}（code=${codes || '未记录'}）`);
+  }
+  console.error('[mp-e2e] MP_E2E_UNDETERMINED_AS_FAIL=1：环境阻断计失败（拒绝静默通过）');
+  return 1;
+}
+
 /** 用例发现：casesDir 下 *.js 按文件名排序；命名不符合 <字母>-<slug>.js 打 warning（M3） */
 function discoverCases(casesDir, filter) {
   if (!fs.existsSync(casesDir)) return [];
@@ -157,6 +240,12 @@ function buildCtx(mp, cfg, launchCfg, steps) {
     },
     blocked: (name, message) => {
       const r = blocked(name, message);
+      steps.push(r);
+      return r;
+    },
+    // 9817 方案①：用例显式上报环境阻断（须白名单 code，否则降级 FAIL）
+    undetermined: (name, code, message) => {
+      const r = undetermined(name, code, message);
       steps.push(r);
       return r;
     },
@@ -280,10 +369,12 @@ async function runSuite({ configPath, filter }) {
 
     const status = deriveCaseStatus(steps, fallback);
     const failMsg = steps.find((s) => s.status === 'FAIL');
+    const undeterminedStep = steps.find((s) => s.status === 'UNDETERMINED');
     caseResults.push({
       name: mod.name || c.file,
       status,
-      message: failMsg ? failMsg.message : '',
+      message: failMsg ? failMsg.message : undeterminedStep ? undeterminedStep.message : '',
+      code: undeterminedStep ? undeterminedStep.code : undefined,
       steps,
     });
   }
@@ -292,7 +383,23 @@ async function runSuite({ configPath, filter }) {
   return Math.max(
     exitCodeOf(caseResults, { envUnavailable: false }),
     blockedAsFailExitCode(caseResults),
+    undeterminedAsFailExitCode(caseResults),
   );
 }
 
-module.exports = { run, blocked, skipped, summary, deriveCaseStatus, exitCodeOf, noCasesExitCode, blockedAsFailExitCode, discoverCases, buildCtx, runSuite };
+module.exports = {
+  run,
+  blocked,
+  undetermined,
+  skipped,
+  summary,
+  deriveCaseStatus,
+  exitCodeOf,
+  noCasesExitCode,
+  blockedAsFailExitCode,
+  undeterminedAsFailExitCode,
+  detectEnvBlockedCode,
+  discoverCases,
+  buildCtx,
+  runSuite,
+};

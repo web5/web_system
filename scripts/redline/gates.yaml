@@ -27,7 +27,7 @@
 version: 1
 schema: gate-spec/v1
 status: enforcing
-updated: 2026-11-11
+updated: 2026-12-10
 owner: 研发部
 
 meta:
@@ -163,8 +163,14 @@ gates:
     trigger:
       scope: code_file
       skip_comment_line: true
-      exclude_paths: ["scripts/*.mjs", "scripts/*.cjs", "apps/*/scripts/*.js", "apps/*/scripts/*.mjs", "apps/*/scripts/*.cjs", "archive/migrations/*.mjs", "archive/migrations/*.cjs", ".codebuddy/skills/*/scripts/*.js", ".codebuddy/skills/*/scripts/*.mjs", ".codebuddy/skills/*/scripts/*.cjs", ".codebuddy/agent-kit/skills/*/scripts/*.js", ".codebuddy/agent-kit/skills/*/scripts/*.mjs", ".codebuddy/agent-kit/skills/*/scripts/*.cjs", "packages/mp-e2e/bin/*.js", "packages/mp-e2e/src/runner.js", "apps/kedou-ai-minigram/packageLedger/pages/ledger/index/index.ts"]
-      exclude_reason: CLI 脚本的 stdout 是产品行为（进度/结论日志），不是调试残留。2026-09-29 / 2026-10-10 / 2026-10-21 / 2026-10-22 四次 CI 实测误报累积而成；2026-12-09 追加：小程序记账页 logTiming 的 `[ledger][timing]` 分段耗时埋点是 06 §4.1 第 5 项要求、V22 靠它取证的产品行为（不是调试残留），且 blind 用例 BL-G5 / PUB-3 / PUB-4 通过替换 console.log 属性取证，换成 console.info 会打挂冻结用例
+      # 2026-12-10 追加 E2E 用例卡白名单（用户拍板 A′）：E2E 用例卡的 stdout 是产品行为
+      #   （不可判定注记 / 证据输出），不是调试残留 —— 与下方 packages/mp-e2e 白名单同源口径。
+      # 🔴 2026-12-10 收窄：原写法 `apps/*/tests/e2e/cases/*.js` 对**任意** app 生效，
+      #   等于「新建一个 app 就能把 e2e 卡塞满 console.log 而不报」。改为逐个真实 app 的
+      #   显式路径（`ls -d apps/*/tests/e2e/cases` 的实际全集：dachengzi-minigram /
+      #   kedou-ai-minigram）。新增 app 的 e2e 卡需要**显式**加一条，这是有意的摩擦。
+      exclude_paths: ["scripts/*.mjs", "scripts/*.cjs", "apps/*/scripts/*.js", "apps/*/scripts/*.mjs", "apps/*/scripts/*.cjs", "archive/migrations/*.mjs", "archive/migrations/*.cjs", ".codebuddy/skills/*/scripts/*.js", ".codebuddy/skills/*/scripts/*.mjs", ".codebuddy/skills/*/scripts/*.cjs", ".codebuddy/agent-kit/skills/*/scripts/*.js", ".codebuddy/agent-kit/skills/*/scripts/*.mjs", ".codebuddy/agent-kit/skills/*/scripts/*.cjs", "packages/mp-e2e/bin/*.js", "packages/mp-e2e/src/runner.js", "apps/kedou-ai-minigram/packageLedger/pages/ledger/index/index.ts", "apps/dachengzi-minigram/tests/e2e/cases/*.js", "apps/kedou-ai-minigram/tests/e2e/cases/*.js"]
+      exclude_reason: CLI 脚本的 stdout 是产品行为（进度/结论日志），不是调试残留。2026-09-29 / 2026-10-10 / 2026-10-21 / 2026-10-22 四次 CI 实测误报累积而成；2026-12-09 追加：小程序记账页 logTiming 的 `[ledger][timing]` 分段耗时埋点是 06 §4.1 第 5 项要求、V22 靠它取证的产品行为（不是调试残留），且 blind 用例 BL-G5 / PUB-3 / PUB-4 通过替换 console.log 属性取证，换成 console.info 会打挂冻结用例；2026-12-10 追加：E2E 用例卡里的 console.log 是「不可判定」证据注记与汇总输出，属产品行为（与 packages/mp-e2e 白名单完全同源），不是调试残留；2026-12-10 收窄：白名单从 `apps/*/tests/e2e/cases/*.js` 改为 dachengzi-minigram / kedou-ai-minigram 两条显式路径，杜绝「新 app 自动继承豁免」的通配面
       match: '(^|[^0-9A-Za-z_])(console\.(log|debug)\(|debugger([^0-9A-Za-z_]|$))'
     credential: null
     exempt: false
@@ -173,7 +179,7 @@ gates:
     owner: 研发部
     validity:
       status: unmeasured
-    evidence: ["line-r1-console-log", "line-r1-script-whitelist", "line-r1-console-log-js", "line-r1-mp-ledger-timing-whitelist", "line-r1-mp-ledger-timing-outside-whitelist"]
+    evidence: ["line-r1-console-log", "line-r1-script-whitelist", "line-r1-console-log-js", "line-r1-mp-ledger-timing-whitelist", "line-r1-mp-ledger-timing-outside-whitelist", "line-r1-e2e-case-whitelist", "line-r1-e2e-case-near-miss", "line-r1-e2e-case-plain-source", "line-r1-e2e-case-not-whitelisted-app", "line-r1-e2e-case-not-whitelisted-new-app", "line-r1-e2e-case-traversal", "line-r1-e2e-case-whitelist-real-app", "line-r1-e2e-case-whitelist-dachengzi", "line-r1-e2e-case-symlink-escape"]
 
   - id: R2
     sub: R2.secret-file

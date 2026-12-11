@@ -97,7 +97,7 @@ else                              -> 合法（含 0）
 |---|---|---|
 | `intent` | 白名单外 → 按 `clarify` + `warning:intent_invalid` | `11` §4 步骤 2 |
 | `categoryCode` | 10 code 白名单外 → `other` + `category_fallback`；`salary` 仅 `direction=income` | `77` §3.2 |
-| `note` | 截断 60 字符；空则用类目中文名 | `11` §4 步骤 8 |
+| `note` | 截断 30 字符（`339` 起；与 DTO `LEDGER_FIELD_MAX.note` 同值，原 60 已废止）；空则用类目中文名 | `11` §4 步骤 8 + `337` 产品口径 |
 | `future` | 换算结果 > 今天 → `true`（保留，卡强制展开日期） | `11` §4 步骤 6 |
 | `dateResolved` | 日期解析成功与否；`false` → 端侧标「日期没听清」 | `11` §4 步骤 5 |
 

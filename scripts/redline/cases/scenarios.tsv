@@ -92,3 +92,21 @@ commit-r9-ia	diff	${C_R9_IA}^..${C_R9_IA}	R9 阳性：app.json pages 段加页�
 commit-r9-ia-passport	diff	${C_R9_IA_PASSPORT}^..${C_R9_IA_PASSPORT}	R9 阴性：IA 变化 + 同 commit 带原型 → 不报
 line-r1-mp-ledger-timing-whitelist	files	apps/kedou-ai-minigram/packageLedger/pages/ledger/index/index.ts	R1 阴性：小程序记账页 [ledger][timing] 分段耗时埋点属产品行为（06 §4.1 第 5 项 / V22 取证），R1 exclude_paths 整文件放行 → 0 error
 line-r1-mp-ledger-timing-outside-whitelist	files	apps/kedou-ai-minigram/packageLedger/pages/ledger/other/index.ts	R1 阳性：同内容但路径不在白名单 → 仍报 1 error（防「白名单写宽成 apps/* 或 *.ts」把整个文件面放开）
+
+# ---------------- 2026-12-10 A′：R1 E2E 用例卡目录白名单 ----------------
+# 🔴 2026-12-10 收窄：白名单从 `apps/*/tests/e2e/cases/*.js` 改成两条显式路径
+#   （apps/dachengzi-minigram、apps/kedou-ai-minigram）。
+#   ⚠️ 判据是「路径在不在两条显式白名单里」，**不是 app 是否存在**：apps/admin 是真实
+#   存在的 app，但它没有 tests/e2e/cases 目录，所以它的 e2e 卡路径收窄后要被拦。
+#   故 ① 的夹具路径改到真实 e2e 面（apps/kedou-ai-minigram），断言语义（白名单命中 →
+#   0 error）不变；apps/admin 那条旧路径的真实行为改由下方 ④a 反证（期望 1 error）覆盖。
+line-r1-e2e-case-whitelist	files	apps/kedou-ai-minigram/tests/e2e/cases/r1-dbg.js	R1 阴性：显式白名单 apps/kedou-ai-minigram/tests/e2e/cases/*.js 生效 → console.log 不报（E2E 卡的 stdout 是产品行为/不可判定注记）
+line-r1-e2e-case-near-miss	files	apps/admin/tests/e2e/r1-near-miss.js	R1 阳性（防漂移主护栏）：同内容只差 cases 一层目录 → 仍报 1 error（白名单写成 apps/*/tests/e2e/* 或 *.js 会立刻翻绿）
+line-r1-e2e-case-plain-source	files	packages/fixture-core/src/r1-dbg.js	R1 阳性（防漂移）：普通源码目录同内容 → 仍报 1 error（证明没有把门整体放宽）
+# ---------------- 2026-12-10 R1 加固：白名单收窄 + 路径归一（反证 C1a/C1b/C2 + 正向 C3） ----------------
+line-r1-e2e-case-not-whitelisted-app	files	apps/admin/tests/e2e/cases/r1-dbg.js	C1a 收窄反证（与被迁走的旧路径对偶）：apps/admin 真实存在但没有 tests/e2e/cases，同一路径收窄前 0 error、收窄后 1 error —— 判据是白名单成员资格，与 app 存在性无关
+line-r1-e2e-case-not-whitelisted-new-app	files	apps/phantom-e2e/tests/e2e/cases/probe.js	C1b 收窄反证（app 名不存在）：apps/* 通配面消失后，新增 app 不再自动继承豁免 → 1 error
+line-r1-e2e-case-traversal	files	apps/kedou-ai-minigram/tests/e2e/cases/../../../src/audit-evil.js	C2 穿越反证：归一后落到 apps/kedou-ai-minigram/src/audit-evil.js → 不命中 cases/*.js 白名单，报 1 error（直写同文件同样 1 error）
+line-r1-e2e-case-whitelist-real-app	files	apps/kedou-ai-minigram/tests/e2e/cases/probe.js	C3 正向对照：收窄后真实 app 的 e2e 卡仍免检 → 0 error（证明收窄没有误伤合法路径）
+line-r1-e2e-case-whitelist-dachengzi	files	apps/dachengzi-minigram/tests/e2e/cases/probe.js	C3 对照（第 2 条显式路径）：apps/dachengzi-minigram 的 e2e 卡同样 0 error（两条显式白名单各自有证据，防拼写漏）
+line-r1-e2e-case-symlink-escape	files	apps/kedou-ai-minigram/tests/e2e/cases/r1-symlink.js	P1 软链反证：白名单目录内的软链指向仓内含 console.log 的文件 → realpath 归一后落到 servers/audit-evil-target.js 不再命中白名单，报 1 error（不做 realpath 时会整体命中 cases/*.js 白名单 → 0 error）
