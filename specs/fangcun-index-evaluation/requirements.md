@@ -113,3 +113,4 @@
 - 2026-12-11 建立 spec（由 17 号 §9/§10/§11 拆出，状态已评审确认）。
 - 2026-12-11 首片落地：`indexer/events.ts`（埋点写失败不阻断 + 按类型统计）、`indexer/eval/{generate,score,store,run,model}.ts`（确定性分层抽样 / 出题+反向校验+3-gram 去泄漏 / 零成本判分 recall@5+MRR+上下文精确率 / JSONL 原子写 / 成本闸门）、工具 `kb.eval`（判分，low）与 `kb.eval.build`（出题，medium 需审批）。FR-1~FR-6 已实现；FR-8 Index Lift 与夜间调度在下一片。单测 428（+8）、冒烟 55/55（新增「无题集时提示先出题」）。
 - 2026-12-11 第二片落地：`eval/ablation.ts`（Index Lift：同题 A 带检索 / B 不带，配对 judge，lift=(A胜−B胜)/n，含调用上限与逐题明细）、`eval/scheduler.ts`（启动 10 分钟后 + 每 24h 只跑免费判分，出错不冒泡，退出即停）、`tools/kb.eval.lift`（medium，需审批；不进程 允许模型自动调）。FR-7 运行时机与 FR-8 已实现。单测 435（+7）、冒烟 55/55。
+- 2026-12-11 出题良率修复：JSON 解析兜底（模型不回 JSON 时取首行问句）、泄漏先改写一次再丢、不可答先用全文复核一次、调用预算按 4×/题、**总时长自适应上限（封顶 15min）**、模型调用 15s 超时 + 1 次重试；新增 `droppedByReason` 汇总（工具 summary 直接显示 unparsable/unanswerable/leaked 分布）。真机观测（50/24 题请求）：unparsable 从 27/35 降到 3/7；网络慢时按 deadline 止损。单测 459（+1）。

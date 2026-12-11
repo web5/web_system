@@ -264,18 +264,24 @@ async function runKbEvalBuild(input: unknown): Promise<ToolResult> {
   const raw = asRecord(input);
   const force = raw['force'] === true;
   const maxItems = typeof raw['maxItems'] === 'number' && raw['maxItems'] > 0 ? Math.min(Math.floor(raw['maxItems']), 200) : undefined;
+  const deadlineMs =
+    typeof raw['deadlineMs'] === 'number' && raw['deadlineMs'] >= 10_000 ? Math.floor(raw['deadlineMs']) : undefined;
   const db = openIndexDb();
   try {
     const res = await buildEvalSetOnce(db, createEvalAsk(), {
       force,
       ...(maxItems ? { maxItems } : {}),
+      ...(deadlineMs ? { deadlineMs } : {}),
     });
     return {
       ok: true,
       as_of: asOf,
       data: {
         summary: res.saved
-          ? `已生成 ${res.items.length} 道题（丢弃 ${res.dropped.length}，模型调用 ${res.calls} 次）`
+          ? `已生成 ${res.items.length} 道题（丢弃 ${res.dropped.length}：${Object.entries(res.droppedByReason)
+              .filter(([, n]) => n > 0)
+              .map(([k, n]) => `${k}=${n}`)
+              .join(' ') || '无'}；模型调用 ${res.calls} 次）`
           : res.reason ?? '未生成',
         ...res,
       },
@@ -332,6 +338,7 @@ export const kbEvalBuildTool: ToolSpec = {
     properties: {
       force: { type: 'boolean', description: '语料没变也重建' },
       maxItems: { type: 'number', description: '最多生成几道题（默认 60）' },
+      deadlineMs: { type: 'number', description: '总时长上限（毫秒，默认按题量自适应，封顶 15 分钟）' },
     },
     required: [],
   },
