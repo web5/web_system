@@ -31,6 +31,16 @@ import SpaceBrowser from './views/SpaceBrowser.vue';
 import WritingMode from './views/WritingMode.vue';
 import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
 import { computeChangeMarkers, shouldDegrade, type ChangeMarker, type EditStatus } from './modules/changes';
+import {
+  appendVersion,
+  nextVersion,
+  parseVersionIndex,
+  sourceLabel,
+  versionFileName,
+  versionsDirOf,
+  type VersionEntry,
+  type VersionSource,
+} from './modules/versions';
 
 interface ChatMessage {
   id: number;
@@ -323,6 +333,10 @@ const proposalBusy = ref(false);
 const editStates = ref<EditStatus[]>([]);
 /** 文档版本号：TipTap 的 doc 变化不进 Vue 依赖，用它触发刻度重算 */
 const docRevision = ref(0);
+/** 版本（手动保存产生；回滚也产生新版本） */
+const versions = ref<VersionEntry[]>([]);
+/** 有未决改动时点保存 → 三选一（不许静默覆盖） */
+const saveConfirm = ref<{ count: number } | null>(null);
 
 watch(
   proposal,
@@ -1981,6 +1995,7 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
   currentBundle.value = res.path ? res.path.split('/04-article/')[0] : null;
   currentDraftVersion.value = versionOfPath(res.path ?? null);
   await refreshDrafts();
+  await loadVersions();
   dirty.value = false;
   proposal.value = null;
   lastAppliedPath.value = null;
@@ -2105,7 +2120,105 @@ function mdToHtml(md: string): string {
   return renderMarkdown(md, { maxChars: 5_000_000 }).html;
 }
 
-async function saveDoc(): Promise<void> {
+/** 当前产物 bundle 的绝对路径（版本目录挂在它下面） */
+function currentBundlePath(): string | null {
+  const hit = bundles.value.find((b) => b.dir === currentBundle.value);
+  return hit?.path ?? null;
+}
+
+/** 读版本索引：坏文件退化成空，不打断打开产物 */
+async function loadVersions(): Promise<void> {
+  versions.value = [];
+  const bundlePath = currentBundlePath();
+  if (!bundlePath) return;
+  try {
+    const res = await window.desktopAPI.doc.openPath({ path: `${versionsDirOf(bundlePath)}/index.json` });
+    if (!res.ok || res.content === undefined) return;
+    versions.value = parseVersionIndex(String(res.content)).items;
+  } catch {
+    versions.value = [];
+  }
+}
+
+/** 保存成功后落一个版本：`<bundle>/.versions/v{n}.md` + index.json。失败不阻断保存本身 */
+async function recordVersion(source: VersionSource): Promise<void> {
+  const bundlePath = currentBundlePath();
+  if (!bundlePath) return;
+  try {
+    const dir = versionsDirOf(bundlePath);
+    const v = nextVersion(versions.value);
+    const fileRes = await window.desktopAPI.doc.save({
+      path: `${dir}/${versionFileName(v)}`,
+      content: currentMarkdown(),
+    });
+    if (!fileRes.ok) return;
+    const { index } = appendVersion(
+      { kind: 'fangcun.versions', version: 1, items: versions.value },
+      {
+        at: new Date().toISOString(),
+        source,
+        summary: currentBundleName.value ?? '',
+      },
+    );
+    await window.desktopAPI.doc.save({ path: `${dir}/index.json`, content: JSON.stringify(index, null, 2) });
+    versions.value = index.items;
+  } catch {
+    // 版本是增强能力，写失败不打断保存主链路
+  }
+}
+
+/** 未决改动数（pending + 定位失效） */
+function unresolvedEditCount(): number {
+  return editStates.value.filter((st) => st === 'pending' || st === 'stale').length;
+}
+
+/** 保存入口（写作模式与顶栏都走这里）：有未决改动先问，不静默覆盖 */
+async function requestSave(): Promise<void> {
+  const left = unresolvedEditCount();
+  if (proposal.value && left > 0) {
+    saveConfirm.value = { count: left };
+    return;
+  }
+  await saveDoc('manual');
+}
+
+async function confirmAcceptAllSave(): Promise<void> {
+  saveConfirm.value = null;
+  await applyProposal();
+  await saveDoc('ai');
+}
+
+async function confirmSaveAccepted(): Promise<void> {
+  saveConfirm.value = null;
+  editStates.value = editStates.value.map((st) => (st === 'pending' ? 'rejected' : st));
+  proposal.value = null;
+  await saveDoc('manual');
+}
+
+function cancelSave(): void {
+  saveConfirm.value = null;
+}
+
+/** 回滚到某个版本：只载入编辑器，保存才落盘（并生成新版本，不改历史） */
+async function restoreVersion(entry: VersionEntry): Promise<void> {
+  const bundlePath = currentBundlePath();
+  if (!bundlePath) return;
+  const res = await window.desktopAPI.doc.openPath({ path: `${versionsDirOf(bundlePath)}/${entry.file}` });
+  if (!res.ok || res.content === undefined) {
+    push('error', `读取版本失败：${res.error ?? '未知原因'}`);
+    return;
+  }
+  loadingDoc = true;
+  editor.value?.commands.setContent(mdToHtml(String(res.content)));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
+  dirty.value = true;
+  productsOpen.value = false;
+  status.value = `已载入 v${entry.v}（未保存）；保存后生成新版本`;
+}
+
+async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
   if (!editor.value) return;
   const res = await window.desktopAPI.doc.save({
     ...(currentFilePath.value ? { path: currentFilePath.value } : {}),
@@ -2114,6 +2227,7 @@ async function saveDoc(): Promise<void> {
   if (res.ok) {
     status.value = `已保存：${res.path ?? '(未指定路径)'}`;
     if (res.path) currentFilePath.value = res.path;
+    await recordVersion(source);
     return;
   }
   if (res.canceled) {
@@ -2178,7 +2292,7 @@ async function saveDoc(): Promise<void> {
         </select>
         <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
         <button class="ghost" @click="openDoc">打开</button>
-        <button class="ghost" @click="saveDoc">保存</button>
+        <button class="ghost" data-action="save" @click="requestSave">保存</button>
         <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
         <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
           记忆 {{ memoryPendingCount }}
@@ -2220,7 +2334,7 @@ async function saveDoc(): Promise<void> {
         :markers="changeMarkers"
         :version-label="currentDraftVersion ? `v${currentDraftVersion}` : undefined"
         @send="writingSend"
-        @save="saveDoc"
+        @save="requestSave"
         @new-doc="newArticle"
         @open-file="openTreeFile"
         @exit="exitWriting"
@@ -2618,8 +2732,39 @@ async function saveDoc(): Promise<void> {
           </button>
           <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
         </div>
-        <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 工具 {{ toolList.length }}</footer>
+        <div v-if="versions.length > 0" class="rail-versions">
+          <div class="rail-sub">版本 {{ versions.length }}（保存即版本）</div>
+          <button
+            v-for="ver in versions.slice(-5).reverse()"
+            :key="ver.v"
+            class="rail-item"
+            data-action="version-item"
+            :title="`${sourceLabel(ver.source)} · ${ver.at}`"
+            @click="restoreVersion(ver)"
+          >
+            <span class="rail-name">v{{ ver.v }} · {{ sourceLabel(ver.source) }}</span>
+            <span class="rail-time">{{ ver.at.slice(11, 16) }}</span>
+          </button>
+        </div>
+        <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 版本 {{ versions.length }} · 工具 {{ toolList.length }}</footer>
       </aside>
+    </div>
+
+    <!-- 保存三选一：有未决改动时不许静默覆盖（spec FR-6） -->
+    <div v-if="saveConfirm" class="save-confirm-overlay" data-action="save-confirm" @click.self="cancelSave">
+      <div class="save-confirm-card">
+        <h3 class="sc-title">还有 {{ saveConfirm.count }} 处改动没决定</h3>
+        <p class="sc-note">直接保存会丢掉这些改动。要怎么处理？</p>
+        <div class="sc-actions">
+          <button class="primary" data-action="save-accept-all" :disabled="proposalBusy" @click="confirmAcceptAllSave">
+            全部接受并保存
+          </button>
+          <button data-action="save-accepted-only" :disabled="proposalBusy" @click="confirmSaveAccepted">
+            只存已接受的
+          </button>
+          <button class="ghost" data-action="save-cancel" @click="cancelSave">取消</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="loginOpen" class="login-overlay" @click.self="loginOpen = false">
@@ -2998,6 +3143,56 @@ button.ghost:disabled {
   flex-direction: column;
 }
 /* 登录弹窗 */
+.save-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.2);
+}
+.save-confirm-card {
+  width: 380px;
+  max-width: 92vw;
+  background: #fff;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+}
+.sc-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.sc-note {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+.sc-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.sc-actions button {
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #fff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.sc-actions button.primary {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+.rail-sub {
+  margin: 10px 12px 4px;
+  font-size: 10.5px;
+  color: #9ca3af;
+}
 .login-overlay {
   position: fixed;
   inset: 0;

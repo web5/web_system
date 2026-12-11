@@ -448,6 +448,36 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       gutterUi.count === 1 && gutterUi.status === 'stale' && gutterUi.cleared,
       `刻度=${gutterUi.count} · 状态=${gutterUi.status} · 收起=${gutterUi.cleared}`,
     );
+
+    // ①e2d 保存三选一：有未决改动时点保存必须先问（不静默覆盖）
+    win.webContents.send('ai:event', {
+      type: 'artifact_proposal',
+      proposal: { edits: [{ find: '另一句不存在的原文', replace: 'x' }], docPath: file, reason: 'smoke-save' },
+    } as unknown as Parameters<typeof win.webContents.send>[1]);
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    const saveGuard = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-action="wm-save"]')?.click();
+      await sleep(220);
+      const modal = document.querySelector('[data-action="save-confirm"]');
+      const buttons = modal ? modal.querySelectorAll('button').length : 0;
+      document.querySelector('[data-action="save-cancel"]')?.click();
+      await sleep(120);
+      return { modal: Boolean(modal), buttons, closed: !document.querySelector('[data-action="save-confirm"]') };
+    })()`)) as { modal: boolean; buttons: number; closed: boolean };
+    record(
+      '保存护栏：未决改动 → 三选一 → 取消',
+      saveGuard.modal && saveGuard.buttons === 3 && saveGuard.closed,
+      `弹层=${saveGuard.modal} · 按钮=${saveGuard.buttons} · 关闭=${saveGuard.closed}`,
+    );
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"cg-marker\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"cg-reject\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 140));
     await win.webContents.executeJavaScript(
       "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
     );
