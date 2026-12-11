@@ -1,6 +1,6 @@
 # 需求 spec · fangcun-home-modules
 
-> 状态：已评审确认 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11
 > 关联代码：`apps/fangcun/src/renderer/src/views/HomeModules.vue`（新）· `src/renderer/src/modules/registry.ts`（新）· `src/main/recommend.ts`（新）· `App.vue`
 > 下游文档：[`design.md`](./design.md) · 产品方案 `30-任务产物/2026-12-10-桌面端定制化场景Agent/19-主界面重构-产品方案.md`
 
@@ -96,3 +96,4 @@
 
 - 2026-12-11 建立 spec（由 19 号产品方案 §2/§4 拆出，M1a 范围）。
 - 2026-12-11 用户确认（「spec 可以」）→ 状态改为已评审确认。
+- 2026-12-11 M1a 首片落地（05b8e78d）：7 卡静态渲染 + 聪明度占位 + 键盘 1–7 + 首页/工作台切换；冒烟 48/48（新增「首页 7 个模块卡」）。
