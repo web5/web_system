@@ -1,4 +1,5 @@
 import { ensureLogin, isLoggedIn } from './services/auth';
+import { isLoggedOut } from './utils/request';
 import { currentClass, applyFromServer } from './utils/appearance';
 
 /**
@@ -51,7 +52,25 @@ App<IAppOption>({
     void (async () => {
       try {
         await this.autoLogin();
-        if (isLoggedIn()) await applyFromServer();
+        if (isLoggedIn()) {
+          await applyFromServer();
+          return;
+        }
+        // D1（2026-12-11 修复）：自动登录失败**不再静默**，给一次可感知反馈。
+        //
+        // 🔴 修法假设订正（后来人必读）：**不要**把 toast 加进下面的 catch 分支 ——
+        //    `autoLogin()` → `ensureLogin()` 内部已经 `.catch(() => false)`（见 services/auth.ts），
+        //    **登录失败不抛异常**，所以 catch 是**死代码**，往里面加提示 = 加了等于没加。
+        //    真正生效的判定点是这里：await 结束后用 `isLoggedIn()` 看结果。
+        //
+        // 不打扰用户主动退出：`isLoggedOut()` 为真时不弹（否则「退出登录」后每次冷启动都弹一次，
+        // 等于把退出做成了无效操作）。
+        if (!isLoggedOut()) {
+          // 延迟到首帧后再弹：onLaunch 阶段页面还没渲染，此刻 showToast 会被吞掉。
+          setTimeout(() => {
+            wx.showToast({ title: '登录未完成，点「微信一键登录」重试', icon: 'none', duration: 3000 });
+          }, 600);
+        }
       } catch {
         // 保持本地值
       }

@@ -1,0 +1,81 @@
+/* 手输记一笔（R26）· Q6 起独立页 · 2026-12-11 改「表单式」
+   唯一基准 = 原型 prototype/index.html 的 #screen-manual（用户 2026-12-11 拍板）。
+   ⚠️ 竖向刻度用「变体 B 压缩档」：.hd 下距 20rpx / .card 内边距 24rpx / .f-row 行距 20rpx。
+      按原型 1:1 刻度整页 1210.8rpx，375×667 差 2.4px、320/360 溢出 ≈13px（按钮要被滚出来）；
+      压到变体 B 后 1138.8rpx，五档机型余量 +18.1 ~ +126.8px。只压「空气」，不动字号/触控尺寸。
+   ⚠️ 颜色一律走 app.wxss 的 token，不在这里新造变量名（红字用 --red，本仓没有 --danger）。 */
+
+page { background: var(--page-bg); }
+/* position: relative —— login-gate 的 .gate 是 absolute 铺满，父级须为定位上下文（同账本首页口径） */
+.page { position: relative; min-height: 100vh; padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+/* 未登录（D2）：锁滚动，登录墙不会被滚出视野。🔴 逐字保留，不许随重写一起删。 */
+.page.locked { height: 100vh; overflow: hidden; }
+
+/* ── 页内大标题（A-1：页内 ‹ 已删）—— 与 index.wxss / list / statistics 三页逐字同款 ── */
+.hd { display: flex; align-items: center; margin-bottom: 20rpx; }
+.title { font-size: 44rpx; font-weight: 700; color: var(--t1); }
+
+/* ── 白卡片（原型 .card-white；按钮在卡外） ── */
+.card { background: var(--card); border: 1rpx solid var(--line); border-radius: var(--r-card); padding: 24rpx; margin-bottom: 24rpx; }
+
+/* ── 表单行：标签在上、输入壳在下 ── */
+.f-row { margin-bottom: 20rpx; }
+/* 末行（时间）不带行距 —— 与原型 `.form-row{margin-bottom:0}` 同款 */
+.f-row:last-child { margin-bottom: 0; }
+.f-lbl { display: block; font-size: 24rpx; color: var(--t3); margin-bottom: 12rpx; }
+
+/* 输入壳。
+   🔴 只给 min-height（= 88 + 2×1 边框 = 90rpx），**禁止写 height**：
+      border-box + height:88rpx 会让可用内高只剩 86rpx，而里面 input 要 88rpx ⇒ 溢出 2rpx。
+      align-items:center 让 input 垂直居中。 */
+.f-inp { box-sizing: border-box; min-height: 90rpx; border: 1rpx solid var(--line); border-radius: var(--r-control); background: var(--card); display: flex; align-items: center; padding: 0 24rpx; }
+/* 金额非法（D7）：输入壳描红（原型 .form-row .input.err 口径，色值换本仓 --red） */
+.f-inp.err { border-color: var(--red); }
+.f-inp.err .num { color: var(--red); }
+
+/* 通用输入（备注）：左对齐；下划线由 .f-inp 的整边框承担 */
+.f-inp .in { flex: 1; min-width: 0; height: 88rpx; line-height: 88rpx; font-size: 30rpx; color: var(--t1); text-align: left; }
+.ph { color: var(--t3); }
+
+/* 金额（主角位改「表单里的一格」，原型内联 font-size:20px / font-weight:500）。
+   🔴 类名必须保留 `num`（bigNumRules 只扫选择器含 .num 的规则，改名 = 盒高防线静默失效）。
+   🔴 height / line-height 必须写 rpx **绝对值**，不许写 1.25em：
+      em 会随字号漂移，满足不了「盒高 ≥ 1.1× 字号」且同时保 44pt 触控。
+      根因（2026-12-11 真机缺陷 D-c）：input 是原生组件，默认盒高恒 ≈22px 且不随 font-size 增长；
+      40rpx 字号在屏宽 ≥412.5px 就突破 22px ⇒ 不写绝对值，字会被自己的盒子裁掉下半截。
+      88rpx ≥ 40rpx × 1.1 = 44rpx（2.0 倍）。 */
+.f-inp .num { font-size: 40rpx; height: 88rpx; line-height: 88rpx; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
+
+/* 金额错误文案（原型 #manualAmtMsg）：原居中，改左对齐并挪到输入壳下方 */
+.amt-msg { padding-top: 8rpx; font-size: 24rpx; color: var(--red); }
+
+/* ── 类型分段：两颗等分撑满（原型 `.seg` 内联 width:100%;margin:0）── */
+.seg { display: flex; width: 100%; margin: 0; background: var(--page-bg); border-radius: var(--r-control); padding: 4rpx; box-sizing: border-box; }
+/* height/line-height 88rpx = 44pt 触控；padding 归零后由 flex:1 等分，不再靠内边距撑 */
+.seg-i { flex: 1 1 0; height: 88rpx; line-height: 88rpx; padding: 0; text-align: center; font-size: 24rpx; color: var(--t2); border-radius: var(--r-control-inner); }
+.seg-i.on { background: var(--card); color: var(--brand-txt); font-weight: 600; box-shadow: 0 1rpx 6rpx rgba(20,30,60,.08); }
+
+/* ── 分类 chips：换行铺开（原型 #p-lg .chips{flex-wrap:wrap;gap:8px}），不再横滑 ──
+   几何（全 rpx ⇒ 与屏宽无关）：卡片内容宽 = 750 − 2×32（page）− 2×24（card padding）− 2×1（card 边框）= 636rpx；
+   单 chip = 2 字 ×24 + 2×28（padding）+ 2×1（border）= 106rpx；
+   5 颗 + 4 gap(16rpx) = 594rpx ≤ 636rpx（余 42rpx）；第 6 颗需 716rpx ⇒ 恒 5 颗/行。
+   触控：min-height 88rpx = 44px@375（原型自身只有 ≈37.5px、真机改前 26.4px，都不达标）；
+   行间距 16rpx ⇒ 相邻中心距 104rpx = 52px > 44pt。 */
+.chips { display: flex; flex-wrap: wrap; gap: 16rpx; }
+.chip { display: flex; align-items: center; justify-content: center; min-height: 88rpx; padding: 0 28rpx; font-size: 24rpx; color: var(--t2); background: var(--page-bg); border-radius: var(--r-chip); border: 1rpx solid transparent; }
+/* 选中态 = 原型 :914 口径（底色 + 描边 + 字重），色值换本仓 token */
+.chip.on { color: var(--brand-txt); background: var(--brand-soft); font-weight: 600; border-color: var(--brand); }
+/* 时间候选与分类共用同一套 .chip，只补上距 */
+.date-pick { margin-top: 16rpx; }
+
+/* ── 时间行：右侧 › 表示可展开 ── */
+.f-date { justify-content: space-between; }
+.f-date-v { flex: 1; font-size: 30rpx; color: var(--t1); text-align: left; }
+/* › 用 --t3（原型口径）；不用 --accent —— 橙色会被误读成可强调的主操作 */
+.chg { font-size: 26rpx; color: var(--t3); }
+
+/* ── 提交（原型按钮在卡外）：抬到 44pt 触控（改前 padding 撑出的实高只有 ≈84rpx = 42px）── */
+.btn { height: 88rpx; line-height: 88rpx; padding: 0; margin-top: 0; text-align: center; font-size: 32rpx; font-weight: 600; border-radius: var(--r-control); background: var(--brand-txt); color: var(--on-brand); }
+.btn.dis { opacity: .5; }
+/* 失败文案在按钮下方（真机独有：原型 demo 恒成功，无失败态） */
+.tip { margin-top: 16rpx; font-size: 24rpx; color: var(--red); line-height: 1.6; }

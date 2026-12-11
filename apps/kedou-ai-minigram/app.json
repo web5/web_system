@@ -60,6 +60,7 @@
       "root": "packageLedger",
       "pages": [
         "pages/ledger/index/index",
+        "pages/ledger/manual/manual",
         "pages/ledger/list/list",
         "pages/ledger/statistics/statistics"
       ]

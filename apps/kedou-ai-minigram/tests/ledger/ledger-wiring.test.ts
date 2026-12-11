@@ -13,18 +13,24 @@ const read = (rel: string): string => fs.readFileSync(path.join(APP, rel), 'utf8
 const exists = (rel: string): boolean => fs.existsSync(path.join(APP, rel));
 
 describe('L-3 · 分包与页面可达（V1）', () => {
-  it('app.json 声明 packageLedger 分包，含卡面/列表/统计 3 页，不动既有 4 分包', () => {
+  it('app.json 声明 packageLedger 分包，含卡面/手输/列表/统计 4 页，不动既有 4 分包', () => {
     const app = JSON.parse(read('app.json'));
     const ledger = app.subpackages.find((s: any) => s.root === 'packageLedger');
     expect(ledger).toBeDefined();
     expect(ledger.pages).toEqual(
       expect.arrayContaining([
         'pages/ledger/index/index',
+        'pages/ledger/manual/manual',
         'pages/ledger/list/list',
         'pages/ledger/statistics/statistics',
       ]),
     );
-    expect(ledger.pages).toHaveLength(3);
+    // Q6 手输独立成页，2026-12-11：分包 3 页 → 4 页。
+    // 为什么可以加：Q6 把「手输」从账本首页的同页 mode 状态机改成真页面
+    // （改前系统侧滑/物理返回会直接退出整个记账页）。硬约束「S2/S3 不新增页面栈」
+    // 保的是**录音浮层**，手输是整页表单、与录音零耦合，不受该约束约束。
+    // 主包 14 页不变（新页落在 packageLedger 分包内）。
+    expect(ledger.pages).toHaveLength(4);
     // 既有 4 分包仍在
     ['packageTranslate', 'packageAssess', 'packageContract', 'packageBianbian'].forEach((root) => {
       expect(app.subpackages.some((s: any) => s.root === root)).toBe(true);
@@ -43,9 +49,10 @@ describe('L-3 · 分包与页面可达（V1）', () => {
     expect(ts).toMatch(/packageLedger\/pages\/ledger/);
   });
 
-  it('三页四件套齐全（.ts/.json/.wxml/.wxss）', () => {
+  it('四页四件套齐全（.ts/.json/.wxml/.wxss）', () => {
     const pages = [
       'packageLedger/pages/ledger/index/index',
+      'packageLedger/pages/ledger/manual/manual',
       'packageLedger/pages/ledger/list/list',
       'packageLedger/pages/ledger/statistics/statistics',
     ];
@@ -61,11 +68,15 @@ describe('L-3 · T2 文案 / 语音诚实 / 抽屉 / 批量入口', () => {
   const allLedgerSources = () => [
     read('packageLedger/pages/ledger/index/index.ts'),
     read('packageLedger/pages/ledger/index/index.wxml'),
+    // Q6 手输独立成页：新页也在「账本文案守护」的扫描面内（T2 负向承诺 / 恢复路径）
+    read('packageLedger/pages/ledger/manual/manual.ts'),
+    read('packageLedger/pages/ledger/manual/manual.wxml'),
     read('packageLedger/pages/ledger/list/list.ts'),
     read('packageLedger/pages/ledger/list/list.wxml'),
     read('packageLedger/pages/ledger/statistics/statistics.ts'),
     read('packageLedger/pages/ledger/statistics/statistics.wxml'),
   ].join('\n');
+
 
   it('T2：源码无「本地临时文件」「自动重传」负向承诺，含「重说/手输」恢复路径', () => {
     const src = allLedgerSources();

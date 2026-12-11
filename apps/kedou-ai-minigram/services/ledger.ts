@@ -43,6 +43,15 @@ export interface DraftEntry {
   dateRaw?: string;
   timeRaw?: string;
   timePeriod?: string;
+  /**
+   * 日期是否已解出（后端 `ledger-normalize.ts:975` 出参，**一直在返回、此前前端没声明**）。
+   * R15/R16：`occurredAtMs === null` 时用它 + `dateFromFallback` 区分「只到月」与「没识别出来」。
+   */
+  dateResolved?: boolean;
+  /** 日期是否走了 fallback（`ledger-normalize.ts:985` 出参）。true ⇒ 日期没识别准 */
+  dateFromFallback?: boolean;
+  /** 口述日期/时刻是否在未来（`ledger-normalize.ts:974` 出参；本批不消费，先声明免 as any） */
+  future?: boolean;
 }
 
 export interface LedgerDraft {
@@ -576,6 +585,26 @@ export function classify(text: string, direction: Direction | null = 'expense'):
 }
 
 /**
+ * R17（2026-12-11 修复）：规则解析「超 5 笔被丢弃」的段数，**只读旁路**。
+ *
+ * 为什么用旁路而不是把数塞进 agentJson：`agentJson` 是**发给后端 normalize 的入参契约**
+ * （`textToAgentJson` 的产出形状被后端 DTO 校验），加字段属改契约；而丢弃数纯粹是
+ * 「端侧解析阶段的内部事实」，后端根本不需要知道。故照 `ledger-agent.ts` 的
+ * `getLastAgentTiming()` / `asr.ts` 的 `getLastAsrFailure()` 同款做法，留一个
+ * **模块级只读旁路**：写入只在 `textToAgentJson` 内，读取只在页面 `recognizeText` 之后。
+ *
+ * ⚠️ 语义边界（照实写，别夸大）：单位是**分句段数**（`splitClauses` 的段），不是「确认有金额的笔数」——
+ *   被丢的那几段**从未被解析**，所以端侧无法知道它们有没有金额。原型文案用「笔」，
+ *   这里跟原型口径（一段≈一笔），但不宣称「这 N 笔都有金额」。
+ */
+let lastRuleDropCount = 0;
+
+/** 读上一次 `textToAgentJson` 因超 5 笔被丢弃的段数（R17；未解析/未超限时为 0） */
+export function getLastRuleDropCount(): number {
+  return lastRuleDropCount;
+}
+
+/**
  * 文本（手输/语音文本）→ agentJson（rule 解析；无 LLM）。
  * 签名与返回类型不变（`Record<string, unknown>`），`normalizeText` 的调用一行不改。
  * 产出 `{intent, entries[], question}`：每笔 `direction / amount_cents / category_code / date_raw / time_raw / note`。
@@ -585,8 +614,11 @@ export function textToAgentJson(rawText: string): Record<string, unknown> {
   const clauses = splitClauses(text);
   // 空输入兜底：仍产出 1 笔 clarify，避免 entries:[] 撞后端 entries_empty
   const segments = clauses.length ? clauses : [text.trim()];
-  // 解析阶段限 5（06 §3.3 规则 3）：多出的段直接丢，丢弃段数只在端侧内部，不进 agentJson、不上屏
+  // 解析阶段限 5（06 §3.3 规则 3）：多出的段**仍然不进 agentJson**（契约不变），
+  // 但 R17 起把丢弃段数记进只读旁路 `lastRuleDropCount`，由页面告知用户「还有 N 笔没记」。
+  // 改前这里只有 `kept`，丢多少完全无声 —— 用户以为 6 笔都记上了。
   const kept = segments.slice(0, MAX_RULE_ENTRIES);
+  lastRuleDropCount = Math.max(0, segments.length - kept.length);
 
   let borrowAmbiguous = false;
   const entries = kept.map((seg) => {
@@ -816,6 +848,9 @@ export async function normalizeText(input: {
 }): Promise<NormalizeResult> {
   const clientTs = input.clientTs;
   if (!isMs(clientTs)) throw new Error('clientTs 必须是毫秒级 UTC epoch（1e12..4.1e12）');
+  // R17：每次出卡前清零，避免上一次的丢弃数串到这一次（agent 路径不调 textToAgentJson，
+  // 不在这里清就会一直读到上一次规则解析的旧值）。
+  lastRuleDropCount = 0;
   // 开关**只在这里**生效（形态 1）：`false` 时 `fetchAgentJson` 一行不发，SSE / 超时 / 互斥全部不进入
   const fromAgent = isAgentEnabled() ? await fetchAgentJson(input.rawText) : null;
   const agentJson = fromAgent ? fromAgent.rawFinal : JSON.stringify(textToAgentJson(input.rawText));

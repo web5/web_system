@@ -1,6 +1,8 @@
 {
-  "navigationBarTitleText": "记一笔",
+  "navigationBarTitleText": "",
   "navigationBarBackgroundColor": "#FFFFFF",
   "navigationBarTextStyle": "black",
-  "usingComponents": {}
+  "usingComponents": {
+    "login-gate": "/components/login-gate/index"
+  }
 }

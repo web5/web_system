@@ -196,7 +196,7 @@
     <view class="chat-plus" bindtap="openPlus" aria-label="更多"></view>
     <!--
       语音输入（按住说话）：用 touch 事件而非 tap —— 按住期间要持续判断
-      「上滑取消」，松手才结束并识别。识别结果回填输入框，可编辑后再发送。
+      B1 起的手势「左移取消 / 右移接受」，松手才结束并识别。识别结果回填输入框，可编辑后再发送。
       与「+」同列左侧（规格 §8 修订 ②），右侧只留发送键。
     -->
     <view
@@ -236,7 +236,11 @@
 </view>
 
 <!--
-  录音态浮层：录音中 / 识别中，覆盖在页面上，明确「松手识别、上滑取消」。
+  录音态浮层：录音中 / 识别中，覆盖在页面上。
+  🔴 B1（2026-12-11）：手势与阈值已与账本首页统一（同一份 `services/voice-gesture.ts`）：
+     按住后**左移超阈值 = 取消、右移超阈值 = 接受、不动直接松手 = 接受**；纵向不再参与判定。
+     本页 UI **形态不同**（是居中卡片、底部输入栏里是个小话筒键，不是账本那颗 72px 圆钮），
+     因此不做弧带，只在卡片里放一行左右两侧的提示（`.vm-side`）随状态高亮，保证手势可发现。
   ⚠️ 遮罩必须绑 touchend/touchcancel/touchmove（规格 §8 修订 ③）：部分真机会把
   触摸序列派发给 hit-test 到的全屏遮罩而非原按钮，不绑 = 松手收不到 → 浮层悬挂。
 -->
@@ -248,7 +252,7 @@
   bindtouchcancel="onVoiceCancel"
 >
   <view class="vm-card">
-    <view class="vm-wave {{asrPhase === 'recording' && !asrCancelling ? '' : 'is-busy'}}">
+    <view class="vm-wave {{asrPhase === 'recording' && asrArc !== 'cancel' ? '' : 'is-busy'}}">
       <view class="vw-bar"></view><view class="vw-bar"></view><view class="vw-bar"></view>
       <view class="vw-bar"></view><view class="vw-bar"></view>
     </view>
@@ -256,8 +260,14 @@
       {{
         asrPhase === 'preparing' ? '准备中…'
         : asrPhase === 'recognizing' ? '识别中…'
-        : (asrCancelling ? '松开手指取消' : '松手识别，上滑取消')
+        : (asrArc === 'cancel' ? '松开手指，这句不识别'
+          : (asrArc === 'accept' ? '松手就把这句放进输入框'
+            : '松手进输入框，左滑取消'))
       }}
+    </view>
+    <view wx:if="{{asrPhase === 'recording'}}" class="vm-sides">
+      <text class="vm-side l {{asrArc === 'cancel' ? 'is-on' : ''}}">‹ 取消</text>
+      <text class="vm-side r {{asrArc === 'accept' ? 'is-on' : ''}}">接受 ›</text>
     </view>
     <view wx:if="{{asrPhase === 'recording'}}" class="vm-sec">{{asrSeconds}}s</view>
   </view>

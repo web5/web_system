@@ -1,21 +1,105 @@
 <!-- 记账卡面（L-3）：输入 → normalize 出卡 → 半屏抽屉确认 → 落库 -->
-<view class="page {{radiusClass}}">
+<view class="page {{radiusClass}} {{loggedIn ? '' : 'locked'}}">
+  <!--
+    D2（2026-12-11 修复）：与发现页**同款**登录门 —— 未登录不再「能进页、能输入、能点识别」，
+    而是先盖登录墙（口径同 page-spec-ledger.md S1 guest 态「forbidden」：登录墙 + 置灰 FAB）。
+    文案取 page-spec-ledger.md:110 的逐字原文。
+    ⚠️ login-gate 的 .gate 是 absolute + inset:0 + 不透明，覆盖整页（z-index 100 > FAB 的 60），
+       故下方内容无需 wx:if 拆掉；`.page.locked` 把页面锁成 100vh 防止墙被滚出视野。
+  -->
+  <login-gate
+    wx:if="{{!loggedIn}}"
+    title="登录后才能记账"
+    desc="账目跟着账号走，换手机也在。"
+    agreement-url="/pages/mine/agreement/agreement"
+    bind:logged="onLogged"
+  />
+
+  <!--
+    ── R01：记账落点 = 账本首页（原型 S1）──
+    home = 本月 hero + 按日分组条目流 + 底部圆钮；**没有** input/textarea/chip/filter
+    （原型 S1 屏内实测 0 命中）。输入/识别降为二级动作：导航「＋」进手输独立页（R06 / Q6）。
+  -->
   <view class="hd">
-    <view class="title">记一笔</view>
-    <view class="sub">说一句或手输，认成卡片确认后记上</view>
+    <!--
+      A1（2026-12-11 流程级对齐）：**只留页内大标题**。
+      `index.json` 的 navigationBarTitleText 已改成空串 ⇒ 微信原生栏不再叠一个「记一笔」。
+      为什么不走 navigationStyle:custom：自绘 navbar 要自己量状态栏高度，风险大于收益（派单已明确否掉）。
+    -->
+    <text class="title">语音记账</text>
+    <!-- R06：导航右上「＋」进手输（原型 `:453` add-btn）· Q6 起是独立页，见 goManual -->
+    <text class="add-btn" bindtap="goManual" aria-label="手动记一笔">＋</text>
   </view>
+
+  <!-- R02：本月支出 / 收入 / 结余（原型 `:459-467`） -->
+  <view class="hero">
+    <view class="hero-row">
+      <text class="hero-lbl">本月支出</text>
+      <text class="hero-month">{{monthLabel}}</text>
+    </view>
+    <view class="hero-amt"><text class="cur">¥</text>{{monthExpenseYuan}}</view>
+    <view class="hero-sub">
+      <view class="hs-i"><text class="hs-l">本月收入</text><text class="hs-v">¥{{monthIncomeYuan}}</text></view>
+      <view class="hs-i"><text class="hs-l">本月结余</text><text class="hs-v">¥{{monthBalanceYuan}}</text></view>
+    </view>
+    <!--
+      Q1（2026-12-11 流程级对齐）：原型账本首页的 hero **没有**「全部 ›」——
+      它就是完整的条目流。故 hero 上的入口已删，改挂到条目流底部（见下 .days-more），
+      全页只保留 **一个** 进 list 的入口。
+      统计仍挂在 list 页（本页不挂），list 不删、不移。
+    -->
+  </view>
+
+  <!-- R03：按日分组条目流（原型 `:470-506`） -->
+  <view class="days" wx:if="{{dayGroups.length}}">
+    <view class="day" wx:for="{{dayGroups}}" wx:key="key" wx:for-item="g">
+      <view class="day-h">
+        <text class="day-t">{{g.dayText}}</text>
+        <text class="day-s">{{g.sumText}}</text>
+      </view>
+      <!--
+        R04（条目可点进「改这一笔」）**本批未做**：需要 PATCH 类接口，
+        后端只有 GET/POST（`servers/ai-service/src/ledger/ledger.controller.ts` 实测），
+        且 T7 明写不补 PATCH/DELETE ⇒ 属接口卡，不能在这层假装能点。
+        故条目保持不可点（不挂 bindtap），避免「点了没反应」的死入口。
+      -->
+      <view class="item" wx:for="{{g.items}}" wx:key="id" wx:for-item="it">
+        <text class="ic">{{it.iconText}}</text>
+        <view class="tx">
+          <text class="tx-b">{{it.title}}</text>
+          <text class="tx-s">{{it.sub}}</text>
+        </view>
+        <text class="money {{it.income ? 'in' : ''}}">{{it.moneyText}}</text>
+      </view>
+    </view>
+    <!-- Q1：弱化入口（原型无此屏，但业务要留 list + 统计；入口只此一处，样式比 hero 的按钮弱一档） -->
+    <view class="days-more" bindtap="goList">查看全部账目 ›</view>
+  </view>
+
+  <!-- R05：空态（原型 `:520-525`）—— 第四段「记错了不用怕」**故意不落**，见产物 L12 -->
+  <view class="empty" wx:elif="{{homeLoaded && !homeLoading}}">
+    <text class="em-h">还没有一笔账</text>
+    <text class="em-b">按底下那个橙色的圆钮说一句，或者直接手输。</text>
+    <text class="em-b">比如「午饭三十五」。</text>
+    <text class="em-sample" bindtap="goManual">手输试试 → 午饭三十五</text>
+  </view>
+
+  <view class="home-state" wx:if="{{homeLoading}}">正在加载账本…</view>
+  <view class="home-err" wx:elif="{{homeError}}" bindtap="retryHome">{{homeError}}</view>
 
   <!--
     语音 FAB（S1 · D8 锚点 · `barTap` 按住说）：
-    用 touch 系列而非 tap —— 按住期间要持续判断「上滑取消」，松手才结束并识别。
+    用 touch 系列而非 tap —— 按住期间要持续判断手势（B1：左移取消 / 右移接受），松手才结束并识别。
     ⚠️ 页面栈不可用于录音态：S2/S3 是同页浮层，不走 navigateTo。
   -->
   <!--
     ⚠️ 录音中（panel=s2）**不卸载 FAB**：手指还按在上面，中途把元素删掉会让 touch 序列
        落空（部分真机直接不派发 touchend → 录音悬挂）。它被浮层（z-index 更高）盖住即可。
+       B2 起面板里还有一颗同心圆钮接住视觉落点，见下方 .rec-btn。
+    手输已独立成页（Q6），本页不存在「手输模式压住圆钮」的情形。
   -->
   <view
-    wx:if="{{!drawerOpen && panel !== 's3'}}"
+    wx:if="{{!drawerOpen && panel !== 's3' && !failOpen && !unavailableOpen && !authOpen && !privacyOpen}}"
     class="fab {{voiceState === 'on' ? '' : 'off'}}"
     bindtouchstart="onVoiceStart"
     bindtouchmove="onVoiceMove"
@@ -23,120 +107,382 @@
     bindtouchcancel="onVoiceCancel"
     aria-label="按住说话记账"
   >
-    <text class="fab-mic">🎤</text>
-    <text class="fab-txt">{{voiceState === 'guest' ? '登录' : (voiceState === 'off' ? '语音暂时用不了' : '按住说')}}</text>
+    <!--
+      A3（2026-12-11 流程级对齐）：原型是 58×58 圆钮 + 线条麦克风。
+      改前是 padding:22rpx 44rpx 的橙色胶囊 + 🎤 emoji + 横排文字 ⇒ 形态完全不同。
+      现在：116rpx（= 58px）圆、只留图标（CSS 画的声头 + 半圆弧 + 竖杆），文字去掉后靠 aria-label 兜可访问性。
+      ⚠️ 图标没照抄原型那个「圆圈 + 竖杆」：原型靠钮里的「按住说」文字兜语义，A3 去了文字后圆圈读成地图针
+         （实测对比见 `/tmp/ledger-controls*.png` 与产物 `03-图标方案对比.png`）。仍是线条麦克风，不用 emoji。
+    -->
+    <view class="fab-mic"><view class="fab-mic-stand"></view></view>
   </view>
 
-  <textarea class="inp" placeholder="例如：今天午饭 35 元" value="{{text}}" bindinput="onInput" maxlength="200" />
-  <view class="samples">
-    <text class="s" data-v="今天午饭 35 元" bindtap="useSample">今天午饭 35 元</text>
-    <text class="s" data-v="昨天打车 18 块" bindtap="useSample">昨天打车 18 块</text>
-  </view>
-
-  <view class="btn {{recognizing ? 'dis' : ''}}" bindtap="recognize">{{recognizing ? '识别中…' : '识别'}}</view>
   <view class="tip" wx:if="{{tip}}">{{tip}}</view>
-
-  <view class="entries-link" bindtap="goList">查看账目 / 统计 ›</view>
 </view>
 
 <!--
-  ── S2 录音中（同页半屏浮层 · 账本留在下面可见）──
+  ── S2 录音中（同页 · 整屏轻压暗 + **深色下半屏 50% 面板**，原型 S2 `:572-620`）──
+  R11：对齐原型的两层结构 —— `.rec-dim` 只压暗 + 拦点击（不画内容），`.rec-stage` 自带实色底。
+  🔴 两层必须分开：若靠父层暗幕给面板提供底色，面板高度一改合成链就断，文字对比度无法从像素反推。
   ⚠️ 遮罩必须绑 touchmove/touchend/touchcancel：部分真机会把触摸序列派发给 hit-test 到的
   全屏遮罩而非 FAB，不绑 = 松手收不到 → 浮层悬挂到 60s 上限。
+  🔴 B1（2026-12-11）：手势已从「上滑取消」改成**左右横移**（左取消 / 右接受），
+     判定在 `services/voice-gesture.ts`（与 chat 页同一份），这里只做视觉。
 -->
 <view
   wx:if="{{panel === 's2'}}"
-  class="asr-mask"
+  class="rec-dim"
   catchtouchmove="onVoiceMove"
   bindtouchend="onVoiceEnd"
   bindtouchcancel="onVoiceCancel"
 >
-  <view class="asr-sheet">
-    <view class="asr-hd">
-      <text class="asr-back" catchtap="onVoiceCancel">✕ 取消</text>
-      <text class="asr-max">最长 60 秒，到点自动停</text>
+  <view class="rec-stage">
+    <!-- 顶部右侧「✕ 取消」：用户显式取消（与系统打断分开，见 onVoiceAbort 注释） -->
+    <text class="rec-cancel" catchtap="onVoiceAbort">✕ 取消</text>
+
+    <!--
+      R12 被打断态（原型 `:576-583`）：来电 / 切后台时**不许静默收起**。
+      盖住面板内容，但保留「手动记 / 重说」两条恢复路径。
+      z-index 5 ⇒ 盖住 B1 的弧带(2)与圆钮(3)，打断态下不该还能看到可以滑的引导。
+    -->
+    <view class="rec-interrupt" wx:if="{{asrInterrupted}}">
+      <text class="rec-int-h">被打断了</text>
+      <text class="rec-int-p">来了电话，或者切到了后台。这句没记上，重说一次就行。</text>
+      <view class="rec-int-acts">
+        <text class="int-ghost" catchtap="interruptManual">手动记</text>
+        <text class="int-primary" catchtap="interruptRetry">重说</text>
+      </view>
     </view>
-    <view class="asr-body">
-      <view class="asr-wave {{asrPhase === 'recording' && !asrCancelling ? '' : 'busy'}}">
+
+    <text class="rec-t">{{asrPhase === 'preparing' ? '准备中…' : '正在听…'}}</text>
+    <text class="rec-s">{{asrArc === 'cancel' ? '松手就取消，这句不记' : (asrArc === 'accept' ? '松手就记这一笔' : '说「午饭三十五」这样就行')}}</text>
+    <view class="rec-hit">
+      <view class="asr-wave {{asrPhase === 'recording' && asrArc !== 'cancel' ? '' : 'busy'}}">
         <view class="w-bar"></view><view class="w-bar"></view><view class="w-bar"></view>
         <view class="w-bar"></view><view class="w-bar"></view>
       </view>
-      <text class="asr-title">{{asrPhase === 'preparing' ? '准备中…' : '正在听…'}}</text>
-      <text class="asr-sub">{{asrCancelling ? '松手就取消，这句不记' : '说「午饭三十五」这样就行'}}</text>
-      <text class="asr-sec" wx:if="{{asrPhase === 'recording'}}">录音中 {{asrClock}}</text>
     </view>
-    <text class="asr-op">{{asrCancelling ? '松手取消' : '松手识别 · 上滑取消'}}</text>
-    <text class="asr-priv">这段录音会上传识别 · 只用来生成这一笔账</text>
+    <text class="rec-tip">最长 60 秒，到点自动停</text>
+    <text class="rec-notice">这段录音会上传识别 · 只用来生成这一笔账 · <text class="rec-privacy" catchtap="openPrivacyDoc">隐私</text></text>
+
+    <!--
+      ── B1 弧带（原型 `P:777-856` `.arc-svg / .arc-band / .arc-lbl / .arc-hub`）──
+      几何：两半弧共用**同一个圆心 = 圆钮圆心**（距屏底 49px；原型是 70px，因为它的钮底距 34px）。
+        半径照原型：中心线 110 → 内 88 / 外 132，环厚 44，180° 上半圆。
+        弧带外沿最高点 = 49 + 132 = 181px（原型 70 + 132 = 202px）——**差这 21px 是钮位差**，
+        原型自己的注释就写明「弧心必须是钮心，脱同心比不补更糟」，故这里跟钮走、不硬搬 202。
+      原型是内联 SVG 两条弧 path；WXML 不支持内联 SVG，这里用「整圆环 + 两个四分之一裁剪窗口」等价：
+        `.arc-box` 是 264×264 的整环盒（圆心在盒心），`.arc-q` 是 132×132 的 overflow:hidden 窗口：
+        左窗取整环的左上四分之一（= 原型 arcL，180°→90°）、右窗取右上四分之一（= arcR，90°→0°）。
+      ⚠️ 三层分工别混：`.arc-wrap`（inset:0，定文案坐标）→ `.arc-box`（bottom:-83px，定弧心）
+        → `.arc-q`（裁切窗口）。改哪个层的 bottom 都会直接破同心。
+      状态机（`asrArc`）：`mid` 中性（松手=接受）/ `cancel` 左半弧红 / `accept` 右半弧橙；
+        过阈值时对应半弧以**弧心**放大 1.06 并换色（原型 `.arc-band.active` 同口径）。
+      🔴 弧带整层 `pointer-events:none`：touch 必须仍归 `.rec-dim`，否则遮罩收不到 move/end。
+    -->
+    <view class="arc-wrap {{asrArc}}">
+      <view class="arc-box">
+        <view class="arc-q l"><view class="arc-ring"></view></view>
+        <view class="arc-q r"><view class="arc-ring"></view></view>
+      </view>
+      <text class="arc-lbl l">取消</text>
+      <text class="arc-lbl r">接受</text>
+      <text class="arc-hub mid">{{asrPhase === 'recording' ? '录音中 ' + asrClock : '准备中…'}}</text>
+      <text class="arc-hub st">{{asrArc === 'cancel' ? '松手取消' : '松手就记'}}</text>
+    </view>
+
+    <!--
+      B2（2026-12-11 流程级对齐）：改前面板里**只有波形、没有按钮** —— 手指还按在原处，
+      屏幕上那个位置却什么都没有，手势由整屏遮罩接 ⇒「按住的东西凭空消失」。
+      现在补回原型那颗 72px 麦克风圆钮（`P:282-290`）：
+        · 圆心与首页 FAB **同心**（FAB：40rpx 底 + 116rpx 高 ⇒ 圆心距屏底 49px；
+          本钮：26rpx 底 + 144rpx 高 ⇒ 圆心 13 + 36 = 49px），按下进面板时钮不跳位；
+        · 它只做**视觉载体**：touch 事件仍由 `.rec-dim` 统一接（面板内再加一套监听会让
+          touchend 派发两次 → releaseAsr 被调两次）。
+      B1 起它同时是弧带的**圆心锚**：弧心就落在钮心（距屏底 49px），来源是 wxss
+      `.arc-box{bottom:-83px}` 的 132 − 83 = 49。原型弧心 70px 是它自己钮底距 34px 算出来的，
+      这里跟钮走、不硬搬 202。
+    -->
+    <view class="rec-btn {{asrArc}}" aria-label="按住说话，松手识别">
+      <view class="rec-mic"><view class="rec-mic-stand"></view></view>
+    </view>
   </view>
 </view>
 
 <!--
-  ── S3 识别中（同页浮层）──
-  ‹ = abortRec：放弃这次识别回账本（toast「已取消，这句没记」），不落库。
+  ── S3 识别中（R13：对齐原型的**整屏**，原型 S3 `:626-636`）──
+  🔴 整屏 = **同页全屏态**（`.s3-screen` 覆盖），不走 navigateTo —— 守「S2/S3 不新增页面栈」。
+  「✕ 取消」= abortRec：放弃这次识别回账本（toast「已取消，这句没记」），不落库。
+  （2026-12-11 A-1：这颗原本画成一个「返回箭头」字形（U+2039），长得像返回但语义是取消 ⇒ 改显式文字按钮，handler 未动。）
   超 3 秒不出卡属 R01 未达标，本层不出「预计还需 N 秒」这类无数据源承诺。
 -->
-<view wx:if="{{panel === 's3'}}" class="asr-mask" catchtouchmove="noop">
-  <view class="asr-sheet">
-    <view class="asr-hd">
-      <text class="asr-back" catchtap="abortRecognize">‹ 取消</text>
-      <text class="asr-max">通常 1–2 秒</text>
-    </view>
-    <view class="asr-body">
+<view wx:if="{{panel === 's3'}}" class="s3-screen" catchtouchmove="noop">
+  <view class="s3-nav">
+    <text class="s3-back" catchtap="abortRecognize" aria-label="取消这次识别">✕ 取消</text>
+    <text class="s3-ttl">正在识别</text>
+  </view>
+  <view class="s3-body">
+    <view class="s3-card">
       <view class="asr-wave busy">
         <view class="w-bar"></view><view class="w-bar"></view><view class="w-bar"></view>
         <view class="w-bar"></view><view class="w-bar"></view>
       </view>
-      <text class="asr-title">正在识别</text>
-      <text class="asr-sub">正在把你说的话转成账</text>
+      <text class="s3-h">正在把你说的话转成账</text>
+      <text class="s3-sub">通常 1–2 秒</text>
     </view>
-    <text class="asr-priv">这一步不会把账直接记进去，识别完先给你看一眼。</text>
+    <text class="s3-hint">这一步不会把账直接记进去，识别完先给你看一眼。</text>
   </view>
+</view>
+
+<!--
+  ── R29 / R30 失败整页态（原型 S7 `:915-956`，两态同屏不同数据）──
+  为什么是「同页全屏态」而不是新页面：守约束⑤「S2/S3 不新增微信页面栈」；
+  原型的「整页」是同一 HTML 内换屏，小程序侧用同页全屏覆盖等价，不走 navigateTo。
+  🔴 R30：`unclear`（没听清）与 `offline`（网络断了）**文案与恢复路径都不同**，
+     不许共用一句 —— 原型 `:955` 逐字「把网络问题说成"环境吵"，用户会一遍遍重说」。
+-->
+<view wx:if="{{failOpen}}" class="fail-screen">
+  <view class="fail-nav">
+    <text class="fail-back" catchtap="closeFail">‹</text>
+    <text class="fail-ttl">{{failKind === 'offline' ? '网络断了' : '没听清'}}</text>
+  </view>
+  <scroll-view class="fail-body" scroll-y>
+    <view class="fail-card center">
+      <view class="fail-ico {{failKind === 'offline' ? 'net' : ''}}">{{failKind === 'offline' ? '!' : '?'}}</view>
+      <view class="fail-h">{{failKind === 'offline' ? '网络断了，这句不是没听清' : '这句没听清'}}</view>
+      <view class="fail-p">
+        <block wx:if="{{failKind === 'offline'}}">这句<text class="b">没记上</text>。连上网络后重说一次，或直接手动记。</block>
+        <block wx:else>可能周围有点吵，或者说得太快。<block>这句<text class="b">没有记上</text>，可以直接重说。</block></block>
+      </view>
+    </view>
+
+    <!-- 网络态：录音文件说明（原型 `:946-950`）；不承诺保留/重传 -->
+    <view class="fail-card" wx:if="{{failKind === 'offline'}}">
+      <view class="fail-lbl">录音状态</view>
+      <view class="fail-p">录音文件只在你手机的临时目录，由微信框架管理</view>
+      <view class="fail-ok">重说一次，或者直接手动记上这一笔。</view>
+    </view>
+
+    <!-- 没听清：上次识别到（R29 的核心信息，原型 `:928-932`） -->
+    <view class="fail-card" wx:if="{{failKind === 'unclear'}}">
+      <view class="fail-lbl">上次识别到</view>
+      <view class="fail-p">{{failHeard ? '“' + failHeard + '”' : '（这一句没拿到文字）'}}</view>
+      <view class="fail-warn" wx:if="{{failNoAmount > 0}}">没解析出金额，所以没替你记 —— 不会记成 0 元。</view>
+    </view>
+
+    <view class="fail-actions">
+      <view class="sec wide" bindtap="failManual">手动记</view>
+      <view class="prim" bindtap="failRetry">重说</view>
+    </view>
+  </scroll-view>
+</view>
+
+<!-- ── R33 语音不可用整页态（原型 S9 `:1032-1042`） ── -->
+<view wx:if="{{unavailableOpen}}" class="fail-screen">
+  <view class="fail-nav">
+    <text class="fail-back" catchtap="closeUnavailable">‹</text>
+    <text class="fail-ttl">语音暂时用不了</text>
+  </view>
+  <scroll-view class="fail-body" scroll-y>
+    <view class="fail-card">
+      <view class="fail-h">语音识别暂时用不了</view>
+      <view class="fail-p">不是你的问题，可以先用下面的方式手动记。</view>
+    </view>
+    <view class="fail-actions">
+      <view class="prim" bindtap="unavailableManual">先手动记</view>
+    </view>
+  </scroll-view>
+</view>
+
+<!--
+  ── R31 麦克风权限三因分流（原型 S10 auth `:962-1004`）──
+  🔴 三因**文案与恢复路径完全不同**：用户拒过（只能去设置）/ 微信没有系统权限（只能去手机设置）/
+     刚打开（可以直接按住说）。改前只有一句系统弹窗「是否去设置开启」，三因混成一个。
+  ⚠️ 仍是**同页全屏态**，不新增页面栈（约束⑤）。
+-->
+<view wx:if="{{authOpen}}" class="fail-screen">
+  <view class="fail-nav">
+    <text class="fail-back" catchtap="closeAuth">‹</text>
+    <text class="fail-ttl">需要麦克风</text>
+  </view>
+  <scroll-view class="fail-body" scroll-y>
+    <view class="fail-card center" wx:if="{{authKind === 'denied'}}">
+      <view class="fail-ico">!</view>
+      <view class="fail-h">麦克风没打开</view>
+      <view class="fail-p">你之前拒绝过麦克风，<text class="b">再按也不会弹窗了</text>。去设置里打开，就能用语音记账。</view>
+    </view>
+    <view class="fail-card center" wx:elif="{{authKind === 'system'}}">
+      <view class="fail-ico">!</view>
+      <view class="fail-h">微信没有麦克风权限</view>
+      <view class="fail-p">这不是记账的问题：手机系统里没给微信麦克风。到「手机设置 → 微信 → 麦克风」打开后再回来。</view>
+    </view>
+    <view class="fail-card center" wx:else>
+      <view class="fail-ico ok">✓</view>
+      <view class="fail-h">麦克风已打开</view>
+      <view class="fail-p">可以按住底下那个圆钮说话了。</view>
+    </view>
+
+    <view class="fail-actions">
+      <block wx:if="{{authKind === 'ok'}}">
+        <view class="prim" bindtap="authRetry">按住说 →</view>
+      </block>
+      <block wx:elif="{{authKind === 'denied'}}">
+        <view class="sec wide" bindtap="authManual">先手动记</view>
+        <view class="prim" bindtap="authGoSetting">去设置打开麦克风</view>
+      </block>
+      <block wx:else>
+        <view class="sec wide" bindtap="authManual">先手动记</view>
+        <view class="prim" bindtap="authGoSetting">仍要试试</view>
+      </block>
+    </view>
+  </scroll-view>
+</view>
+
+<!--
+  ── R32 隐私授权出口（原型 S10 privacy `:1007-1029`）──
+  ⚠️ 按施工图 §3-3：**保留平台弹窗**（微信隐私授权接口是合规口径），
+     不自绘「同意两件事」页（会与平台弹窗重复打扰）。这里只补出口 ——
+     改前拒绝后只有一句 toast，语音入口等于死路。
+-->
+<view wx:if="{{privacyOpen}}" class="fail-screen">
+  <view class="fail-nav">
+    <text class="fail-back" catchtap="closePrivacy">‹</text>
+    <text class="fail-ttl">开始之前</text>
+  </view>
+  <scroll-view class="fail-body" scroll-y>
+    <view class="fail-card">
+      <view class="fail-h">语音记账需要你的同意</view>
+      <!--
+        B4（2026-12-11 流程级对齐）：平台弹窗保留不动，这里只把**被拒后的补救文案**说清楚 ——
+        原型 S11 是「先被告知两件事，再决定」，我们这边是「先撞系统窗，再解释」，
+        所以补救页必须回答两个问题：为什么需要（①②两条），以及拒绝了怎么继续用（手输那条路）。
+      -->
+      <view class="fail-p">
+        刚才的授权窗被关掉了，所以语音还用不了。这两件事需要你点头：
+      </view>
+      <view class="fail-steps">
+        <view class="fail-step"><text class="fail-step-n">1</text><text class="fail-step-t">用麦克风把你说的话转成文字</text></view>
+        <view class="fail-step"><text class="fail-step-n">2</text><text class="fail-step-t">这段录音会上传识别，只留下转出来的文字</text></view>
+      </view>
+      <view class="fail-ok">不同意也没关系：手输一样能记账，账目不会少。</view>
+    </view>
+    <view class="fail-actions">
+      <view class="sec wide" bindtap="privacyManual">不同意，先手动记</view>
+      <view class="prim" bindtap="privacyAgree">同意并继续</view>
+    </view>
+  </scroll-view>
 </view>
 
 <!-- ── 半屏抽屉确认卡（T1）：遮罩 + 抽屉，不新增页面栈 ── -->
 <view class="drawer-mask" wx:if="{{drawerOpen}}" bindtap="onMaskTap"></view>
 <view class="drawer {{drawerOpen ? 'show' : ''}}" wx:if="{{drawerOpen}}">
+  <!-- R25：拖拽条 handle（原型 `:648`）；标题保留（§3-5 建议，多笔时用户要知道自己在确认动作里） -->
+  <view class="handle"></view>
   <view class="d-head">
-    <text class="d-title">确认记账</text>
+    <text class="d-title">{{entries.length > 1 ? '确认一下' : '确认记账'}}</text>
     <text class="d-close" bindtap="onMaskTap">✕</text>
   </view>
 
   <scroll-view class="d-body" scroll-y>
-    <view class="card" wx:for="{{entries}}" wx:key="index">
-      <view class="row">
-        <text class="lbl">金额</text>
-        <input class="amt" type="digit" value="{{item.amountYuan}}" data-i="{{index}}" bindinput="editAmount" />
-        <text class="unit">元</text>
+    <!-- R14：原话回显（原型 `:649`）—— 看不到原话就无法核对是否听错 -->
+    <view class="raw" wx:if="{{rawText}}"><text class="raw-b">你刚说：</text>“{{rawText}}”</view>
+
+    <!-- R23（部分）：多笔标题「听清 N 笔，这次记 M 笔」；N = 保留 + 丢弃 -->
+    <view class="multi-h" wx:if="{{entries.length > 1}}">听清 <text class="mb">{{entries.length + droppedCount}} 笔</text>，这次记 <text class="mb">{{entries.length}} 笔</text>，删掉不要的再一起记上</view>
+
+    <!-- ── 单笔：金额主角位（R21）+ 方向 + 分类/日期折行 + 备注（R18） ── -->
+    <block wx:if="{{entries.length === 1}}">
+      <view class="amount-in">
+        <text class="cur">¥</text>
+        <input
+          class="num {{entries[0].amountErr ? 'err' : ''}}"
+          type="digit"
+          value="{{entries[0].amountInput}}"
+          data-i="0"
+          bindinput="editAmount"
+        />
       </view>
-      <view class="row">
-        <text class="lbl">方向</text>
-        <view class="seg">
-          <text class="seg-i {{item.direction === 'expense' ? 'on' : ''}}" data-i="{{index}}" data-d="expense" bindtap="editDirection">支出</text>
-          <text class="seg-i {{item.direction === 'income' ? 'on' : ''}}" data-i="{{index}}" data-d="income" bindtap="editDirection">收入</text>
-        </view>
+      <!-- R27：金额留空或 = 0 → 红字 + 描红，不落库 -->
+      <view class="amt-msg" wx:if="{{entries[0].amountErr}}">金额要大于 0</view>
+
+      <view class="seg center">
+        <text class="seg-i {{entries[0].direction === 'expense' ? 'on' : ''}}" data-i="0" data-d="expense" bindtap="editDirection">支出</text>
+        <text class="seg-i {{entries[0].direction === 'income' ? 'on' : ''}}" data-i="0" data-d="income" bindtap="editDirection">收入</text>
       </view>
+
+      <!-- R15：日期行可点（未定时展开候选）；已定时只显示「改 ›」提示 -->
+      <view class="fold-line" data-i="0" bindtap="toggleDatePick">
+        <text class="tag">{{entries[0].categoryLabel}}</text>
+        <text class="date-val {{entries[0].dateState === 'day' ? '' : 'warn'}}">{{entries[0].dateText}}</text>
+        <text class="chg">{{entries[0].dateState === 'day' ? '改 ›' : '选 ›'}}</text>
+      </view>
+
+      <!-- R22：分类三态提示（没听出类别 / 该类目暂不可用），独立节点，不复用日期提示 -->
+      <view class="cat-hint warn" wx:if="{{chips.length === 0}}">该类目暂不可用，请稍后重试</view>
+      <view class="cat-hint warn" wx:elif="{{entries[0].categoryUnknown}}">没听出类别，点一下选</view>
+
       <view class="row cat">
         <text class="lbl">分类</text>
         <scroll-view class="chips" scroll-x>
-          <text class="chip {{item.categoryCode === c.code ? 'on' : ''}}" wx:for="{{chips}}" wx:for-item="c" wx:key="code" data-i="{{index}}" data-code="{{c.code}}" bindtap="pickCategory">{{c.label}}</text>
+          <text class="chip {{entries[0].categoryCode === c.code ? 'on' : ''}}" wx:for="{{chips}}" wx:for-item="c" wx:key="code" data-i="0" data-code="{{c.code}}" bindtap="pickCategory">{{c.label}}</text>
         </scroll-view>
       </view>
-      <view class="row">
-        <text class="lbl">时间</text>
-        <text class="val">{{item.dayText}}</text>
+
+      <!-- R15/R28：日期候选（今天/昨天/前天）+ 就记今天 -->
+      <view class="chips date-pick" wx:if="{{datePickIndex === 0}}">
+        <text class="chip" wx:for="{{datePresets}}" wx:for-item="p" wx:key="label" data-i="0" data-offset="{{p.offsetDays}}" bindtap="pickDate">{{p.label}}</text>
       </view>
-      <view class="row" wx:if="{{entries.length > 1}}">
-        <text class="rm" data-i="{{index}}" bindtap="removeEntry">移除这笔</text>
+      <view class="date-hint warn" wx:if="{{entries[0].dateHint}}">{{entries[0].dateHint}}</view>
+      <view class="today-link" wx:if="{{entries[0].dateState !== 'day'}}" data-i="0" data-offset="0" bindtap="pickDate">就记今天</view>
+
+      <!-- R18：备注（可留空，≤30 字） -->
+      <view class="row note-row">
+        <text class="lbl note-lbl">备注（可留空）</text>
+        <input class="note-inp" value="{{entries[0].noteText}}" data-i="0" maxlength="30" placeholder="比如：午饭" bindinput="editNote" />
       </view>
+    </block>
+
+    <!-- ── 多笔：卡列表（R23 形态留待整屏化，本批补标题/合计/丢弃行） ── -->
+    <block wx:else>
+      <view class="mcard" wx:for="{{entries}}" wx:key="index">
+        <view class="mcard-top">
+          <input class="m-a" type="digit" value="{{item.amountInput}}" data-i="{{index}}" bindinput="editAmount" />
+          <text class="m-c">{{item.categoryLabel}} · {{item.dateText}}</text>
+        </view>
+        <view class="mcard-date" data-i="{{index}}" bindtap="toggleDatePick">
+          <text class="date-val {{item.dateState === 'day' ? '' : 'warn'}}">{{item.dateState === 'day' ? '改日期 ›' : '选日期 ›'}}</text>
+        </view>
+        <view class="chips date-pick" wx:if="{{datePickIndex === index}}">
+          <text class="chip" wx:for="{{datePresets}}" wx:for-item="p" wx:key="label" data-i="{{index}}" data-offset="{{p.offsetDays}}" bindtap="pickDate">{{p.label}}</text>
+        </view>
+        <view class="amt-msg" wx:if="{{item.amountErr}}">金额要大于 0</view>
+        <text class="m-del" data-i="{{index}}" bindtap="removeEntry">移除</text>
+      </view>
+    </block>
+
+    <!-- R17：超 5 笔丢弃告知（原型 S5 `:833-838`）。🔴 这一行是「静默丢笔」的唯一出口 -->
+    <view class="skiprow" wx:if="{{droppedCount > 0}}">还有 <text class="sb">{{droppedCount}} 笔</text>没记</view>
+    <view class="skip-hint" wx:if="{{droppedCount > 0}}">超过 5 笔的部分没有记。想记剩下的，点「重说」再讲一遍。</view>
+
+    <!-- R24：多笔合计（原型 S5 `:836`） -->
+    <view class="total-row" wx:if="{{entries.length > 1}}">
+      <text class="t-l">合计</text>
+      <text class="t-v">¥{{multiTotalYuan}}</text>
     </view>
 
     <view class="d-tip" wx:if="{{tip}}">{{tip}}</view>
   </scroll-view>
 
+  <!-- R19：主行动只留「重说 + 记上了」；R16 日期未定时主按钮置灰 -->
   <view class="d-actions">
     <view class="sec" bindtap="onResay">重说</view>
-    <view class="sec" bindtap="onManual">手输</view>
-    <view class="prim" wx:if="{{entries.length === 1}}" bindtap="confirmSingle">记上了</view>
-    <view class="prim" wx:else bindtap="confirmBatch">全部记上（{{entries.length}}）</view>
+    <view class="prim {{canSubmit ? '' : 'dis'}}" wx:if="{{entries.length === 1}}" bindtap="confirmSingle">记上了</view>
+    <view class="prim {{canSubmit ? '' : 'dis'}}" wx:else bindtap="confirmBatch">全部记上（{{entries.length}}）</view>
+  </view>
+
+  <!-- R19 / R20：手输降为文字链 + 先不记（原型 `:687-688`） -->
+  <view class="d-links">
+    <text class="link-teal" bindtap="onManual">改成手动输入</text>
+    <text class="link-gray" bindtap="onDiscard">先不记</text>
   </view>
 </view>

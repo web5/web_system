@@ -19,6 +19,28 @@ interface ListEntryRow extends ListItem {
   amountYuan: string;
   dayText: string;
   isExpense: boolean;
+  /** D4：source 的中文展示值（未知值兜底为原值） */
+  sourceText: string;
+}
+
+/**
+ * D4（2026-12-11 修复）：`source` 中文映射。
+ *
+ * 取值域与后端一致：`migrations/0032_ledger_entries.sql:50`
+ *   `source ENUM('voice','manual') NOT NULL DEFAULT 'voice'`
+ * 前端提交时写死 `manual`（`services/ledger.ts:636`），原来列表直接渲染 `{{item.source}}`
+ * ⇒ 真机显示英文 `manual`。
+ *
+ * ⚠️ 未知值**兜底显示原值**（`SOURCE_LABELS[src] || src`）：后端将来加枚举值时宁可显示英文，
+ *    也不能吞成空白 —— 吞掉会让「多了一种录入方式」这件事在界面上彻底消失。
+ */
+const SOURCE_LABELS: Record<string, string> = {
+  manual: '手动记账',
+  voice: '语音记账',
+};
+
+function sourceLabel(src: string): string {
+  return SOURCE_LABELS[src] || src;
 }
 
 function decorate(items: ListItem[]): ListEntryRow[] {
@@ -27,6 +49,7 @@ function decorate(items: ListItem[]): ListEntryRow[] {
     amountYuan: centsToYuan(it.amountCents),
     dayText: formatPeriodDay(it.occurredAtMs, TZ),
     isExpense: it.direction === 'expense',
+    sourceText: sourceLabel(it.source),
   }));
 }
 
@@ -124,8 +147,18 @@ Page({
     this.reload().then(() => wx.stopPullDownRefresh());
   },
 
+  /**
+   * 空态「去记一笔」。
+   *
+   * R01 起 index 是**记账落点（账本首页）**、list 是二级视图 ⇒ 优先 `navigateBack` 回首页，
+   * 不再 `navigateTo` 首页（那会变成 index → list → index 的双层栈，返回两次才出得去）。
+   * 只有 list 是被直接打开（下面没有页）时才退化成 navigateTo。
+   */
   goCard() {
-    wx.navigateTo({ url: '/packageLedger/pages/ledger/index/index' });
+    wx.navigateBack({
+      delta: 1,
+      fail: () => { wx.navigateTo({ url: '/packageLedger/pages/ledger/index/index' }); },
+    });
   },
 
   goStats() {

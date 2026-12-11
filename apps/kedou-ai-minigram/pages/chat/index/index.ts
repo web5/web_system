@@ -30,6 +30,9 @@ import {
   onAsrAutoResult,
   type AsrPhase,
 } from '../../../services/asr';
+// B1（2026-12-11）：按住说话的手势阈值与判定 —— 与账本首页（`packageLedger/.../index.ts`）
+// **引用同一份** `services/voice-gesture.ts`，不许本页另写常量（派单原文）。
+import { type VoiceSwipeState, decideVoiceSwipe, swipeDx, swipeCancels } from '../../../services/voice-gesture';
 import { collectGlossary } from '../../../services/glossary';
 import { mdToNodes, mdToPlain } from '../../../utils/markdown';
 import { setTabBarSelected, TAB_INDEX } from '../../../utils/tabbar';
@@ -206,8 +209,11 @@ Page({
     asrPhase: 'idle' as AsrPhase,
     /** 已录音秒数 */
     asrSeconds: 0,
-    /** 是否处于「上滑取消」手势中（松开即放弃本次录音） */
-    asrCancelling: false,
+    /**
+     * B1（2026-12-11）：按住期间的横向手势态（mid / cancel / accept）。
+     * 改前是布尔 `asrCancelling`（只认上滑）。判定与阈值同账本首页 —— 同一份 `voice-gesture.ts`。
+     */
+    asrArc: 'mid' as VoiceSwipeState,
   },
 
   /**
@@ -229,8 +235,8 @@ Page({
   /** 60s 自动停结果订阅的退订函数（onHide 即退订，onShow 重挂） */
   _offAutoResult: null as null | (() => void),
 
-  /** 按住说话：起始触点 Y（用于判定上滑取消） */
-  _voiceStartY: 0,
+  /** 按住说话：起始触点 X（左右横移判定基准；B1 起纵向不再参与判定） */
+  _voiceStartX: 0,
   /**
    * 登录态过期广播退订函数（onUnload 调用）。
    * ⚠️ Page() 参数是对象字面量、没有类属性语法：`xxx: T = v` 会被解析成「把 T 当值用」，
@@ -259,7 +265,7 @@ Page({
     // 录音态：驱动浮层（录音中 / 识别中 / 计时）
     this._offAsrState = onAsrState((s) => {
       this.setData({ asrPhase: s.phase, asrSeconds: s.seconds });
-      if (s.phase === 'idle') this.setData({ asrCancelling: false });
+      if (s.phase === 'idle') this.setData({ asrArc: 'mid' });
     });
     // 首帧同步一次，避免页面重建后浮层状态与实际不符
     const cur = getAsrState();
@@ -613,19 +619,26 @@ Page({
   /** 按住开始说话 */
   async onVoiceStart(e: any) {
     const t = e?.touches?.[0];
-    this._voiceStartY = Number(t?.clientY || 0);
-    this.setData({ asrCancelling: false });
+    this._voiceStartX = Number(t?.clientX || 0);
+    this.setData({ asrArc: 'mid' });
     // 打断朗读已在 services/asr 内部处理（开麦前 stopSpeak），这里不重复调用
     await startAsr();
   },
 
-  /** 按住期间移动：上滑超过阈值即进入「取消」态 */
+  /**
+   * 按住期间移动：**横向位移为主导**判定弧态（B1 · 2026-12-11，与账本首页同一份判定）。
+   *
+   * 改前：`dy = _voiceStartY - clientY; cancelling = dy > 60` —— 只认上滑，且 60 是写死在本文件的
+   *       第二套阈值（与账本页 `CANCEL_DY` 各写一份，两页口径无法保证一致）。
+   * 改后：`dx = clientX - _voiceStartX` → `decideVoiceSwipe(dx)`（左 −56 取消 / 右 +32 接受 / 中间中性）。
+   *       中性松手仍按「接受」处理：本页的接受 = 把识别文本回填输入框，不改发送时机。
+   */
   onVoiceMove(e: any) {
     if (this.data.asrPhase !== 'recording') return;
     const t = e?.touches?.[0];
-    const dy = this._voiceStartY - Number(t?.clientY || 0);
-    const cancelling = dy > 60;
-    if (cancelling !== this.data.asrCancelling) this.setData({ asrCancelling: cancelling });
+    const dx = swipeDx(this._voiceStartX, Number(t?.clientX || 0));
+    const arc = decideVoiceSwipe(dx);
+    if (arc !== this.data.asrArc) this.setData({ asrArc: arc });
   },
 
   /**
@@ -636,7 +649,8 @@ Page({
    * 启动且无人收尾 → 表现成「点一下弹出录音浮层停不下来」。判定下沉到 releaseAsr()。
    */
   async onVoiceEnd() {
-    if (this.data.asrCancelling) {
+    // B1：只有「左移过阈值」才丢弃；mid / accept 都走识别（中性松手 = 接受）
+    if (swipeCancels(this.data.asrArc)) {
       cancelAsr();
       return;
     }

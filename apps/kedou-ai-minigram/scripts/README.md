@@ -29,7 +29,57 @@ const config = {
 2. 进入「开发」→「开发管理」→「开发设置」
 3. 找到「小程序代码上传」部分
 4. 点击「生成密钥」下载私钥
-5. 将私钥文件保存到项目根目录，命名为 `private.key`
+5. 保存为 `apps/kedou-ai-minigram/private.key`
+
+🔴 **私钥不应放在项目根。** 项目根就是**打包根**（`miniprogramRoot` 缺省时），放这里的文件会不会进包
+**只看 `packOptions.ignore`，不看 `.gitignore`** —— 后者只管 git，管不了打包，这是两件事。
+根治方向：私钥放**仓外 / 包外**目录、用环境变量把路径传给脚本。但当前
+`scripts/preview.js:89` / `scripts/upload.js:65` 把私钥路径**硬编码在包根**（无 env 覆盖），
+ci 模式暂时只能放这里。
+
+> ⚠️ **过渡态声明（必读 —— 别把下面这套当成合格态）**
+>
+> 1. **现状**：私钥仍在包根，靠 `packOptions.ignore` + `.gitignore` **双层排除**，再用三条自证命令兜住。
+> 2. **这不是合格态，是过渡态**：只要本 app 的 `project.config.json` 里那条
+>    `{"type":"file","value":"private.key"}` 被删掉，私钥**立刻进包**。
+> 3. **根治方向**：移出包外 + `MINIPROGRAM_PRIVATE_KEY_PATH` 环境变量 —— **当前代码不支持**
+>    （`scripts/preview.js:89`、`scripts/upload.js:65` 硬编码包根、**无 `process.env` 覆盖**）
+>    ⇒ 台账 **#9100** 的根治要求**尚未满足**，不得写成「已满足」。
+
+**⇒ 一旦放在包根，下面三条必须同时成立，缺任一条就是泄露：**
+
+**① 打包闸门 —— `project.config.json` 的 `packOptions.ignore` 有显式 file 条目**
+
+```json
+{ "packOptions": { "ignore": [ { "type": "file", "value": "private.key" } ] } }
+```
+
+（`{"type":"suffix","value":".key"}` 亦可。出码门禁 P2 **只在私钥确实位于包根时**才核这条规则还在不在
+（ci 模式下缺规则即变红）；**私钥一旦不在包根，P2 就不再核这条规则**（静默通过），那时唯一机器保障是
+静态测试 `apps/dachengzi-minigram/tests/pack-ignore-key.test.ts` —— 该文件用 `it.each(REQUIRED_APPS)`
+**同时覆盖科豆与大橙子两个包**，不在本包 `tests/` 下。）
+
+**② 版本闸门 —— `.gitignore` 命中**
+
+```gitignore
+apps/kedou-ai-minigram/private.key*
+*.key
+*.pem
+```
+
+**③ 落盘后自证三条（逐条看 RC / 输出，不看就对等于没防）**
+
+```bash
+chmod 600 apps/kedou-ai-minigram/private.key
+git ls-files --error-unmatch apps/kedou-ai-minigram/private.key   # 必须 RC=1（从未入库）
+git log --oneline --all -- apps/kedou-ai-minigram/private.key      # 必须 0 条（无历史）
+git check-ignore -v apps/kedou-ai-minigram/private.key             # 必须打印命中规则
+```
+
+漏 ① 私钥**随包上传**、进包体可被下载解包 —— 当场泄露，且微信不支持回退已发版本；
+漏 ② 一句 `git add .` 就入库，**永久留在历史里**（删文件删不掉，要 rewrite + 强推 + 通知所有克隆）；
+漏 ③ 则「以为安全」只是没验：「现在没提交」≠「从来没提交过」，`.gitignore` 也拦不住 `git add -f`。
+完整版见 `docs/miniprogram/release-runbook.md` §1.1。
 
 ### 3.（可选）开启开发者工具服务端口
 

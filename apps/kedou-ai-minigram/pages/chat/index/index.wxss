@@ -484,6 +484,21 @@ page {
   font-size: 26rpx;
   color: var(--t1);
 }
+/* B1（2026-12-11）：左右两侧手势提示 —— 与账本首页的弧带**同义不同形**
+   （本页是居中卡片，没有那颗 72px 圆钮可当弧心，做弧带反而凭空多一个几何约定）。
+   中性：两侧都是 --t3 弱化；过阈值：对应一侧换强调色 + 加粗（取消红 / 接受品牌橙）。 */
+.vm-sides {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 22rpx;
+  color: var(--t3);
+}
+.vm-side { transition: color .12s; }
+.vm-side.is-on { font-weight: 600; }
+.vm-side.l.is-on { color: #C0322F; } /* 红在浅底卡片上要压深一档才过 AA（--red #E5484D 对白底仅 3.9:1） */
+.vm-side.r.is-on { color: #C2570B; }
 .vm-sec {
   font-size: 24rpx;
   color: var(--t3, var(--t2));
