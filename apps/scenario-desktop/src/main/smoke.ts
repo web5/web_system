@@ -235,7 +235,9 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       let btn = document.querySelector('[data-action="edit-title"]');
       if (!btn) return { button: false, input: false, closed: false };
       if (btn.disabled) {
-        // 还没打开产物：先点左栏第一篇（新建的冒烟文章），再点标题
+        // 还没打开产物：先打开右侧产物抽屉，点第一篇（新建的冒烟文章），再点标题
+        document.querySelector('[data-action="products"]')?.click();
+        await sleep(200);
         document.querySelector('.rail-item')?.click();
         await sleep(700);
         btn = document.querySelector('[data-action="edit-title"]');
@@ -375,6 +377,8 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     // ①f2 设置抽屉端到端：打开 → 有「模型凭证 / 体验额度」→ 关闭
     const settingsUi = (await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-action="user-menu"]')?.click();
+      await sleep(120);
       document.querySelector('[data-action="settings"]')?.click();
       await sleep(350);
       const panel = document.querySelector('.settings-panel');

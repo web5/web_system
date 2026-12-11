@@ -57,6 +57,8 @@ interface ModelPayload {
   docPath?: string;
   /** 用户这句话是「改稿」意图：强制模型第一轮就调 artifact_propose */
   forceArtifact?: boolean;
+  /** 用户当前选中的文字 */
+  selection?: string;
 }
 
 function modelSignal(caller: AbortSignal): AbortSignal {
@@ -99,6 +101,9 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       req.docPath
         ? '当前文稿全文已在「产物区」上下文里，改稿/改格式直接用 artifact_propose，不要重复 file.read 当前文稿。'
         : '',
+      req.selection
+        ? `用户当前选中了这段文字（「选中」就指它，未另说明时优先改这段）：\n${req.selection.slice(0, 20000)}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -140,6 +145,7 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       messages: buildChatMessages({ system, history, user: composed.prompt }),
       gatewayInput: composeGatewayInput({ system, history, user: composed.prompt }),
       ...(req.docPath ? { docPath: req.docPath } : {}),
+      ...(req.selection ? { selection: req.selection } : {}),
       forceArtifact: Boolean(req.docPath) && EDIT_INTENT.test(req.instruction),
     };
     const turnCards: StoredCard[] = [];

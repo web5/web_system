@@ -21,6 +21,14 @@ export const aiRunSchema = z
     bundleId: z.string().max(4096).optional(),
     /** 当前打开的文稿（提议改稿的目标） */
     docPath: z.string().max(4096).optional(),
+    /** 当前选中的文字 */
+    selection: z.string().max(20000).optional(),
+  })
+  .strict();
+
+export const docOpenPathSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
   })
   .strict();
 

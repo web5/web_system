@@ -28,6 +28,14 @@ const desktopAPI = {
   },
   doc: {
     open: () => ipcRenderer.invoke('doc:open') as Promise<{ ok: boolean; path?: string; content?: string }>,
+    openPath: (payload: { path: string }) =>
+      ipcRenderer.invoke('doc:openPath', payload) as Promise<{
+        ok: boolean;
+        path?: string;
+        content?: string;
+        error?: string;
+        code?: string;
+      }>,
     /** 新建文章 bundle（产物区真文档）：返回 bundle 目录、草稿路径与内容 */
     bundleNew: (payload: { task?: string; model?: string }) =>
       ipcRenderer.invoke('doc:bundleNew', payload) as Promise<{
@@ -172,6 +180,12 @@ const desktopAPI = {
       }>,
     pickDirectory: () =>
       ipcRenderer.invoke('dialog:pickDirectory') as Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>,
+    tree: () =>
+      ipcRenderer.invoke('workspace:tree') as Promise<{
+        ok: boolean;
+        spaceRoot: string | null;
+        nodes: Array<{ name: string; path: string; type: 'dir' | 'file'; children?: unknown[] }>;
+      }>,
   },
   /** 设置页（A1：平台体验 / 自己的 Token 账户）—— token 只写不读，返回面里没有 token 值 */
   settings: {

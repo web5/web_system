@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, session } from 'electron';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import {
   applyDraftToManifest,
   buildArticleBundle,
@@ -37,6 +37,7 @@ import {
   conversationGetSchema,
   conversationNewSchema,
   conversationScopeSchema,
+  docOpenPathSchema,
   docSaveSchema,
   draftListSchema,
   draftNewSchema,
@@ -50,7 +51,7 @@ import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
 import { applyArtifactToFile, undoArtifactApply } from './artifactEdit';
 import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
-import { isSensitivePath } from './safety/paths';
+import { isInsideRoots, isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
 import { findWorkspace, initWorkspace, migrateArtifacts } from './workspace';
@@ -491,6 +492,39 @@ handle('artifact:undo', artifactUndoSchema, async (payload) => {
   return res;
 });
 
+handleVoid('workspace:tree', async () => {
+  const cfg = loadConfig();
+  if (!cfg.workspaceRoot) return { ok: true, spaceRoot: null, nodes: [] };
+  const ws = await findWorkspace(cfg.workspaceRoot);
+  if (!ws) return { ok: true, spaceRoot: null, nodes: [] };
+  const nodes = await walkSpace(ws.spaceRoot, 0, { left: 500 });
+  return { ok: true, spaceRoot: ws.spaceRoot, nodes };
+});
+
+// ── IPC：按路径打开（文件树点 md 用）──
+handle('doc:openPath', docOpenPathSchema, async (payload) => {
+  const cfg = loadConfig();
+  const abs = path.resolve(payload.path);
+  if (isSensitivePath(abs) || !isInsideRoots(abs, cfg.allowedRoots)) {
+    return { ok: false, code: 'path_denied', error: '路径不在允许范围内' };
+  }
+  let real: string;
+  try {
+    real = await realpath(abs);
+  } catch {
+    return { ok: false, error: '文件不存在' };
+  }
+  if (isSensitivePath(real) || !isInsideRoots(real, cfg.allowedRoots)) {
+    return { ok: false, code: 'path_denied', error: '路径不在允许范围内' };
+  }
+  const st = await stat(real);
+  if (!st.isFile()) return { ok: false, error: '不是文件' };
+  if (st.size > 2_000_000) return { ok: false, error: '文件过大（>2MB）' };
+  const content = await readFile(real, 'utf-8');
+  await appendAudit({ actor: 'human', action: 'doc.openPath', detail: real });
+  return { ok: true, path: real, content };
+});
+
 // ── IPC：会话（P0：持久化 + 恢复最近一条）──
 handleVoid('conversation:latest', async () => ({ ok: true, conversation: await latestConversation() }));
 handle('conversation:new', conversationNewSchema, async (payload) => ({
@@ -505,6 +539,47 @@ handle('conversation:get', conversationGetSchema, async (payload) => ({
   ok: true,
   conversation: await getConversation(payload.id),
 }));
+
+interface TreeNode {
+  name: string;
+  path: string;
+  type: 'dir' | 'file';
+  children?: TreeNode[];
+}
+
+/** 文件树：3 层、最多 500 项，跳过 .fangcun/隐藏目录/node_modules；只收 md/txt */
+async function walkSpace(dir: string, depth: number, budget: { left: number }): Promise<TreeNode[]> {
+  if (depth > 3 || budget.left <= 0) return [];
+  let names: string[] = [];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  names.sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  const dirs: TreeNode[] = [];
+  const files: TreeNode[] = [];
+  for (const name of names) {
+    if (budget.left <= 0) break;
+    if (name.startsWith('.') || name === 'node_modules') continue;
+    const full = path.join(dir, name);
+    try {
+      const st = await lstat(full);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        budget.left -= 1;
+        const children = await walkSpace(full, depth + 1, budget);
+        dirs.push({ name, path: full, type: 'dir', children });
+      } else if (/\.(md|txt)$/i.test(name)) {
+        budget.left -= 1;
+        files.push({ name, path: full, type: 'file' });
+      }
+    } catch {
+      // 读不到就跳过
+    }
+  }
+  return [...dirs, ...files];
+}
 
 // ── IPC：工作区（方寸空间）──
 handleVoid('dialog:pickDirectory', async (event) => {

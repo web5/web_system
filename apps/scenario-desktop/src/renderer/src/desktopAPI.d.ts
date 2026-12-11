@@ -18,6 +18,13 @@ interface DesktopAPI {
   };
   doc: {
     open: () => Promise<{ ok: boolean; path?: string; content?: string }>;
+    openPath: (payload: { path: string }) => Promise<{
+      ok: boolean;
+      path?: string;
+      content?: string;
+      error?: string;
+      code?: string;
+    }>;
     pickFile: () => Promise<{ ok: boolean; path?: string; canceled?: boolean }>;
     bundleNew: (payload: { task?: string; model?: string }) => Promise<{
       ok: boolean;
@@ -131,6 +138,11 @@ interface DesktopAPI {
       code?: string;
     }>;
     pickDirectory: () => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+    tree: () => Promise<{
+      ok: boolean;
+      spaceRoot: string | null;
+      nodes: Array<{ name: string; path: string; type: 'dir' | 'file'; children?: unknown[] }>;
+    }>;
   };
   settings: {
     get: () => Promise<{

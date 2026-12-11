@@ -344,7 +344,8 @@ export function loadConfig(): AppConfig {
     credentialMode,
     trialQuotaTokens,
     packId: fileCfg.packId ?? 'stock-research',
-    allowedRoots: roots.length > 0 ? roots : [homedir()],
+    // 工作区始终可读（文件树/openPath）；其余沿用用户显式白名单（默认 home）
+    allowedRoots: [...new Set([...(roots.length > 0 ? roots : [homedir()]), ...(workspaceRoot ? [workspaceRoot] : [])])],
     // 未显式配索引目录时，默认索引工作区（空间信息处理的锚）
     indexRoots: indexRoots.length > 0 ? indexRoots : workspaceRoot ? [workspaceRoot] : [],
     ...(workspaceRoot ? { workspaceRoot } : {}),

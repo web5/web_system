@@ -12,6 +12,8 @@ export interface AiRunRequest {
   bundleId?: string
   /** 当前打开的文稿路径（提议改稿应用的目标） */
   docPath?: string
+  /** 编辑器里当前选中的文字（让模型知道「选中那段」指什么） */
+  selection?: string
 }
 
 export type RiskLevel = 'low' | 'medium' | 'high'

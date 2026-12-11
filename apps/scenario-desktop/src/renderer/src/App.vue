@@ -258,6 +258,18 @@ type StoredCard =
       docPath?: string;
     };
 
+interface TreeNode {
+  name: string;
+  path: string;
+  type: 'dir' | 'file';
+  children?: TreeNode[];
+}
+
+interface TreeRow {
+  node: TreeNode;
+  depth: number;
+}
+
 interface StoredConversation {
   id: string;
   title: string;
@@ -287,6 +299,27 @@ const proposal = ref<ProposalView | null>(null);
 const proposalBusy = ref(false);
 const editPending = ref(false);
 const selectionText = ref('');
+/** 左栏：方寸空间文件树 */
+const treeNodes = ref<TreeNode[]>([]);
+const expandedTree = ref<Set<string>>(new Set());
+/** 右侧产物抽屉 / 左下用户菜单 */
+const productsOpen = ref(false);
+const userMenuOpen = ref(false);
+const account = ref<{ name: string } | null>(null);
+
+const treeRows = computed<TreeRow[]>(() => {
+  const out: TreeRow[] = [];
+  const walk = (nodes: TreeNode[], depth: number): void => {
+    for (const node of nodes) {
+      out.push({ node, depth });
+      if (node.type === 'dir' && expandedTree.value.has(node.path) && node.children && node.children.length > 0) {
+        walk(node.children, depth + 1);
+      }
+    }
+  };
+  walk(treeNodes.value, 0);
+  return out;
+});
 /** 最近一次应用的路径（用于撤销） */
 const lastAppliedPath = ref<string | null>(null);
 const workspaceScaffold = ref<ScaffoldView[]>([]);
@@ -441,6 +474,60 @@ function prefillSelectionRewrite(): void {
   if (!selectionText.value) return;
   instruction.value = `请用 artifact_propose 改写选中这段（保持原意、更精炼，不要整篇重写）：\n\n${selectionText.value}`;
   void nextTick(() => composerEl.value?.focus());
+}
+
+async function loadWorkspaceTree(): Promise<void> {
+  try {
+    const res = await window.desktopAPI.workspace.tree();
+    if (!res.ok) return;
+    treeNodes.value = (res.nodes as TreeNode[]) ?? [];
+    expandedTree.value = new Set(
+      treeNodes.value.filter((n) => n.type === 'dir').map((n) => n.path),
+    );
+  } catch {
+    // 文件树读取失败不影响主流程
+  }
+}
+
+function toggleTreeDir(path: string): void {
+  const next = new Set(expandedTree.value);
+  if (next.has(path)) next.delete(path);
+  else next.add(path);
+  expandedTree.value = next;
+}
+
+async function openTreeFile(path: string): Promise<void> {
+  productsOpen.value = false;
+  if (path.includes('/04-article/')) {
+    await openBundle(path);
+    return;
+  }
+  const res = await window.desktopAPI.doc.openPath({ path });
+  if (!res.ok || res.content === undefined) {
+    push('error', `打开失败：${res.error ?? '未知原因'}`);
+    return;
+  }
+  loadingDoc = true;
+  editor.value?.commands.setContent(mdToHtml(res.content));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
+  // 只读预览：不设置 currentFilePath，避免自动保存写到非产物目录
+  currentBundle.value = null;
+  currentFilePath.value = null;
+  currentDraftVersion.value = null;
+  status.value = `只读预览：${path}`;
+}
+
+function boldSelection(): void {
+  editor.value?.chain().focus().toggleBold().run();
+}
+
+function clearSelection(): void {
+  const ed = editor.value;
+  if (!ed) return;
+  ed.chain().focus().setTextSelection(ed.state.selection.to).run();
+  selectionText.value = '';
 }
 
 async function newConversation(): Promise<void> {
@@ -933,6 +1020,7 @@ onMounted(async () => {
     workspace.value = (wsRes.workspace as WorkspaceView | null) ?? null;
     workspaceScaffold.value = (wsRes.scaffold as ScaffoldView[]) ?? [];
     if (!workspace.value && !appStatus.value.smoke) onboarding.value = 'language';
+    if (workspace.value) void loadWorkspaceTree();
   }
 });
 
@@ -1280,6 +1368,7 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
     ...(conversationId.value ? { conversationId: conversationId.value } : {}),
     ...(currentScope.value ? { bundleId: currentScope.value } : {}),
     ...(currentFilePath.value ? { docPath: currentFilePath.value } : {}),
+    ...(selectionText.value ? { selection: selectionText.value } : {}),
     ...(currentPack.value ? { packId: currentPack.value.id } : {}),
   });
 }
@@ -1611,9 +1700,6 @@ async function saveDoc(): Promise<void> {
         <span class="sub">Fangcun</span>
       </div>
       <div class="topbar-center">
-        <select class="pack-select" :value="currentPack?.id ?? ''" title="场景包">
-          <option v-for="p in packs" :key="p.id" :value="p.id">{{ p.name }} · v{{ p.version }}</option>
-        </select>
         <input
           v-if="editingTitle"
           ref="titleInput"
@@ -1656,32 +1742,48 @@ async function saveDoc(): Promise<void> {
         <button class="ghost" @click="openDoc">打开</button>
         <button class="ghost" @click="saveDoc">保存</button>
         <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
-        <button class="ghost" data-action="settings" @click="openSettings">设置</button>
+        <button class="ghost" data-action="products" @click="productsOpen = !productsOpen">
+          产物 {{ bundles.length }}
+        </button>
         <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
       </div>
     </header>
 
     <main class="body">
-      <aside class="rail">
-        <div class="rail-head">
-          <span>产物</span>
-          <button class="mini" title="新建文章" @click="newArticle">＋</button>
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <span class="sidebar-title">{{ workspace?.name ?? '方寸空间' }}</span>
+          <button class="mini" title="刷新文件树" data-action="refresh-tree" @click="loadWorkspaceTree">↻</button>
         </div>
-        <div class="rail-list">
+        <div class="tree">
           <button
-            v-for="b in bundles"
-            :key="b.path"
-            class="rail-item"
-            :class="{ active: b.dir === currentBundle }"
-            :title="b.path"
-            @click="openBundle(b.path)"
+            v-for="row in treeRows"
+            :key="row.node.path"
+            class="tree-row"
+            :class="{ dir: row.node.type === 'dir' }"
+            :style="{ paddingLeft: `${10 + row.depth * 14}px` }"
+            :title="row.node.path"
+            @click="row.node.type === 'dir' ? toggleTreeDir(row.node.path) : openTreeFile(row.node.path)"
           >
-            <span class="rail-name">{{ b.title ?? bundleTitle(b) }}</span>
-            <span class="rail-time">{{ mtimeLabel(b.mtime) }}</span>
+            <span class="tree-icon">{{
+              row.node.type === 'dir' ? (expandedTree.has(row.node.path) ? '▾' : '▸') : '·'
+            }}</span>
+            <span class="tree-name">{{ row.node.name }}</span>
           </button>
-          <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
+          <div v-if="treeRows.length === 0" class="tree-empty">
+            {{ workspace ? '空间里还没有文件' : '先选择空间' }}
+          </div>
         </div>
-        <div class="rail-foot">稿 {{ currentDrafts.length }} · 工具 {{ toolList.length }}</div>
+        <div class="sidebar-foot">
+          <button class="user-chip" data-action="user-menu" @click="userMenuOpen = !userMenuOpen">
+            <span class="avatar">{{ account ? account.name.slice(0, 1) : '?' }}</span>
+            <span class="user-name">{{ account?.name ?? '未登录' }}</span>
+          </button>
+          <div v-if="userMenuOpen" class="user-menu">
+            <button data-action="settings" @click="openSettings(); userMenuOpen = false">设置</button>
+            <button disabled>登录（待接入）</button>
+          </div>
+        </div>
       </aside>
 
       <section class="chat">
@@ -1777,6 +1879,13 @@ async function saveDoc(): Promise<void> {
           </div>
         </div>
 
+        <div v-if="selectionText" class="selection-bar" data-testid="selection-bar">
+          <span>已选中 {{ selectionText.length }} 字</span>
+          <button class="mini" data-action="bold-selection" @click="boldSelection">加粗</button>
+          <button class="mini" data-action="rewrite-selection" @click="prefillSelectionRewrite">改写选中</button>
+          <button class="mini" @click="clearSelection">取消</button>
+        </div>
+
         <div v-if="busy && editPending" class="progress-hint">正在生成改稿提议…（可能需要 1–2 分钟）</div>
 
         <div v-if="proposal" class="proposal-card" data-testid="artifact-proposal">
@@ -1827,14 +1936,6 @@ async function saveDoc(): Promise<void> {
             <div class="palette-foot">↑↓ 选择 · Enter/空格 采纳（/read 会直接弹文件选择）· Esc 清空</div>
           </div>
           <div class="chips">
-            <button
-              v-if="selectionText"
-              class="chip rewrite-chip"
-              data-action="rewrite-selection"
-              @click="prefillSelectionRewrite"
-            >
-              改写选中
-            </button>
             <button v-for="c in QUICK_COMMANDS" :key="c" class="chip" @click="quickCommand(c)">{{ c }}</button>
           </div>
           <div class="composer-row">
@@ -1968,6 +2069,33 @@ async function saveDoc(): Promise<void> {
           </div>
         </section>
       </div>
+    </div>
+
+    <div v-if="productsOpen" class="drawer-overlay" @click.self="productsOpen = false">
+      <aside class="products-drawer" role="dialog" aria-label="产物">
+        <header class="drawer-head">
+          <strong>产物</strong>
+          <div class="drawer-head-actions">
+            <button class="mini" data-action="new-article-drawer" @click="newArticle(); productsOpen = false">＋ 新建</button>
+            <button class="mini" @click="productsOpen = false">关闭</button>
+          </div>
+        </header>
+        <div class="rail-list">
+          <button
+            v-for="b in bundles"
+            :key="b.path"
+            class="rail-item"
+            :class="{ active: b.dir === currentBundle }"
+            :title="b.path"
+            @click="openBundle(b.path); productsOpen = false"
+          >
+            <span class="rail-name">{{ b.title ?? bundleTitle(b) }}</span>
+            <span class="rail-time">{{ mtimeLabel(b.mtime) }}</span>
+          </button>
+          <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
+        </div>
+        <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 工具 {{ toolList.length }}</footer>
+      </aside>
     </div>
 
     <div v-if="settingsOpen" class="settings-overlay" @click.self="settingsOpen = false">
@@ -2260,6 +2388,186 @@ button.ghost:disabled {
   display: flex;
   flex-direction: column;
 }
+/* 左栏：空间文件树 + 用户菜单 */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fcfcfd;
+  border-right: 1px solid var(--line);
+}
+.sidebar-head {
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+.sidebar-title {
+  font-size: 11.5px;
+  color: #6b7280;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree {
+  flex: 1;
+  overflow: auto;
+  padding: 6px;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+.tree-row:hover {
+  background: #f3f4f6;
+}
+.tree-row.dir {
+  font-weight: 600;
+}
+.tree-icon {
+  width: 10px;
+  color: #9ca3af;
+  flex: 0 0 10px;
+}
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-empty {
+  padding: 12px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+.sidebar-foot {
+  position: relative;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  padding: 8px;
+}
+.user-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.user-chip:hover {
+  background: #f3f4f6;
+}
+.avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #e5e7eb;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+.user-name {
+  font-size: 12px;
+  color: #6b7280;
+}
+.user-menu {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 52px;
+  z-index: 20;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  padding: 4px;
+}
+.user-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+.user-menu button:hover:not(:disabled) {
+  background: #f5f5f5;
+}
+.user-menu button:disabled {
+  color: #9ca3af;
+  cursor: default;
+}
+
+/* 选区上下文条 */
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 14px 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(249, 115, 22, 0.3);
+  border-radius: 8px;
+  background: #fffaf5;
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+/* 右侧产物抽屉 */
+.drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, 0.08);
+}
+.products-drawer {
+  width: 340px;
+  max-width: 86vw;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-left: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.06);
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 13px;
+}
+.drawer-head-actions {
+  display: flex;
+  gap: 6px;
+}
+.drawer-foot {
+  padding: 8px 14px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  font-size: 11px;
+  color: #9ca3af;
+}
+
 .chat {
   border-right: 1px solid var(--line);
 }
