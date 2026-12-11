@@ -1,6 +1,6 @@
 # 需求 spec · fangcun-retrieval-context
 
-> 状态：已评审确认 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11
 > 关联代码：`apps/fangcun/src/main/{indexer/search.ts,tools/kb.ts,aiBridge.ts}` · `packages/scenario-core/src/{prompt,context}.ts` · `App.vue`
 > 下游文档：[`design.md`](./design.md) · 产品方案 `30-任务产物/2026-12-10-桌面端定制化场景Agent/17-空间索引M1-产品方案.md`
 
@@ -103,3 +103,4 @@
 ## 变更日志
 
 - 2026-12-11 建立 spec（由 17 号产品方案 §3/§4/§5 拆出，状态已评审确认）。
+- 2026-12-11 首片落地：`indexer/map.ts`（L0 ≤400 字，空空间给人话）、`search.ts`（intent/types/since/until + find_doc 文件名路由与分桶排序 + verdict/coverage/next）、`tools/kb.ts`（kb.search 增参、新增 kb.map）、`kb.stats` 进模型 allowlist、`aiBridge` 每轮注入空间地图 + 「空间优先」三条。FR-1/FR-2/FR-4/FR-5/FR-6/FR-10/FR-11 已实现；FR-3（kb.chunk）/FR-7（预取）/FR-9（引用校验）在下一片。单测 412（+7）、冒烟 54/54。

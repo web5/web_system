@@ -2,6 +2,8 @@ import { stat } from 'node:fs/promises';
 import { nowIso, type ToolContext, type ToolResult, type ToolSpec } from '@fangcun/core';
 import { indexPath, loadConfig } from '../config';
 import { indexStats, openIndexDb } from '../indexer/db';
+import { buildSpatialMap } from '../indexer/map';
+import type { SearchIntent } from '../indexer/search';
 import { indexSingleFile, scanAndIndex } from '../indexer/scan';
 import { searchIndex } from '../indexer/search';
 import { isInsideRoots, isSensitivePath, normalizePath } from '../safety/paths';
@@ -99,8 +101,25 @@ async function runKbSearch(input: unknown): Promise<ToolResult> {
       ? normalizePath(raw['root'].trim())
       : undefined;
 
-  const res = searchIndex({ query, limit, ...(root ? { root } : {}) });
-  return { ok: true, as_of: res.asOf, data: res };
+  const intentRaw = typeof raw['intent'] === 'string' ? raw['intent'] : '';
+  const intent: SearchIntent =
+    intentRaw === 'find_doc' || intentRaw === 'find_compare' || intentRaw === 'find_prior' ? intentRaw : 'find_fact';
+  const types = Array.isArray(raw['types'])
+    ? (raw['types'] as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    : undefined;
+  const since = typeof raw['since'] === 'string' && raw['since'].trim().length > 0 ? raw['since'].trim() : undefined;
+  const until = typeof raw['until'] === 'string' && raw['until'].trim().length > 0 ? raw['until'].trim() : undefined;
+
+  const res = searchIndex({
+    query,
+    limit,
+    intent,
+    ...(root ? { root } : {}),
+    ...(types ? { types } : {}),
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
+  });
+  return { ok: true, as_of: res.asOf, data: { summary: `${res.verdict} · ${res.hits.length} 条命中`, ...res } };
 }
 
 async function runKbStats(): Promise<ToolResult> {
@@ -140,12 +159,41 @@ export const kbSearchTool: ToolSpec = {
     type: 'object',
     properties: {
       query: { type: 'string', description: '检索词/问题片段，中文可用 2 字词' },
+      intent: {
+        type: 'string',
+        enum: ['find_doc', 'find_fact', 'find_compare', 'find_prior'],
+        description: '意图：找材料 / 找事实 / 跨文档对比 / 找历史结论（find_doc 会优先文件名）',
+      },
+      types: { type: 'array', items: { type: 'string' }, description: '只看这些类型（md/pdf/docx/xlsx…）' },
+      since: { type: 'string', description: '修改时间下界（2026-12-01 或 ISO）' },
+      until: { type: 'string', description: '修改时间上界' },
       limit: { type: 'number', description: '返回条数（默认 10，上限 50）' },
       root: { type: 'string', description: '只在某个目录下搜（可选）' },
     },
     required: ['query'],
   },
   run: runKbSearch,
+};
+
+async function runKbMap(): Promise<ToolResult> {
+  const asOf = nowIso();
+  const db = openIndexDb();
+  try {
+    const map = buildSpatialMap(db);
+    return { ok: true, as_of: asOf, data: { summary: map.text, ...map.json } };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbMapTool: ToolSpec = {
+  name: 'kb.map',
+  title: '空间地图',
+  description:
+    '返回用户空间的地图：顶层目录与文件数、最近改动的文件、索引状态。系统每轮也会自动注入摘要；这个工具用于用户明确问「我空间里有什么/最近改了什么」。',
+  risk: 'low',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+  run: runKbMap,
 };
 
 export const kbStatsTool: ToolSpec = {

@@ -11,9 +11,18 @@ import { openIndexDb } from './db';
  * 这是「可解释检索」的最低要求，也是投研场景能不能信这个结果的前提。
  */
 
+export type SearchIntent = 'find_doc' | 'find_fact' | 'find_compare' | 'find_prior';
+
 export interface SearchOptions {
   query: string;
   limit?: number;
+  /** 意图：决定排序口径（find_doc 抬文件名） */
+  intent?: SearchIntent;
+  /** 只看这些扩展名（不带点） */
+  types?: string[];
+  /** 修改时间下界 / 上界（ISO 或 yyyy-mm-dd） */
+  since?: string;
+  until?: string;
   /** 只在某个根目录下搜（模糊前缀匹配，不要求已经索引过） */
   root?: string;
   /** 同一文件最多返回几块，避免一个文件霸榜 */
@@ -48,12 +57,20 @@ export interface SearchHit {
   fileMtime: string;
 }
 
+export type SearchVerdict = 'enough' | 'thin' | 'none';
+
 export interface SearchResponse {
   query: string
   hits: SearchHit[];
   total: number;
   tookMs: number;
   asOf: string;
+  /** 检索器对「够不够」的裁决：模型据此决定作答还是换词（FR-6） */
+  verdict: SearchVerdict;
+  /** 查询词在命中里的覆盖率 0–1 */
+  coverage: number;
+  /** 下一步建议（人话，直接回灌模型） */
+  next?: string;
   /** 检索器给调用方的实话：为什么没有结果 / 用了什么兜底 */
   note?: string;
 }
@@ -140,13 +157,30 @@ export function searchIndex(opts: SearchOptions): SearchResponse {
   const limit = Math.max(1, Math.min(opts.limit ?? 10, 50));
   const maxPerFile = Math.max(1, opts.maxPerFile ?? 3);
   const plan = planQuery(opts.query);
+  const intent: SearchIntent = opts.intent ?? 'find_fact';
+  const types = (opts.types ?? []).map((t) => String(t).toLowerCase().replace(/^\./, '')).filter((t) => t.length > 0);
+  const sinceMs = opts.since ? Date.parse(opts.since) : Number.NaN;
+  const untilMs = opts.until ? Date.parse(opts.until) : Number.NaN;
+  const typeSql = types.length > 0 ? ` AND f.ext IN (${types.map(() => '?').join(',')})` : '';
+  const timeSql = `${Number.isFinite(sinceMs) ? ' AND f.mtime >= ?' : ''}${Number.isFinite(untilMs) ? ' AND f.mtime <= ?' : ''}`;
+  const filterArgs = [...types, ...(Number.isFinite(sinceMs) ? [Math.floor(sinceMs)] : []), ...(Number.isFinite(untilMs) ? [Math.floor(untilMs)] : [])];
 
   const owned = opts.db ? null : openIndexDb(opts.dbPath);
   const db = opts.db ?? (owned as DatabaseSync);
 
   try {
     if (plan.match.length === 0 && plan.singleChars.length === 0) {
-      return { query: opts.query, hits: [], total: 0, tookMs: Date.now() - started, asOf, note: '查询里没有可检索的词（只有标点/空白）' };
+      return {
+        query: opts.query,
+        hits: [],
+        total: 0,
+        tookMs: Date.now() - started,
+        asOf,
+        verdict: 'none',
+        coverage: 0,
+        next: '查询里没有可检索的词：换成实词再试',
+        note: '查询里没有可检索的词（只有标点/空白）',
+      };
     }
 
     const rootFilter = opts.root ? ` AND f.path LIKE ? ESCAPE '\\'` : '';
@@ -162,13 +196,32 @@ export function searchIndex(opts: SearchOptions): SearchResponse {
         FROM chunks_fts
         JOIN chunks c ON c.id = chunks_fts.chunk_id
         JOIN files f ON f.id = c.file_id
-        WHERE chunks_fts MATCH ? AND f.text_status = 'indexed'${rootFilter}
+        WHERE chunks_fts MATCH ? AND f.text_status = 'indexed'${rootFilter}${typeSql}${timeSql}
         ORDER BY score
         LIMIT ?`;
       rows = db
         .prepare(sql)
-        .all(plan.match, ...rootArgs, Math.min(limit * 6, 300)) as unknown as RawRow[];
+        .all(plan.match, ...rootArgs, ...filterArgs, Math.min(limit * 6, 300)) as unknown as RawRow[];
       total = rows.length;
+    }
+
+    // find_doc 的文件名/目录路由（spec ③ 多路召回）：正文没有这个词、但文件名有的也必须能找到
+    if (intent === 'find_doc' && plan.tokens.length > 0) {
+      const nameSql = `
+        SELECT ${BASE_COLUMNS}, 0 AS score
+        FROM chunks c
+        JOIN files f ON f.id = c.file_id
+        WHERE f.path LIKE ? ESCAPE '\\' AND f.text_status = 'indexed'${rootFilter}${typeSql}${timeSql}
+        LIMIT ?`;
+      const nameRows: RawRow[] = [];
+      for (const term of plan.tokens.slice(0, 6)) {
+        if (term.length === 0) continue;
+        const more = db
+          .prepare(nameSql)
+          .all(`%${escapeLike(term)}%`, ...rootArgs, ...filterArgs, Math.min(limit * 2, 60)) as unknown as RawRow[];
+        nameRows.push(...more);
+      }
+      if (nameRows.length > 0) rows = rows.concat(nameRows);
     }
 
     // 单词 CJK（「房」「债」）打不中 bigram 索引 → 用 LIKE 兜底；只在 FTS 结果不足时做
@@ -177,17 +230,32 @@ export function searchIndex(opts: SearchOptions): SearchResponse {
         SELECT ${BASE_COLUMNS}, 0 AS score
         FROM chunks c
         JOIN files f ON f.id = c.file_id
-        WHERE c.text LIKE ? ESCAPE '\\' AND f.text_status = 'indexed'${rootFilter}
+        WHERE c.text LIKE ? ESCAPE '\\' AND f.text_status = 'indexed'${rootFilter}${typeSql}${timeSql}
         LIMIT ?`;
       for (const ch of plan.singleChars.slice(0, 3)) {
         if (rows.length >= limit * 2) break;
         const more = db
           .prepare(likeSql)
-          .all(`%${escapeLike(ch)}%`, ...rootArgs, Math.min(limit * 3, 100)) as unknown as RawRow[];
+          .all(`%${escapeLike(ch)}%`, ...rootArgs, ...filterArgs, Math.min(limit * 3, 100)) as unknown as RawRow[];
         rows = rows.concat(more);
       }
       note = '单字查询用 LIKE 兜底（bigram 索引对单字无效）';
     }
+
+    // 排序：bm25 为主；find_doc 时文件名命中直接抬高（「那份年报」靠文件名比靠正文可靠）
+    const termsLower = plan.tokens.map((t) => t.toLowerCase()).filter((t) => t.length > 0);
+    // 分桶排序：find_doc 下「文件名命中」整桶优先（bm25 只在桶内比较），
+    // 否则正文多命中的文件会永远压过文件名匹配 —— 而找材料时文件名才是最强信号
+    const filenameHit = (row: RawRow): number => {
+      if (intent !== 'find_doc') return 0;
+      const base = path.basename(row.path).toLowerCase();
+      return termsLower.some((t) => base.includes(t)) ? 1 : 0;
+    };
+    rows.sort((a, b) => {
+      const bucket = filenameHit(b) - filenameHit(a);
+      if (bucket !== 0) return bucket;
+      return -Number(b.score) - -Number(a.score);
+    });
 
     // 去重 + 每文件限额（同一段文本可能被 FTS 与 LIKE 各命中一次）
     const seenChunk = new Set<number>();
@@ -204,12 +272,33 @@ export function searchIndex(opts: SearchOptions): SearchResponse {
       if (hits.length >= limit) break;
     }
 
+    // 裁决：模型不该自己猜「够了没」，这里直接给结论 + 下一步
+    const matchedTerms = new Set<string>();
+    for (const row of rows) {
+      const text = String(row.text).toLowerCase();
+      for (const t of termsLower) if (text.includes(t)) matchedTerms.add(t);
+    }
+    const coverage = termsLower.length > 0 ? matchedTerms.size / termsLower.length : 0;
+    const verdict: SearchVerdict =
+      hits.length === 0 ? 'none' : coverage >= 0.6 && hits.length >= 3 ? 'enough' : 'thin';
+    const next =
+      verdict === 'enough'
+        ? '可据此作答；引用必须带 locator'
+        : verdict === 'thin'
+          ? `命中 ${hits.length} 条、词覆盖 ${Math.round(coverage * 100)}%：建议换词或放宽 types/since（不要重复搜同一句）`
+          : plan.match.length === 0
+            ? '查询里没有可检索的词：换成实词再试'
+            : '换关键词再试；若该目录还没建索引，请用户点「允许」建索引（kb.index）';
+
     return {
       query: opts.query,
       hits,
       total,
       tookMs: Date.now() - started,
       asOf,
+      verdict,
+      coverage,
+      next,
       ...(note ? { note } : {}),
       ...(hits.length === 0 && plan.match.length > 0
         ? { note: note ?? '索引里没有命中；若目录已索引，可能是文件里没有这个词（换个关键词或确认内容）' }

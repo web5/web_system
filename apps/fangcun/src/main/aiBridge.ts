@@ -18,6 +18,8 @@ import { runTool, waitForApproval } from './tools';
 import { buildModelTools, compactToolResult, modelToolPromptNote } from './tools/openAiTools';
 import { appendMessage, createConversation, getConversation, linkConversation, type StoredCard } from './conversations';
 import { activeMemoriesForInjection } from './memory';
+import { openIndexDb } from './indexer/db';
+import { buildSpatialMap } from './indexer/map';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -46,6 +48,21 @@ const MAX_TOOL_ROUNDS = 10;
 
 /** 改稿意图：有打开文稿时，强制模型第一轮调用 artifact_propose（否则它常只解释不动手） */
 const EDIT_INTENT = /改|修改|调整|删除|删掉|去掉|替换|润色|精简|扩写|改写|格式|空行|间距|间隙|排版|缩短|压缩|加长|续写/;
+
+/** L0 空间地图（≤400 字）：每轮注入，让模型知道「用户空间里有什么」 */
+function spatialMapNote(): string {
+  try {
+    const db = openIndexDb();
+    try {
+      return buildSpatialMap(db).text;
+    } finally {
+      db.close();
+    }
+  } catch {
+    // 索引库坏了不能挡住对话：地图缺失时按「没有空间」处理
+    return '';
+  }
+}
 
 const DEFAULT_SYSTEM = [
   '你是「方寸」的投研写作助手。',
@@ -101,6 +118,8 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
     const pack = getBuiltinPack(cfg.packId);
     const systemBase = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
     const toolNote = [
+      spatialMapNote(),
+      '【空间优先】凡涉及「我的/上次/那份/我写的」先 kb_search；索引只能证明「你说过/写过」，行情口径仍走 data.*；引用带 path#Lx-Ly。',
       modelToolPromptNote(),
       req.docPath
         ? '当前文稿全文已在「产物区」上下文里，改稿/改格式直接用 artifact_propose，不要重复 file.read 当前文稿。'
