@@ -174,6 +174,9 @@ const desktopAPI = {
       ipcRenderer.invoke('conversation:get', payload) as Promise<{ ok: boolean; conversation?: unknown }>,
   },
   /** 方寸空间：首启选目录 → 初始化 → 权限表 */
+  score: {
+    today: () => ipcRenderer.invoke('score:today') as Promise<{ ok: boolean; snapshot?: unknown; error?: string }>,
+  },
   workspace: {
     get: () =>
       ipcRenderer.invoke('workspace:get') as Promise<{

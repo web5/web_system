@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import ModuleCard from '../components/ModuleCard.vue';
+import SmartnessDrawer from '../components/SmartnessDrawer.vue';
+import type { SmartnessView } from '../../../shared/types';
 import { MODULES, type ModuleId, type ModuleStat } from '../modules/registry';
 
 /**
@@ -16,7 +18,19 @@ const props = defineProps<{
   fileCount: number;
   spaceReady: boolean;
   stats: Record<ModuleId, ModuleStat>;
+  snapshot?: SmartnessView | null;
 }>();
+
+const detailOpen = ref(false);
+const scored = computed(() => typeof props.snapshot?.score === 'number');
+const headline = computed(() => (scored.value ? (props.snapshot?.score ?? 0).toFixed(0) : '—'));
+const indexContribution = computed(() => props.snapshot?.dims?.index?.contribution ?? null);
+const deltaText = computed(() => {
+  const dim = props.snapshot?.dims?.index;
+  if (!dim || dim.delta === null) return '';
+  if (Math.abs(dim.delta) < 2) return '基本持平';
+  return dim.delta > 0 ? `▲ ${dim.delta.toFixed(1)}` : `▼ ${Math.abs(dim.delta).toFixed(1)}`;
+});
 
 const emit = defineEmits<{ (e: 'enter', id: string): void; (e: 'openSpace'): void }>();
 
@@ -52,15 +66,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       </div>
     </header>
 
-    <!-- 聪明度卡位（18 号）：没有基线就不给分，避免假分数 -->
-    <div class="smartness" data-action="smartness-card" data-state="building">
-      <div class="sm-score">—</div>
+    <!-- 聪明度（18 号）：没数据不给分；有数据给总分 + 索引贡献，点开看 5 维明细 -->
+    <div
+      class="smartness"
+      data-action="smartness-card"
+      :data-state="scored ? 'scored' : 'building'"
+      @click="props.snapshot ? (detailOpen = true) : undefined"
+    >
+      <div class="sm-score" :class="{ zero: !scored }">{{ headline }}</div>
       <div class="sm-body">
-        <strong class="sm-title">今日聪明度</strong>
-        <p class="sm-note">基线积累中（1/7 天）· 数据够了才给分，先不编数字</p>
+        <strong class="sm-title">
+          今日聪明度
+          <span v-if="deltaText" class="sm-delta" :class="{ up: (props.snapshot?.dims?.index?.delta ?? 0) > 0 }">{{ deltaText }}</span>
+        </strong>
+        <p class="sm-note">
+          <template v-if="scored">
+            口径 {{ props.snapshot?.scope }} 维 ·
+            <span v-if="indexContribution !== null">空间索引贡献 {{ indexContribution > 0 ? '+' : '' }}{{ indexContribution.toFixed(1) }} 分 · </span>
+            相对过去 7 天
+          </template>
+          <template v-else>数据还不够（检索/评测跑过之后才给分，先不编数字）</template>
+        </p>
       </div>
-      <span class="sm-hint">明细</span>
+      <span v-if="props.snapshot" class="sm-hint" data-action="smartness-detail">明细</span>
     </div>
+
+    <SmartnessDrawer v-if="detailOpen && props.snapshot" :snapshot="props.snapshot" @close="detailOpen = false" />
 
     <div class="grid">
       <ModuleCard
@@ -152,6 +183,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .sm-hint {
   font-size: 12px;
   color: var(--text-2, #6b7280);
+  cursor: pointer;
+}
+.sm-delta {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+.sm-delta.up {
+  color: #16a34a;
+}
+.sm-score.zero {
+  color: #c4c9d1;
+}
+.smartness {
+  cursor: pointer;
 }
 .grid {
   display: grid;

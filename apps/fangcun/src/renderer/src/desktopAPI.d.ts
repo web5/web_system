@@ -5,6 +5,7 @@ import type {
   AuditEntry,
   PackSummary,
   PendingApprovalInfo,
+  SmartnessView,
   ToolInfo,
   ToolRunResponse,
 } from '../../shared/types';
@@ -136,6 +137,9 @@ interface DesktopAPI {
     new: (payload?: { bundleId?: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
     forScope: (payload: { scope: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
     get: (payload: { id: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
+  };
+  score: {
+    today: () => Promise<{ ok: boolean; snapshot?: SmartnessView; error?: string }>;
   };
   workspace: {
     get: () => Promise<{ ok: boolean; workspace?: unknown; locale: 'zh-CN' | 'en-US'; scaffold: unknown[] }>;

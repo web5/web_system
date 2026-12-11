@@ -18,7 +18,8 @@ export type IndexEventType =
   | 'citation_kept'
   | 'user_rephrase'
   | 'index_audit'
-  | 'eval_run';
+  | 'eval_run'
+  | 'turn';
 
 export interface IndexEventInput {
   type: IndexEventType;

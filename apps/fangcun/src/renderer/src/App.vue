@@ -25,7 +25,7 @@ import {
   type FactcheckResult,
   type StyleProfile,
 } from '@fangcun/core';
-import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
+import type { AiEvent, AppStatus, PackSummary, SmartnessView, ToolInfo } from '../../shared/types';
 import HomeModules from './views/HomeModules.vue';
 import SpaceBrowser from './views/SpaceBrowser.vue';
 import WritingMode from './views/WritingMode.vue';
@@ -462,6 +462,9 @@ function exitWriting(): void {
 }
 
 /** 空间浏览浮层（M1a-2）：全屏、只读预览；要改再「用编辑器打开」 */
+/** 今日聪明度快照（主进程算；同一天幂等） */
+const smartness = ref<SmartnessView | null>(null);
+
 const spaceOpen = ref(false);
 
 function openSpace(): void {
@@ -1373,8 +1376,6 @@ function handleEvent(ev: AiEvent): void {
         `用量：prompt ${ev.promptTokens ?? '-'} / completion ${ev.completionTokens ?? '-'}${ev.estimated ? '（估算）' : ''}`,
       );
       void refreshUsage();
-  void loadMemories();
-  void loadAuth();
       break;
     case 'error': {
       const failed = push('error', ev.message);
@@ -1477,6 +1478,13 @@ onMounted(async () => {
   void refreshUsage();
   void loadMemories();
   void loadAuth();
+  // 聪明度：主进程算好当天快照（缺数据时口径更低，不报错）
+  try {
+    const scoreRes = await window.desktopAPI.score.today();
+    if (scoreRes.ok && scoreRes.snapshot) smartness.value = scoreRes.snapshot;
+  } catch {
+    smartness.value = null;
+  }
 
   // 方寸空间：没有工作区且非冒烟 → 进首启引导
   const wsRes = await window.desktopAPI.workspace.get();
@@ -2344,6 +2352,7 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
         :file-count="moduleStatsTotal"
         :space-ready="Boolean(workspace)"
         :stats="moduleStats"
+        :snapshot="smartness"
         @enter="enterModule"
         @open-space="openSpace"
       />

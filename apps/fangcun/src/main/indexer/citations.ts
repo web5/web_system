@@ -49,10 +49,14 @@ export function extractCitations(text: string): CitationRef[] {
 }
 
 /** 回查索引：返回「对不上」的引用 */
-export function verifyCitations(text: string, db: DatabaseSync): { total: number; issues: CitationIssue[] } {
+export function verifyCitations(
+  text: string,
+  db: DatabaseSync,
+): { total: number; issues: CitationIssue[]; ok: CitationRef[] } {
   const refs = extractCitations(text);
-  if (refs.length === 0) return { total: 0, issues: [] };
+  if (refs.length === 0) return { total: 0, issues: [], ok: [] };
   const issues: CitationIssue[] = [];
+  const ok: CitationRef[] = [];
   for (const ref of refs) {
     const file = db.prepare('SELECT id FROM files WHERE path = ?').get(ref.path) as { id: number } | undefined;
     if (!file) {
@@ -67,8 +71,9 @@ export function verifyCitations(text: string, db: DatabaseSync): { total: number
       )
       .get(Number(file.id), ref.lineStart, ref.lineEnd) as { id: number } | undefined;
     if (!overlap) issues.push({ ...ref, reason: 'no-chunk-in-range' });
+    else ok.push(ref);
   }
-  return { total: refs.length, issues };
+  return { total: refs.length, issues, ok };
 }
 
 /** 给 UI / 模型看的一句话（不静默、不删引用） */

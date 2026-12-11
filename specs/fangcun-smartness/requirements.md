@@ -1,6 +1,6 @@
 # 需求 spec · fangcun-smartness
 
-> 状态：已评审确认 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11
 > 关联代码：`apps/fangcun/src/renderer/src/views/HomeModules.vue` · `src/renderer/src/components/SmartnessCard.vue`（新）· `src/main/score/{model,snapshot}.ts`（新）· `indexer/db.ts`（`score_snapshots`）
 > 下游文档：[`design.md`](./design.md) · 设计稿 `…/18-聪明度评分与索引贡献可视化-设计.md`
 
@@ -101,3 +101,4 @@
 ## 变更日志
 
 - 2026-12-11 建立 spec（由 18 号设计稿拆出，状态已评审确认）。
+- 2026-12-11 首片落地：`main/score/model.ts`（5 维加权 / 缺数据退出分母 / 贡献=权重×Δ 且求和=总分 / Δ<2 与样本<5 不报趋势 / 中位数基线）、`main/score/snapshot.ts`（读 eval-runs + index_events 算分，同日 `score_snapshots` 幂等，≥3 天才有 Δ，drivers 取 index_changes）、IPC `score:today`、首页聪明度卡接真数据 + 明细抽屉（5 维表 + 样本 + 归因 + caveats）；补埋点 search/prefetch/citation_check/hit_used/turn。单测 448（+13）、冒烟 56/56（新增「有分或明确数据不足」）。

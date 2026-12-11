@@ -422,6 +422,31 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `首页宽=${homeCards.homeWidth}px · 卡片宽=${homeCards.cardWidth}px · 顶栏按钮=${homeCards.topButtons}`,
     );
 
+    // ①e2a 聪明度卡：有分或明确「数据不足」（不编分数），有分时能打开明细
+    const smartnessUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('[data-action="smartness-card"]');
+      const state = card ? card.getAttribute('data-state') || '' : 'missing';
+      const text = card ? card.textContent || '' : '';
+      let opened = false;
+      let closed = true;
+      if (state === 'scored') {
+        card?.click();
+        await sleep(160);
+        opened = Boolean(document.querySelector('[data-action="smartness-drawer"]'));
+        document.querySelector('[data-action="smartness-close"]')?.click();
+        await sleep(120);
+        closed = !document.querySelector('[data-action="smartness-drawer"]');
+      }
+      return { state, text, opened, closed };
+    })()`)) as { state: string; text: string; opened: boolean; closed: boolean };
+    record(
+      '首页聪明度：有分或明确数据不足（不编分数）',
+      (smartnessUi.state === 'scored' || smartnessUi.state === 'building') &&
+        (smartnessUi.state !== 'scored' || (smartnessUi.opened && smartnessUi.closed)),
+      `state=${smartnessUi.state} · 明细=${smartnessUi.opened}/${smartnessUi.closed} · ${smartnessUi.text.slice(0, 40)}`,
+    );
+
     // ①e2b M1b-1 写作模式三栏骨架：左目录 / 中编辑器 / 右刻度 / 底部 AI 输入
     const writingUi = (await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

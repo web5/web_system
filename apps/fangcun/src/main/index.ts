@@ -25,6 +25,7 @@ import { appendAudit } from './audit';
 import { openIndexDb } from './indexer/db';
 import { startIndexWatcher, type IndexWatcher } from './indexer/watcher';
 import { startEvalScheduler, type EvalScheduler } from './indexer/eval/scheduler';
+import { loadOrBuildSnapshot } from './score/snapshot';
 import type { DatabaseSync } from 'node:sqlite';
 import { appDir, artifactsDir, configPath, loadConfig, migrateLegacyAppDir, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
@@ -466,6 +467,20 @@ handleVoid('pack:list', (): PackSummary[] => {
     tools: p.tools,
     active: p.id === cfg.packId,
   }));
+});
+
+handleVoid('score:today', () => {
+  // 每日首次访问触发一次（同日幂等）；失败返回 null，首页显示「基线积累中」而不是报错
+  try {
+    const db = openIndexDb();
+    try {
+      return { ok: true, snapshot: loadOrBuildSnapshot(db) };
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
 });
 
 handleVoid('pack:current', () => {

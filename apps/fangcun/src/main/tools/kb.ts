@@ -3,6 +3,7 @@ import { nowIso, type ToolContext, type ToolResult, type ToolSpec } from '@fangc
 import { indexPath, loadConfig } from '../config';
 import { indexStats, openIndexDb } from '../indexer/db';
 import { buildSpatialMap } from '../indexer/map';
+import { recordIndexEvent } from '../indexer/events';
 import { getChunkContext } from '../indexer/chunkContext';
 import { buildEvalSetOnce, scoreOnce } from '../indexer/eval/run';
 import { liftSummary, runAblation } from '../indexer/eval/ablation';
@@ -124,6 +125,20 @@ async function runKbSearch(input: unknown): Promise<ToolResult> {
     ...(since ? { since } : {}),
     ...(until ? { until } : {}),
   });
+  // 埋点：判分/聪明度要用「检索了多少次、裁决如何、耗时多少」
+  try {
+    const evDb = openIndexDb();
+    try {
+      recordIndexEvent(evDb, {
+        type: 'search',
+        payload: { intent, hits: res.hits.length, verdict: res.verdict, coverage: res.coverage, tookMs: res.tookMs },
+      });
+    } finally {
+      evDb.close();
+    }
+  } catch {
+    // 埋点失败不影响检索
+  }
   return { ok: true, as_of: res.asOf, data: { summary: `${res.verdict} · ${res.hits.length} 条命中`, ...res } };
 }
 
