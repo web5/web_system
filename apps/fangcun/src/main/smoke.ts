@@ -542,6 +542,25 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `打开=${spaceUi.opened} · 行=${spaceUi.rows} · 关闭=${spaceUi.closed}`,
     );
 
+    // ①e5 M1c 修改授权：空间外默认拒 → 授权可写 → 撤销即失效（真 IPC + 真 grants.json）
+    const grantProbe = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const p = ${JSON.stringify(path.join(os.homedir(), '.fangcun-smoke-grant.md'))};
+      const before = await window.desktopAPI.grant.check({ path: p, level: 'edit' });
+      const saved = await window.desktopAPI.grant.save({ path: p, level: 'edit', scope: 'file', duration: 'session' });
+      const after = await window.desktopAPI.grant.check({ path: p, level: 'edit' });
+      const id = saved.grant?.id;
+      const revoked = id ? await window.desktopAPI.grant.revoke({ id }) : { ok: false };
+      await sleep(80);
+      const final = await window.desktopAPI.grant.check({ path: p, level: 'edit' });
+      return { before: before.allowed, after: after.allowed, revoked: revoked.ok, final: final.allowed };
+    })()`)) as { before: boolean; after: boolean; revoked: boolean; final: boolean };
+    record(
+      '修改授权：默认拒绝 → 授权可写 → 撤销即失效',
+      grantProbe.before === false && grantProbe.after === true && grantProbe.revoked === true && grantProbe.final === false,
+      `默认=${grantProbe.before} · 授权后=${grantProbe.after} · 撤销=${grantProbe.revoked} · 撤销后=${grantProbe.final}`,
+    );
+
     // ①e4 M1a-3：登录入口在顶栏一级可见（未登录=主色按钮；已登录=账号 chip）
     const loginEntry = (await win.webContents.executeJavaScript(
       `(() => ({ login: Boolean(document.querySelector('[data-action="login-open"]')),

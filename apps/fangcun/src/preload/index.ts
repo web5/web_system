@@ -174,6 +174,23 @@ const desktopAPI = {
       ipcRenderer.invoke('conversation:get', payload) as Promise<{ ok: boolean; conversation?: unknown }>,
   },
   /** 方寸空间：首启选目录 → 初始化 → 权限表 */
+  grant: {
+    check: (payload: { path: string; level: 'edit' | 'ai-write' }) =>
+      ipcRenderer.invoke('grant:check', payload) as Promise<{
+        ok: boolean;
+        allowed?: boolean;
+        reason?: string;
+        grant?: unknown;
+      }>,
+    save: (payload: {
+      path: string;
+      level: 'edit' | 'ai-write';
+      scope: 'file' | 'dir' | 'space';
+      duration: 'session' | 'today' | 'always';
+    }) => ipcRenderer.invoke('grant:save', payload) as Promise<{ ok: boolean; grant?: unknown; error?: string }>,
+    revoke: (payload: { id: string }) => ipcRenderer.invoke('grant:revoke', payload) as Promise<{ ok: boolean }>,
+    list: () => ipcRenderer.invoke('grant:list') as Promise<{ ok: boolean; grants?: unknown[] }>,
+  },
   score: {
     today: () => ipcRenderer.invoke('score:today') as Promise<{ ok: boolean; snapshot?: unknown; error?: string }>,
   },

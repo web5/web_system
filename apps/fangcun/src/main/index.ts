@@ -26,6 +26,7 @@ import { openIndexDb } from './indexer/db';
 import { startIndexWatcher, type IndexWatcher } from './indexer/watcher';
 import { startEvalScheduler, type EvalScheduler } from './indexer/eval/scheduler';
 import { loadOrBuildSnapshot } from './score/snapshot';
+import { grants } from './safety/grants';
 import type { DatabaseSync } from 'node:sqlite';
 import { appDir, artifactsDir, configPath, loadConfig, migrateLegacyAppDir, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
@@ -48,6 +49,9 @@ import {
   memoryIdSchema,
   draftListSchema,
   draftNewSchema,
+  grantCheckSchema,
+  grantRevokeSchema,
+  grantSaveSchema,
   recoverPathSchema,
   recoverWriteSchema,
   settingsSaveSchema,
@@ -173,7 +177,10 @@ handle('doc:save', docSaveSchema, async (payload, event) => {
   let authorizedBy = 'write_roots';
   if (payload.path) {
     // F5：脚本/模型给的路径没有"用户点过"这层授权，必须落在 writeRoots 内
-    const decision = await assertWritablePath(payload.path, cfg.writeRoots);
+    const decision = await assertWritablePath(payload.path, cfg.writeRoots, {
+      level: 'edit',
+      ...(cfg.workspaceRoot ? { spaceRoots: [cfg.workspaceRoot] } : {}),
+    });
     if (!decision.ok) {
       await appendAudit({ actor: 'system', action: 'write.denied', detail: `${decision.code} ${decision.path}` });
       return { ok: false, code: decision.code, error: decision.error, as_of: asOf };
@@ -469,6 +476,35 @@ handleVoid('pack:list', (): PackSummary[] => {
   }));
 });
 
+// ── IPC：修改授权（M1c：三级 × 三范围 × 三时长；主进程唯一真源）──
+handle('grant:check', grantCheckSchema, (payload) => {
+  const cfg = loadConfig();
+  const decision = grants().check({
+    path: payload.path,
+    level: payload.level,
+    allowedRoots: [...cfg.writeRoots, ...(cfg.workspaceRoot ? [cfg.workspaceRoot] : [])],
+  });
+  return { ok: true, allowed: decision.ok, grant: decision.grant, reason: decision.reason };
+});
+
+handle('grant:save', grantSaveSchema, async (payload) => {
+  const grant = grants().grant({ ...payload, source: 'ui' });
+  await appendAudit({
+    actor: 'human',
+    action: 'grant.save',
+    detail: `${grant.scope}/${grant.level}/${grant.duration} ${grant.path}`,
+  });
+  return { ok: true, grant };
+});
+
+handle('grant:revoke', grantRevokeSchema, async (payload) => {
+  const removed = grants().revoke(payload.id);
+  await appendAudit({ actor: 'human', action: 'grant.revoke', detail: `${payload.id} removed=${removed}` });
+  return { ok: removed };
+});
+
+handleVoid('grant:list', () => ({ ok: true, grants: grants().list() }));
+
 handleVoid('score:today', () => {
   // 每日首次访问触发一次（同日幂等）；失败返回 null，首页显示「基线积累中」而不是报错
   try {
@@ -588,6 +624,8 @@ handle('artifact:apply', artifactApplySchema, async (payload) => {
     path: payload.path,
     edits: payload.edits,
     roots: cfg.allowedRoots,
+    level: 'ai-write',
+    ...(cfg.workspaceRoot ? { spaceRoots: [cfg.workspaceRoot] } : {}),
   });
   if (res.ok) {
     await appendAudit({

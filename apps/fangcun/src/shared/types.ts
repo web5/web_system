@@ -144,3 +144,15 @@ export interface SmartnessView {
   caveats: string[];
   createdAt: string;
 }
+
+/** 修改授权（M1c）：三级 × 三范围 × 三时长 */
+export interface GrantView {
+  id: string;
+  scope: 'file' | 'dir' | 'space';
+  path: string;
+  level: 'edit' | 'ai-write';
+  expiresAt: string | null;
+  duration: 'session' | 'today' | 'always';
+  createdAt: string;
+  source: string;
+}

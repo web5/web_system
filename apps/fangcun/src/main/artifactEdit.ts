@@ -15,6 +15,9 @@ interface ApplyInput {
   path: string;
   edits: ArtifactEdit[];
   roots: string[];
+  /** 需要的授权级别（AI 应用 = ai-write） */
+  level?: 'edit' | 'ai-write';
+  spaceRoots?: string[];
 }
 
 export interface EditResult {
@@ -27,7 +30,10 @@ export interface EditResult {
 const lastBefore = new Map<string, string>();
 
 export async function applyArtifactToFile(input: ApplyInput): Promise<EditResult> {
-  const decision = await assertWritablePath(input.path, input.roots);
+  const decision = await assertWritablePath(input.path, input.roots, {
+    ...(input.level ? { level: input.level } : {}),
+    ...(input.spaceRoots ? { spaceRoots: input.spaceRoots } : {}),
+  });
   if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
 
   let text: string;
@@ -45,8 +51,15 @@ export async function applyArtifactToFile(input: ApplyInput): Promise<EditResult
   return { ok: true, content: patched.content };
 }
 
-export async function undoArtifactApply(input: { path: string; roots: string[] }): Promise<EditResult> {
-  const decision = await assertWritablePath(input.path, input.roots);
+export async function undoArtifactApply(input: {
+  path: string;
+  roots: string[];
+  spaceRoots?: string[];
+}): Promise<EditResult> {
+  const decision = await assertWritablePath(input.path, input.roots, {
+    level: 'ai-write',
+    ...(input.spaceRoots ? { spaceRoots: input.spaceRoots } : {}),
+  });
   if (!decision.ok) return { ok: false, code: decision.code, error: decision.error };
   const before = lastBefore.get(decision.path);
   if (before === undefined) return { ok: false, error: '没有可撤销的应用' };

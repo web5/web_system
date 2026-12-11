@@ -43,6 +43,14 @@ const selected = ref<string | null>(null);
 const content = ref('');
 const loadError = ref<string | null>(null);
 const loading = ref(false);
+/** 是否可编辑（主进程 grant:check 的结论；null = 未查） */
+const canEdit = ref<boolean | null>(null);
+const grantPanel = ref(false);
+const grantLevel = ref<'edit' | 'ai-write'>('edit');
+const grantScope = ref<'file' | 'dir' | 'space'>('file');
+const grantDuration = ref<'session' | 'today' | 'always'>('today');
+const grantMsg = ref<string | null>(null);
+const grantBusy = ref(false);
 const searchEl = ref<HTMLInputElement | null>(null);
 
 const TEXT_EXTS = new Set(['md', 'markdown', 'txt', 'csv', 'tsv', 'json', 'jsonl', 'log', 'yml', 'yaml', 'html', 'ts', 'js', 'py', 'sh', 'xml', 'sql', 'vue']);
@@ -100,7 +108,7 @@ function inSpace(pathValue: string): boolean {
   return pathValue === props.spaceRoot || pathValue.startsWith(`${props.spaceRoot}/`);
 }
 
-const selectedReadonly = computed(() => (selected.value ? !inSpace(selected.value) : true));
+const selectedReadonly = computed(() => (selected.value ? canEdit.value !== true : true));
 const isMarkdown = computed(() => selected.value !== null && ['md', 'markdown'].includes(extOf(selected.value)));
 const isText = computed(() => selected.value !== null && TEXT_EXTS.has(extOf(selected.value)));
 const rendered = computed(() => (isMarkdown.value ? renderMarkdown(content.value) : ''));
@@ -123,10 +131,22 @@ function toggleDir(pathValue: string): void {
   expanded.value = next;
 }
 
+async function refreshGrant(pathValue: string): Promise<void> {
+  try {
+    const res = await window.desktopAPI.grant.check({ path: pathValue, level: 'edit' });
+    canEdit.value = Boolean(res.ok && res.allowed);
+  } catch {
+    canEdit.value = false;
+  }
+}
+
 async function preview(pathValue: string): Promise<void> {
   selected.value = pathValue;
   content.value = '';
   loadError.value = null;
+  grantPanel.value = false;
+  grantMsg.value = null;
+  void refreshGrant(pathValue);
   if (!isText.value) return;
   loading.value = true;
   try {
@@ -144,6 +164,31 @@ async function preview(pathValue: string): Promise<void> {
 function onRowClick(node: TreeNodeLike): void {
   if (node.type === 'dir') toggleDir(node.path);
   else void preview(node.path);
+}
+
+async function saveGrant(): Promise<void> {
+  if (!selected.value || grantBusy.value) return;
+  grantBusy.value = true;
+  grantMsg.value = null;
+  try {
+    const res = await window.desktopAPI.grant.save({
+      path: selected.value,
+      level: grantLevel.value,
+      scope: grantScope.value,
+      duration: grantDuration.value,
+    });
+    if (!res.ok) {
+      grantMsg.value = res.error ?? '授权失败';
+      return;
+    }
+    grantPanel.value = false;
+    grantMsg.value = '已授权（可撤销；每次写入会进审计）';
+    await refreshGrant(selected.value);
+  } catch (err) {
+    grantMsg.value = (err as Error).message;
+  } finally {
+    grantBusy.value = false;
+  }
 }
 
 function close(): void {
@@ -221,13 +266,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
                 <span class="sb-file-path">{{ selected }}</span>
               </div>
               <div class="sb-file-actions">
-                <span v-if="selectedReadonly" class="sb-lock" data-action="space-lock">只读 · 外部文档</span>
-                <span v-else class="sb-ok">可编辑</span>
+                <span v-if="selectedReadonly" class="sb-lock" data-action="space-lock">只读 · 未授权</span>
+                <span v-else class="sb-ok" data-action="space-editable">可编辑</span>
                 <button
                   v-if="selectedReadonly"
                   class="sb-btn"
                   data-action="space-grant"
-                  @click="emit('grant', selected)"
+                  @click="grantPanel = !grantPanel"
                 >
                   修改授权
                 </button>
@@ -236,6 +281,33 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
                 </button>
               </div>
             </header>
+            <div v-if="grantPanel" class="sb-grant" data-action="space-grant-panel">
+              <label>级别
+                <select v-model="grantLevel" data-action="grant-level">
+                  <option value="edit">手动编辑</option>
+                  <option value="ai-write">允许 AI 改</option>
+                </select>
+              </label>
+              <label>范围
+                <select v-model="grantScope" data-action="grant-scope">
+                  <option value="file">这个文件</option>
+                  <option value="dir">所在目录</option>
+                  <option value="space">整个空间</option>
+                </select>
+              </label>
+              <label>时长
+                <select v-model="grantDuration" data-action="grant-duration">
+                  <option value="session">本次运行</option>
+                  <option value="today">今天</option>
+                  <option value="always">始终</option>
+                </select>
+              </label>
+              <button class="sb-btn primary" data-action="grant-save" :disabled="grantBusy" @click="saveGrant">
+                {{ grantBusy ? '保存中…' : '授权' }}
+              </button>
+              <button class="sb-btn" data-action="grant-cancel" @click="grantPanel = false">取消</button>
+            </div>
+            <p v-if="grantMsg" class="sb-grant-msg" data-action="grant-msg">{{ grantMsg }}</p>
             <div class="sb-content">
               <p v-if="loadError" class="sb-error">{{ loadError }}</p>
               <p v-else-if="loading" class="sb-hint">读取中…</p>
@@ -428,6 +500,31 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
 .sb-btn.primary {
   border-color: var(--brand, #f97316);
   color: var(--brand, #f97316);
+}
+.sb-grant {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  background: #fffdf7;
+  font-size: 11.5px;
+  color: var(--text-2, #6b7280);
+  flex-wrap: wrap;
+}
+.sb-grant select {
+  margin-left: 4px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.1));
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11.5px;
+}
+.sb-grant-msg {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 11.5px;
+  color: #b45309;
+  background: #fffbeb;
 }
 .sb-content {
   flex: 1;

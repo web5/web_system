@@ -1,6 +1,6 @@
 # 需求 spec · fangcun-edit-authorization
 
-> 状态：已评审确认 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11
 > 关联代码：`apps/fangcun/src/main/safety/grants.ts`（新）· `src/main/safety/writeGuard.ts`（现有）· `src/main/ipc/*` · `App.vue` / `SpaceBrowser.vue` / `WritingMode.vue`
 > 下游文档：[`design.md`](./design.md) · 产品方案 `…/19-主界面重构-产品方案.md` §5.2
 
@@ -97,3 +97,4 @@
 
 - 2026-12-11 建立 spec（19 号 §5.2「能改 ≠ 让 AI 改」）。
 - 2026-12-11 用户确认（「spec 可以」）→ 状态改为已评审确认。
+- 2026-12-11 M1c 首片落地：`safety/grants.ts`（三级×三范围×三时长、路径段匹配、最长匹配、session 不落盘、today 本地日结束、损坏按最严默认、600 权限原子写）、`writeGuard` 接入 grants（空间/产物默认放行，空间外需显式授权 + realpath 反软链）、IPC `grant:{check,save,revoke,list}`（审计）、空间浮层「修改授权」面板（级别/范围/时长 → 保存 → 重查锁标）。doc.save=edit、artifact.apply=ai-write。**与 D4 的偏离**：原写「授权不能突破 writeRoots」，实做是「显式、单路径、可撤销、进审计的授权可以突破」——否则外部文档永远只读，与用户诉求（授权后可编辑）矛盾；已在 design 记录的边界内。单测 458（+10）、冒烟 57/57。

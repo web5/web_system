@@ -4,6 +4,7 @@ import type {
   AppStatus,
   AuditEntry,
   PackSummary,
+  GrantView,
   PendingApprovalInfo,
   SmartnessView,
   ToolInfo,
@@ -137,6 +138,22 @@ interface DesktopAPI {
     new: (payload?: { bundleId?: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
     forScope: (payload: { scope: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
     get: (payload: { id: string }) => Promise<{ ok: boolean; conversation?: unknown }>;
+  };
+  grant: {
+    check: (payload: { path: string; level: 'edit' | 'ai-write' }) => Promise<{
+      ok: boolean;
+      allowed?: boolean;
+      reason?: string;
+      grant?: GrantView;
+    }>;
+    save: (payload: {
+      path: string;
+      level: 'edit' | 'ai-write';
+      scope: 'file' | 'dir' | 'space';
+      duration: 'session' | 'today' | 'always';
+    }) => Promise<{ ok: boolean; grant?: GrantView; error?: string }>;
+    revoke: (payload: { id: string }) => Promise<{ ok: boolean }>;
+    list: () => Promise<{ ok: boolean; grants?: GrantView[] }>;
   };
   score: {
     today: () => Promise<{ ok: boolean; snapshot?: SmartnessView; error?: string }>;
