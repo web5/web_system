@@ -11,11 +11,24 @@ import { appDir } from './config';
  * 单会话最多 400 条（从最旧裁）；会话目录最多 200 个（最旧的删）。
  */
 
+/** 回合里出现过的卡片（工具结果 / 改稿提议），用于重启后还原历史 */
+export type StoredCard =
+  | {
+      kind: 'tool';
+      name: string;
+      ok: boolean;
+      input?: string;
+      output?: string;
+      as_of: string;
+    }
+  | { kind: 'proposal'; find: string; replace: string; reason?: string; docPath?: string };
+
 export interface StoredMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  cards?: StoredCard[];
 }
 
 export interface Conversation {
@@ -54,6 +67,31 @@ async function writeAtomic(file: string, data: unknown): Promise<void> {
   await rename(tmp, file);
 }
 
+function normalizeCard(raw: unknown): StoredCard | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const c = raw as Record<string, unknown>;
+  if (c['kind'] === 'proposal') {
+    return {
+      kind: 'proposal',
+      find: String(c['find'] ?? ''),
+      replace: String(c['replace'] ?? ''),
+      ...(typeof c['reason'] === 'string' ? { reason: c['reason'] } : {}),
+      ...(typeof c['docPath'] === 'string' ? { docPath: c['docPath'] } : {}),
+    };
+  }
+  if (c['kind'] === 'tool') {
+    return {
+      kind: 'tool',
+      name: String(c['name'] ?? 'tool'),
+      ok: c['ok'] === true,
+      ...(typeof c['input'] === 'string' ? { input: c['input'] } : {}),
+      ...(typeof c['output'] === 'string' ? { output: c['output'] } : {}),
+      as_of: String(c['as_of'] ?? new Date().toISOString()),
+    };
+  }
+  return null;
+}
+
 function normalize(raw: unknown, id: string): Conversation | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const d = raw as Record<string, unknown>;
@@ -61,13 +99,19 @@ function normalize(raw: unknown, id: string): Conversation | null {
   const messages = Array.isArray(d['messages'])
     ? (d['messages'] as unknown[])
         .filter((m): m is Record<string, unknown> => typeof m === 'object' && m !== null)
-        .map((m) => ({
-          id: typeof m['id'] === 'string' ? m['id'] : `m_${randomBytes(3).toString('hex')}`,
-          role: m['role'] === 'assistant' ? ('assistant' as const) : ('user' as const),
-          content: typeof m['content'] === 'string' ? m['content'] : '',
-          createdAt: typeof m['createdAt'] === 'string' ? m['createdAt'] : new Date().toISOString(),
-        }))
-        .filter((m) => m.content.length > 0)
+        .map((m) => {
+          const cards = Array.isArray(m['cards'])
+            ? (m['cards'] as unknown[]).map(normalizeCard).filter((c): c is StoredCard => c !== null)
+            : [];
+          return {
+            id: typeof m['id'] === 'string' ? m['id'] : `m_${randomBytes(3).toString('hex')}`,
+            role: m['role'] === 'assistant' ? ('assistant' as const) : ('user' as const),
+            content: typeof m['content'] === 'string' ? m['content'] : '',
+            createdAt: typeof m['createdAt'] === 'string' ? m['createdAt'] : new Date().toISOString(),
+            ...(cards.length > 0 ? { cards } : {}),
+          };
+        })
+        .filter((m) => m.content.length > 0 || (m.cards?.length ?? 0) > 0)
     : [];
   return {
     id,
@@ -110,7 +154,10 @@ export async function createConversation(opts: { bundleId?: string } = {}): Prom
 /** 写链：同一会话串行，避免并发回合互相覆盖 */
 const chains = new Map<string, Promise<unknown>>();
 
-export async function appendMessage(id: string, msg: { role: 'user' | 'assistant'; content: string }): Promise<Conversation> {
+export async function appendMessage(
+  id: string,
+  msg: { role: 'user' | 'assistant'; content: string; cards?: StoredCard[] },
+): Promise<Conversation> {
   const content = String(msg.content ?? '');
   const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
     const conv = (await getConversation(id)) ?? (await createConversation());
@@ -120,6 +167,7 @@ export async function appendMessage(id: string, msg: { role: 'user' | 'assistant
       role: msg.role,
       content,
       createdAt: now,
+      ...(msg.cards && msg.cards.length > 0 ? { cards: msg.cards } : {}),
     });
     if (conv.messages.length > MAX_MESSAGES) conv.messages = conv.messages.slice(-MAX_MESSAGES);
     if (!conv.title && msg.role === 'user') conv.title = titleFrom(content);

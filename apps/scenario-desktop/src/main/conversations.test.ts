@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -115,5 +115,35 @@ describe('旧会话迁移（按路径补作用域）', () => {
     await appendMessage(conv.id, { role: 'user', content: '你好' });
     expect(await migrateUnscopedConversations()).toBe(0);
     expect(await migrateUnscopedConversations()).toBe(0);
+  });
+});
+
+describe('回合卡片持久化（工具/改稿）', () => {
+  it('assistant 消息可带 cards，读回不丢', async () => {
+    const conv = await createConversation();
+    await appendMessage(conv.id, { role: 'user', content: '查一下 600309' });
+    await appendMessage(conv.id, {
+      role: 'assistant',
+      content: '万华化学 69.9',
+      cards: [
+        { kind: 'tool', name: 'data.quote', ok: true, input: '{"codes":["600309"]}', output: '{"ok":true}', as_of: '2026-12-11T00:00:00Z' },
+        { kind: 'proposal', find: '这个结论非常明显', replace: '结论偏多', reason: '更克制' },
+      ],
+    });
+    const loaded = await getConversation(conv.id);
+    const assistant = loaded?.messages.find((m) => m.role === 'assistant');
+    expect(assistant?.cards).toHaveLength(2);
+    expect(assistant?.cards?.[0]?.kind).toBe('tool');
+    expect(assistant?.cards?.[1]?.kind).toBe('proposal');
+  });
+
+  it('非法 cards 被丢弃，不影响消息', async () => {
+    const conv = await createConversation();
+    await appendMessage(conv.id, { role: 'user', content: 'hi' });
+    const raw = JSON.parse(await readFile(path.join(conversationsDir(), `${conv.id}.json`), 'utf-8'));
+    raw.messages.push({ id: 'm_x', role: 'assistant', content: 'ok', createdAt: raw.createdAt, cards: [{ kind: 'nope' }] });
+    await writeFile(path.join(conversationsDir(), `${conv.id}.json`), JSON.stringify(raw), 'utf-8');
+    const loaded = await getConversation(conv.id);
+    expect(loaded?.messages.at(-1)?.cards ?? []).toHaveLength(0);
   });
 });

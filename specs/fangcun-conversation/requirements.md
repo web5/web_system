@@ -61,6 +61,7 @@
 | FR-6 | gateway 回落 | 当通道为 gateway 时，系统应把 system 与历史压成文本前缀放进 userInput，使得该通道也有上下文。 |
 | FR-7 | 不落敏感 | 当写入会话时，系统应只存消息与时间，不存 token/请求头，文件权限 600。 |
 | FR-8 | 对话跟随文档 | 当用户切换文章/文档时，系统应切换为该文档的会话（`bundle:<目录>` / `file:<路径>`），使得不同文档的对话互不串。 |
+| FR-9 | 卡片随消息持久化 | 当回合产生工具结果/改稿提议时，系统应把卡片附在 assistant 消息上一并落盘，使得重启后历史里仍能看到工具卡与 diff 卡。 |
 
 ## 6. 边界与反例
 
@@ -101,6 +102,8 @@
   - 会话按作用域筛选（`conversationForScope`）与补绑定（`linkConversation`）；`ai:run` 新增 `bundleId`；
   - 打开/新建/打开文本时切换会话；启动不再恢复全局会话（改为跟随文档）；
   - 单测 323/323（+2 作用域隔离）；冒烟 44/44。
+- 2026-12-11 补 FR-9：`StoredMessage.cards`（tool/proposal），aiBridge 回合内收集，
+  打开文档恢复会话时重建工具卡与只读 diff 卡；单测 345/345；冒烟 46/61/69。
 - 2026-12-10 补修：
   - openBundle 漏接 `loadConversationFor`（只改了 newArticle/openDoc）→ 切文章实际没切会话；已补；
   - 旧的无作用域会话按首条消息里的 `draft-vN.md` 路径一次性补绑定（`migrateUnscopedConversations`），

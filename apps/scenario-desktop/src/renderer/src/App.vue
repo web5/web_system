@@ -41,6 +41,8 @@ interface ChatMessage {
     output?: string;
     asOf?: string;
   };
+  /** 历史里的改稿提议（只读展示） */
+  proposal?: ProposalView;
   /** 出错时是否可一键重试（重发最近一条用户指令） */
   retryable?: boolean;
 }
@@ -248,10 +250,20 @@ interface ProposalView {
   docPath?: string;
 }
 
+type StoredCard =
+  | { kind: 'tool'; name: string; ok: boolean; input?: string; output?: string; as_of: string }
+  | { kind: 'proposal'; find: string; replace: string; reason?: string; docPath?: string };
+
 interface StoredConversation {
   id: string;
   title: string;
-  messages: Array<{ id: string; role: 'user' | 'assistant'; content: string; createdAt: string }>;
+  messages: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    createdAt: string;
+    cards?: StoredCard[];
+  }>;
 }
 
 interface ScaffoldView {
@@ -269,6 +281,8 @@ const conversationId = ref<string | null>(null);
 /** 模型提议的改稿（未应用）；一次只展示一条 */
 const proposal = ref<ProposalView | null>(null);
 const proposalBusy = ref(false);
+const editPending = ref(false);
+const selectionText = ref('');
 /** 最近一次应用的路径（用于撤销） */
 const lastAppliedPath = ref<string | null>(null);
 const workspaceScaffold = ref<ScaffoldView[]>([]);
@@ -416,6 +430,12 @@ async function undoApply(): Promise<void> {
   } catch (err) {
     push('error', `撤销失败：${(err as Error).message}`);
   }
+}
+
+function prefillSelectionRewrite(): void {
+  if (!selectionText.value) return;
+  instruction.value = `请用 artifact_propose 改写选中这段（保持原意、更精炼，不要整篇重写）：\n\n${selectionText.value}`;
+  void nextTick(() => composerEl.value?.focus());
 }
 
 async function newConversation(): Promise<void> {
@@ -569,7 +589,40 @@ async function loadConversationFor(scope: string | null): Promise<void> {
     const conv = (res.conversation as StoredConversation | null) ?? null;
     if (conv && conv.messages.length > 0) {
       conversationId.value = conv.id;
-      messages.value = conv.messages.map((m) => ({ id: ++seq, role: m.role, text: m.content }));
+      const restored: ChatMessage[] = [];
+      for (const m of conv.messages) {
+        for (const card of m.cards ?? []) {
+          if (card.kind === 'tool') {
+            restored.push({
+              id: ++seq,
+              role: 'tool',
+              text: `← ${card.name} ${card.ok ? '成功' : '失败'} · as_of ${card.as_of}`,
+              card: {
+                title: card.name,
+                status: card.ok ? 'ok' : 'fail',
+                ...(card.input ? { input: card.input } : {}),
+                ...(card.output ? { output: card.output } : {}),
+                asOf: card.as_of,
+              },
+            });
+          } else {
+            restored.push({
+              id: ++seq,
+              role: 'proposal',
+              text: '',
+              proposal: {
+                find: card.find,
+                replace: card.replace,
+                ...(card.reason ? { reason: card.reason } : {}),
+                ...(card.docPath ? { docPath: card.docPath } : {}),
+              },
+            });
+          }
+        }
+        if (m.role === 'user') restored.push({ id: ++seq, role: 'user', text: m.content });
+        else if (m.content) restored.push({ id: ++seq, role: 'assistant', text: m.content });
+      }
+      messages.value = restored;
     } else if (conv) {
       conversationId.value = conv.id;
     }
@@ -844,6 +897,12 @@ onMounted(async () => {
     dirty.value = true;
     scheduleAutosave();
   });
+  editor.value.on('selectionUpdate', () => {
+    const ed = editor.value;
+    if (!ed) return;
+    const { from, to } = ed.state.selection;
+    selectionText.value = from === to ? '' : ed.state.doc.textBetween(from, to, ' ').trim();
+  });
   startRecoveryLoop();
 
   // 订阅主进程推送的事件；返回取消函数，卸载时调用（防重复订阅）
@@ -879,6 +938,9 @@ onBeforeUnmount(() => {
 async function send(): Promise<void> {
   const text = instruction.value.trim();
   if (!text || busy.value) return;
+  editPending.value =
+    Boolean(currentFilePath.value) &&
+    /改|修改|调整|删除|删掉|去掉|替换|润色|精简|扩写|改写|格式|空行|间距|间隙|排版|缩短|压缩|加长|续写/.test(text);
 
   // `/read` 不带路径 → 弹系统文件选择，省得手打路径（手打容易把说明文字混进路径）
   if (/^\/read\s*$/.test(text)) {
@@ -1661,6 +1723,18 @@ async function saveDoc(): Promise<void> {
 
             <div v-else-if="m.role === 'assistant'" class="text md-body" v-html="mdHtml(m)"></div>
 
+            <div v-else-if="m.role === 'proposal' && m.proposal" class="proposal-card history">
+              <div class="proposal-head">
+                <strong>改稿提议</strong>
+                <span v-if="m.proposal.reason" class="proposal-reason">{{ m.proposal.reason }}</span>
+              </div>
+              <div class="proposal-diff">
+                <div class="proposal-side old"><span>原文</span><pre>{{ m.proposal.find }}</pre></div>
+                <div class="proposal-side new"><span>改为</span><pre>{{ m.proposal.replace }}</pre></div>
+              </div>
+              <div class="proposal-history-note">历史记录 · 不可再应用</div>
+            </div>
+
             <div v-else-if="m.card" class="tool-card">
               <div class="tc-head">
                 <span class="tc-title">{{ m.card.title }}</span>
@@ -1700,6 +1774,8 @@ async function saveDoc(): Promise<void> {
             <button v-if="m.retryable" class="mini retry" data-action="retry" @click="retryLast()">重试</button>
           </div>
         </div>
+
+        <div v-if="busy && editPending" class="progress-hint">正在生成改稿提议…（可能需要 1–2 分钟）</div>
 
         <div v-if="proposal" class="proposal-card" data-testid="artifact-proposal">
           <div class="proposal-head">
@@ -1746,6 +1822,14 @@ async function saveDoc(): Promise<void> {
             <div class="palette-foot">↑↓ 选择 · Enter/空格 采纳（/read 会直接弹文件选择）· Esc 清空</div>
           </div>
           <div class="chips">
+            <button
+              v-if="selectionText"
+              class="chip rewrite-chip"
+              data-action="rewrite-selection"
+              @click="prefillSelectionRewrite"
+            >
+              改写选中
+            </button>
             <button v-for="c in QUICK_COMMANDS" :key="c" class="chip" @click="quickCommand(c)">{{ c }}</button>
           </div>
           <div class="composer-row">
@@ -3035,6 +3119,27 @@ button.ghost:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px;
   color: #374151;
+}
+
+/* 改稿进度 / 历史提议 */
+.progress-hint {
+  margin: 8px 14px 0;
+  font-size: 11.5px;
+  color: #b45309;
+}
+.rewrite-chip {
+  border-color: rgba(249, 115, 22, 0.45);
+  color: #b45309;
+}
+.proposal-card.history {
+  margin: 6px 0;
+  background: #fbfbfb;
+  border-color: rgba(0, 0, 0, 0.08);
+}
+.proposal-history-note {
+  font-size: 10.5px;
+  color: #9ca3af;
+  text-align: right;
 }
 
 /* 改稿提议 / 撤销条 */

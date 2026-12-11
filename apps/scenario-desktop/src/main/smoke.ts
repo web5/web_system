@@ -693,6 +693,15 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         toolAnswer.replace(/\s+/g, ' ').slice(0, 60),
       );
 
+      // 工具卡要进历史（重启后还能还原）
+      const convWithCards = (await win.webContents.executeJavaScript('window.desktopAPI.conversation.latest()')) as {
+        conversation?: { messages?: Array<{ cards?: Array<{ kind?: string; name?: string }> }> };
+      };
+      const hasToolCard = (convWithCards.conversation?.messages ?? []).some((m) =>
+        (m.cards ?? []).some((c) => c.kind === 'tool' && c.name === 'data.quote'),
+      );
+      record('会话：工具卡写入历史', hasToolCard, hasToolCard ? 'data.quote' : '未找到工具卡');
+
       // 回合收口：工具循环结束后 busy 必须恢复，按钮不能卡在「生成中…」
       const busyAfter = (await win.webContents.executeJavaScript(
         `document.querySelector('.composer')?.getAttribute('data-busy')`,

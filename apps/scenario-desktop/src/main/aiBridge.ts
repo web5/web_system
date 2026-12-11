@@ -16,7 +16,7 @@ import type { FileReadOutput } from './tools/fileRead';
 import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool } from './tools';
 import { buildModelTools, compactToolResult, modelToolPromptNote } from './tools/openAiTools';
-import { appendMessage, createConversation, getConversation, linkConversation } from './conversations';
+import { appendMessage, createConversation, getConversation, linkConversation, type StoredCard } from './conversations';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -142,9 +142,14 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       ...(req.docPath ? { docPath: req.docPath } : {}),
       forceArtifact: Boolean(req.docPath) && EDIT_INTENT.test(req.instruction),
     };
-    const answer = await runModelPrompt(send, payload, abort);
-    if (answer.trim().length > 0) {
-      await appendMessage(conversation.id, { role: 'assistant', content: answer });
+    const turnCards: StoredCard[] = [];
+    const answer = await runModelPrompt(send, payload, abort, turnCards);
+    if (answer.trim().length > 0 || turnCards.length > 0) {
+      await appendMessage(conversation.id, {
+        role: 'assistant',
+        content: answer,
+        ...(turnCards.length > 0 ? { cards: turnCards } : {}),
+      });
     }
   } catch (err) {
     if ((err as Error).name === 'AbortError') return; // 主动取消不报错
@@ -245,6 +250,7 @@ async function runLocalTurn(
         gatewayInput: composeGatewayInput({ system, history: [], user: prompt }),
       },
       abort,
+      [],
     );
     return;
   }
@@ -339,7 +345,12 @@ function sseChunks(res: Response): AsyncGenerator<string> {
 }
 
 /** 模型回合入口：通道由 config.provider 决定；返回助手回答（用于会话落盘） */
-async function runModelPrompt(send: (e: AiEvent) => void, payload: ModelPayload, abort: AbortController): Promise<string> {
+async function runModelPrompt(
+  send: (e: AiEvent) => void,
+  payload: ModelPayload,
+  abort: AbortController,
+  cards: StoredCard[] = [],
+): Promise<string> {
   const cfg = loadConfig();
   if (!cfg.token) {
     send({
@@ -371,7 +382,7 @@ async function runModelPrompt(send: (e: AiEvent) => void, payload: ModelPayload,
   }
 
   if (cfg.provider === 'openai') {
-    return runOpenAiPrompt(send, payload.messages, abort, cfg, payload.docPath, payload.forceArtifact === true);
+    return runOpenAiPrompt(send, payload.messages, abort, cfg, payload.docPath, payload.forceArtifact === true, cards);
   }
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
@@ -456,6 +467,7 @@ async function runOpenAiPrompt(
   cfg: AppConfig,
   docPath?: string,
   forceArtifact = false,
+  cards: StoredCard[] = [],
 ): Promise<string> {
   if (!cfg.model) {
     send({ type: 'error', message: 'openai 通道未配置模型名（环境变量 AI_MODEL 或 config.json 的 model）' });
@@ -519,6 +531,7 @@ async function runOpenAiPrompt(
         if (find.trim().length < 8) {
           const message = 'find 太短：请给原文中至少 8 字、全文唯一的片段';
           send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: false, error: message, as_of: new Date().toISOString() });
+          cards.push({ kind: 'tool', name: 'artifact.propose', ok: false, input: tc.arguments, output: message, as_of: new Date().toISOString() });
           messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: message }) });
           continue;
         }
@@ -526,6 +539,13 @@ async function runOpenAiPrompt(
           type: 'artifact_proposal',
           callId: tc.id,
           proposal: { find, replace, ...(reason ? { reason } : {}), ...(docPath ? { docPath } : {}) },
+        });
+        cards.push({
+          kind: 'proposal',
+          find,
+          replace,
+          ...(reason ? { reason } : {}),
+          ...(docPath ? { docPath } : {}),
         });
         const note = '已向用户展示修改提议，等待确认；未写入文件';
         send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: true, data: { shown: true }, as_of: new Date().toISOString() });
@@ -538,11 +558,13 @@ async function runOpenAiPrompt(
       if (!meta) {
         const message = `工具未暴露：${tc.name}`;
         send({ type: 'tool_result', callId: tc.id, name: tc.name, ok: false, error: message, as_of: new Date().toISOString() });
+        cards.push({ kind: 'tool', name: tc.name, ok: false, input: tc.arguments, output: message, as_of: new Date().toISOString() });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: message }) });
         continue;
       }
       if (parseError) {
         send({ type: 'tool_result', callId: tc.id, name: meta.name, ok: false, error: parseError, as_of: new Date().toISOString() });
+        cards.push({ kind: 'tool', name: meta.name, ok: false, input: tc.arguments, output: parseError, as_of: new Date().toISOString() });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: parseError }) });
         continue;
       }
@@ -589,6 +611,14 @@ async function runOpenAiPrompt(
         as_of: result.as_of,
       });
       const compacted = compactToolResult(result, meta.name === 'file.read' ? 20000 : 2000);
+      cards.push({
+        kind: 'tool',
+        name: meta.name,
+        ok: result.ok,
+        input: tc.arguments,
+        output: result.ok ? compacted.slice(0, 1200) : (result.error ?? '未知错误'),
+        as_of: result.as_of,
+      });
       toolCache.set(cacheKey, compacted);
       messages.push({ role: 'tool', tool_call_id: tc.id, content: compacted });
     }
