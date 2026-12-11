@@ -63,6 +63,10 @@ describe('恢复点生命周期', () => {
   it('写入 → 读取（带 newer 标记）→ 清除', async () => {
     const target = path.join(dir, '04-article', 'draft-v1.md');
     await saveDraftAtomic(target, '正文');
+    // 把正文 mtime 拨旧，避免 CI 文件系统秒级精度导致 recovery 不「更新」
+    const { utimes } = await import('node:fs/promises');
+    const old = new Date(Date.now() - 5_000);
+    await utimes(target, old, old);
     await writeRecovery(target, '未保存的内容');
     const found = await readRecovery(target);
     expect(found?.content).toBe('未保存的内容');
