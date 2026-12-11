@@ -1,6 +1,7 @@
 # 记账小程序 · 交互原型稿 · 独立交互质检记录
 
-> 原型稿：`docs/ui/prototypes/ledger-minigram-原型稿-2026-12-09.html`（sha256前40 `c198c27566f6a14876c348240bf88e39a2e57cbb`）
+> 原型稿（v1）：`docs/ui/prototypes/ledger-minigram-原型稿-2026-12-09.html`（sha256 前 40 `c198c275…` = **v1 文件指纹**，非 commit；v1 删除后仅能用本机 `/tmp` 副本核验）
+> ⚠️ 该 v1 稿**已于 2026-12-10 删除**（从未入库，仓库内无此文件）；本记录留作 v1 设计过程存档，**指针已失效**；现行版见 `ledger-minigram-原型稿-2026-12-09-v2.html`
 > 清单：`ux-prototype-designer/references/ux-review-checklist.md`（89 行 / md5 `214cefa41c60ac64f04d8ec9d5e835b1`，现取）
 > 质检人：rd-product（承载 UX 规范）· 2026-12-09
 > 说明：本质检为**稿本身作为交互设计是否合格**，不等同产品价值确认、不等同技术评审；不替代用户拍板。

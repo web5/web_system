@@ -20,7 +20,7 @@
 ## 回执摘要
 
 - **一句话结论**：G0 原型 v2 完成 P2-1 修复后本地定版，落统一原型目录 `docs/ui/prototypes`，按 301 先例取 `Proto:cad0a530f17b95984b8b846ae7ef7c9f4ea00449` + `Design: pass` 双凭证，R11 P0 卡点解除，供 L-3 前端编码放行；本单 U-1/U-4 只本机、不 commit、不 build、不发布。
-- **原型落位**：`/Users/geekwen/workspace/web_system/docs/ui/prototypes/ledger-minigram-原型稿-2026-12-09-v2.html`（1780 行 / md5 `b8fbec2e2aa032d2cd2afe20e7311971` / sha256 前 40 `cad0a530f17b95984b8b846ae7ef7c9f4ea00449`）。新文件名，避开 301 今日作废稿 `ledger-minigram-原型稿-2026-12-09.html`（未覆盖、未改）。
+- **原型落位**：`/Users/geekwen/workspace/web_system/docs/ui/prototypes/ledger-minigram-原型稿-2026-12-09-v2.html`（1780 行 / md5 `b8fbec2e2aa032d2cd2afe20e7311971` / sha256 前 40 `cad0a530f17b95984b8b846ae7ef7c9f4ea00449`）。新文件名，避开 301 作废稿 `ledger-minigram-原型稿-2026-12-09.html`（**未覆盖、未改**；该 v1 稿已于 **2026-12-10 删除**，从未入库）。
 - **双凭证**：`Proto: cad0a530f17b95984b8b846ae7ef7c9f4ea00449`；`Design: pass`（本文件文首 + 实施记录 `312-…-rd-engineer.md` 回执摘要）。
 - **P2 修复**：`document.addEventListener('keydown', …)` handler 首行加可编辑元素让行判定（`e.target.isContentEditable` 或 `matches('input,textarea,[contenteditable="true"]')`），命中即 `return`；仅此一处（+2 行），5 处 `contenteditable="true"` 备注/金额框内按 `h`/方向键不再误收面板/误跳屏。改动唯一性已证（删新增 2 行后 md5 精确回到 `f7b86fa1…`、行数回到 1778）。
 - **复验**：`check-demo-panel.mjs` EXIT=0 + 两 JS 块 `node --check` rc=0 + 14 屏双向差集漏项/幽灵项=0 + V9a 精确 4 串=0（宽词族仅「清掉」×2，为 L596/L1534 JS 卫兵注释「不清掉」，309 已判读、无回归）+ 零明文 5 类各 0。
@@ -48,4 +48,4 @@
 ## 三、口径与遗留
 
 - **U-1/U-4**：只本机本地；dev/prod 不发布、不 invoke 发布 MCP、不 git 写（不 commit/add/push）、不 build、不 dist 软链、不 pm2、不改 env/网关、不写业务库/台账/他人产物、不起停服务；口令/token 零明文。措辞只写「本地原型定版 / 凭证落位」，不写上线/发布/验收。
-- **遗留**：原 301 记录标注的 L1–L5 演示层遗留项与归档动作归属（只列建议未擅动）维持原状，不在本单范围；sha 现为文件指纹、非 commit 祖先，正式 commit 时须让该 sha 成为 v2 原型稿 commit 祖先（本单不代做）。
+- **遗留**：原 301 记录标注的 L1–L5 演示层遗留项与归档动作归属（只列建议未擅动）维持原状，不在本单范围；↳ 该归属**已由用户 2026-12-10 拍板为删除**（不进 `_archive/`）；`D1` 的「归档 `_archive/`」建议未被执行，`README §0.6`「旧版直接删、不建 `_archive/`」为现行口径；sha 现为文件指纹、非 commit 祖先，正式 commit 时须让该 sha 成为 v2 原型稿 commit 祖先（本单不代做）。
