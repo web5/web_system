@@ -28,6 +28,7 @@ import {
 import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
 import HomeModules from './views/HomeModules.vue';
 import SpaceBrowser from './views/SpaceBrowser.vue';
+import WritingMode from './views/WritingMode.vue';
 import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
 
 interface ChatMessage {
@@ -360,7 +361,7 @@ const treeRows = computed<TreeRow[]>(() => {
 });
 
 /** M1a：首页（模块工作台）/ 工作台。默认首页；目录树仍在工作台里（空间浮层 M1a-2 接管） */
-const view = ref<'home' | 'workspace'>('home');
+const view = ref<'home' | 'workspace' | 'writing'>('home');
 
 /** 模块卡统计：按空间内目录归属数文件（树只到 3 层，口径=可见文件数，不声称"最近"） */
 const moduleStats = computed<Record<ModuleId, ModuleStat>>(() => {
@@ -395,7 +396,17 @@ function enterModule(id: string): void {
     status.value = `${def.name}模块在 M1b 上线；先在工作台里用空间与写作`;
     return;
   }
-  view.value = 'workspace';
+  view.value = id === 'writing' ? 'writing' : 'workspace';
+}
+
+/** 写作模式：AI 输入 → 复用既有 sendInstruction（等待模型/工具链，不改协议） */
+async function writingSend(text: string): Promise<void> {
+  await sendInstruction(text);
+}
+
+/** 写作模式：返回首页（编辑器实例不销毁，切回来内容还在） */
+function exitWriting(): void {
+  view.value = 'home';
 }
 
 /** 空间浏览浮层（M1a-2）：全屏、只读预览；要改再「用编辑器打开」 */
@@ -2016,7 +2027,7 @@ async function saveDoc(): Promise<void> {
         <span v-else-if="autosaveAt" class="autosave ok">已保存 {{ autosaveAt }}</span>
       </div>
       <div class="actions">
-        <button v-if="view === 'home'" class="ghost" data-action="view-workspace" @click="view = 'workspace'">
+        <button v-if="view !== 'workspace'" class="ghost" data-action="view-workspace" @click="view = 'workspace'">
           工作台
         </button>
         <button v-else class="ghost" data-action="view-home" @click="view = 'home'">首页</button>
@@ -2064,6 +2075,23 @@ async function saveDoc(): Promise<void> {
         :stats="moduleStats"
         @enter="enterModule"
         @open-space="openSpace"
+      />
+      <WritingMode
+        v-else-if="view === 'writing'"
+        :editor="editor"
+        :nodes="treeNodes"
+        :space-name="workspace?.name"
+        :doc-title="currentBundleName ?? undefined"
+        :saved-at="autosaveAt"
+        :autosave-error="autosaveError"
+        :busy="busy"
+        :proposal-count="proposal?.edits.length ?? 0"
+        :version-label="currentDraftVersion ? `v${currentDraftVersion}` : undefined"
+        @send="writingSend"
+        @save="saveDoc"
+        @new-doc="newArticle"
+        @open-file="openTreeFile"
+        @exit="exitWriting"
       />
       <template v-else>
       <aside class="sidebar">

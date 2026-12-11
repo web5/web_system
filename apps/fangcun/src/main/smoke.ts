@@ -405,6 +405,26 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     )) as { count: number; ids: string[] };
     record('首页 7 个模块卡', homeCards.count === 7, `模块=${homeCards.ids.join(',')}`);
 
+    // ①e2b M1b-1 写作模式三栏骨架：左目录 / 中编辑器 / 右刻度 / 底部 AI 输入
+    const writingUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-module-id=\"writing\"]')?.click();
+      await sleep(240);
+      const root = document.querySelector('[data-view=\"writing\"]');
+      const editor = document.querySelector('.wm-editor .ProseMirror');
+      const input = document.querySelector('[data-action=\"wm-input\"]');
+      const gutter = document.querySelector('[data-action=\"wm-gutter\"]');
+      const rows = document.querySelectorAll('[data-action=\"wm-row\"]').length;
+      document.querySelector('[data-action=\"view-workspace\"]')?.click();
+      await sleep(140);
+      return { root: Boolean(root), editor: Boolean(editor), input: Boolean(input), gutter: Boolean(gutter), rows, left: !document.querySelector('[data-view=\"writing\"]') };
+    })()`)) as { root: boolean; editor: boolean; input: boolean; gutter: boolean; rows: number; left: boolean };
+    record(
+      '写作模式：三栏骨架',
+      writingUi.root && writingUi.editor && writingUi.input && writingUi.gutter && writingUi.rows > 0 && writingUi.left,
+      `三栏=${writingUi.root} · 编辑器=${writingUi.editor} · 输入=${writingUi.input} · 刻度=${writingUi.gutter} · 目录行=${writingUi.rows}`,
+    );
+
     // ①e3 M1a-2 空间浏览浮层：打开 → 目录树有行 → 关闭（Esc 由组件监听，这里点 ✕）
     const spaceUi = (await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
