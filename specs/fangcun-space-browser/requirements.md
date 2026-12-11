@@ -1,6 +1,6 @@
 # 需求 spec · fangcun-space-browser
 
-> 状态：已评审确认 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11
 > 关联代码：`apps/fangcun/src/renderer/src/views/SpaceBrowser.vue`（新）· `src/main/ipc/space*.ts`（新）· 复用 `src/main/indexer/scan.ts`、`workspace:tree`、`doc:openPath`
 > 下游文档：[`design.md`](./design.md) · 产品方案 `…/19-主界面重构-产品方案.md` §5
 
@@ -95,3 +95,4 @@
 
 - 2026-12-11 建立 spec（19 号 §5「空间是动作不是栏位」）。
 - 2026-12-11 用户确认（「spec 可以」）→ 状态改为已评审确认。
+- 2026-12-11 M1a-2 首片落地：`views/SpaceBrowser.vue`（浮层 + 目录树 + 只读预览 + 名称搜索 + 只读锁/授权入口占位 + ⌘⇧O）；冒烟 49/49；授权三级在 M1c、编辑器内改稿在 M1b。

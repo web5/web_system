@@ -27,6 +27,7 @@ import {
 } from '@fangcun/core';
 import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
 import HomeModules from './views/HomeModules.vue';
+import SpaceBrowser from './views/SpaceBrowser.vue';
 import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
 
 interface ChatMessage {
@@ -397,10 +398,23 @@ function enterModule(id: string): void {
   view.value = 'workspace';
 }
 
-/** 空间浏览：M1a-2 换成全屏浮层；在此之前先进工作台（目录树在那儿） */
+/** 空间浏览浮层（M1a-2）：全屏、只读预览；要改再「用编辑器打开」 */
+const spaceOpen = ref(false);
+
 function openSpace(): void {
+  spaceOpen.value = true;
+}
+
+/** 从空间浏览进编辑器：关浮层、切工作台、走既有 openTreeFile（含 04-article 的 bundle 分支） */
+async function openFromSpace(filePath: string): Promise<void> {
+  spaceOpen.value = false;
   view.value = 'workspace';
-  status.value = '空间浏览浮层在 M1a-2 上线；当前用左栏目录树';
+  await openTreeFile(filePath);
+}
+
+/** 修改授权：授权模型（三级×三范围×三时长）在 M1c，这里先如实说明，不假装已开 */
+function grantSpaceFile(filePath: string): void {
+  status.value = `修改授权在 M1c 上线：${filePath.split('/').pop() ?? ''}（当前只读预览）`;
 }
 /** 最近一次应用的路径（用于撤销） */
 const lastAppliedPath = ref<string | null>(null);
@@ -1233,6 +1247,9 @@ function handleEvent(ev: AiEvent): void {
   }
 }
 
+/** 全局快捷键处理器（⌘⇧O）；onBeforeUnmount 里移除，防重复注册 */
+let hotkeyHandler: ((e: KeyboardEvent) => void) | null = null;
+
 onMounted(async () => {
   editor.value = new Editor({
     extensions: [
@@ -1258,6 +1275,14 @@ onMounted(async () => {
     selectionText.value = from === to ? '' : ed.state.doc.textBetween(from, to, ' ').trim();
   });
   startRecoveryLoop();
+  // M1a-2 空间浏览：⌘⇧O 随时打开（写作时不打断编辑器，浮层 v-if 覆盖）
+  hotkeyHandler = (e: KeyboardEvent): void => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'o' || e.key === 'O')) {
+      e.preventDefault();
+      spaceOpen.value = !spaceOpen.value;
+    }
+  };
+  window.addEventListener('keydown', hotkeyHandler);
 
   // 订阅主进程推送的事件；返回取消函数，卸载时调用（防重复订阅）
   unsub = window.desktopAPI.ai.onEvent(handleEvent);
@@ -1286,6 +1311,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  if (hotkeyHandler) window.removeEventListener('keydown', hotkeyHandler);
   unsub?.();
   if (recoveryTimer) clearInterval(recoveryTimer);
   recoveryTimer = null;
@@ -2014,6 +2040,7 @@ async function saveDoc(): Promise<void> {
         <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
           记忆 {{ memoryPendingCount }}
         </button>
+        <button class="ghost" data-action="space-open" @click="openSpace">空间</button>
         <button class="ghost" data-action="products" @click="productsOpen = !productsOpen">
           产物 {{ bundles.length }}
         </button>
@@ -2385,6 +2412,16 @@ async function saveDoc(): Promise<void> {
         </section>
       </div>
     </div>
+
+    <SpaceBrowser
+      v-if="spaceOpen"
+      :nodes="treeNodes"
+      :space-root="workspace?.spaceRoot"
+      :space-name="workspace?.name"
+      @close="spaceOpen = false"
+      @open="openFromSpace"
+      @grant="grantSpaceFile"
+    />
 
     <div v-if="productsOpen" class="drawer-overlay" @click.self="productsOpen = false">
       <aside class="products-drawer" role="dialog" aria-label="产物">

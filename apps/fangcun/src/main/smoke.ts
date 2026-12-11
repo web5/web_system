@@ -404,6 +404,23 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
          return { count: els.length, ids: els.map((e) => e.getAttribute('data-module-id') || '') }; })()`,
     )) as { count: number; ids: string[] };
     record('首页 7 个模块卡', homeCards.count === 7, `模块=${homeCards.ids.join(',')}`);
+
+    // ①e3 M1a-2 空间浏览浮层：打开 → 目录树有行 → 关闭（Esc 由组件监听，这里点 ✕）
+    const spaceUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-action="space-open"]')?.click();
+      await sleep(260);
+      const panel = document.querySelector('.space-browser');
+      const rows = document.querySelectorAll('[data-action="space-row"]').length;
+      document.querySelector('[data-action="space-close"]')?.click();
+      await sleep(160);
+      return { opened: Boolean(panel), rows, closed: !document.querySelector('.space-browser') };
+    })()`)) as { opened: boolean; rows: number; closed: boolean };
+    record(
+      '空间浏览：打开 / 目录树 / 关闭',
+      spaceUi.opened && spaceUi.rows > 0 && spaceUi.closed,
+      `打开=${spaceUi.opened} · 行=${spaceUi.rows} · 关闭=${spaceUi.closed}`,
+    );
     await win.webContents.executeJavaScript(
       "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
     );
