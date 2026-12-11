@@ -281,6 +281,17 @@ async function indexOneFile(
   return { status: chunks.length === 0 ? 'empty' : 'indexed', chunks: chunks.length, reused: false };
 }
 
+/** 单文件索引：不扫目录、不清理其它文件；用于用户明确「索引这个文件」 */
+export async function indexSingleFile(
+  db: DatabaseSync,
+  filePath: string,
+): Promise<IndexOneResult> {
+  const st = await stat(filePath);
+  const ext = path.extname(filePath).slice(1).toLowerCase();
+  const workspaceId = upsertWorkspace(db, path.dirname(filePath));
+  return indexOneFile(db, workspaceId, { path: filePath, size: st.size, mtime: st.mtimeMs, ext }, MAX_FILE_BYTES);
+}
+
 export async function scanAndIndex(opts: ScanOptions): Promise<ScanResult> {
   const started = Date.now();
   const { db, root } = opts;

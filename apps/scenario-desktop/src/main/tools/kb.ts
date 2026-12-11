@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { nowIso, type ToolContext, type ToolResult, type ToolSpec } from '@scenario/core';
 import { indexPath, loadConfig } from '../config';
 import { indexStats, openIndexDb } from '../indexer/db';
-import { scanAndIndex } from '../indexer/scan';
+import { indexSingleFile, scanAndIndex } from '../indexer/scan';
 import { searchIndex } from '../indexer/search';
 import { isInsideRoots, isSensitivePath, normalizePath } from '../safety/paths';
 
@@ -39,7 +39,32 @@ async function runKbIndex(input: unknown, ctx: ToolContext): Promise<ToolResult>
   }
   try {
     const st = await stat(root);
-    if (!st.isDirectory()) return { ok: false, as_of: asOf, error: `不是目录：${root}` };
+    if (st.isFile()) {
+      const db = openIndexDb();
+      try {
+        const one = await indexSingleFile(db, root);
+        return {
+          ok: true,
+          as_of: asOf,
+          data: {
+            summary: one.reused
+              ? '文件内容未变化，索引已是最新'
+              : `已索引 1 个文件（${one.chunks} 块）`,
+            mode: 'file',
+            root,
+            indexed: one.reused ? 0 : 1,
+            chunks: one.chunks,
+            reused: one.reused,
+            stats: indexStats(db),
+          },
+        };
+      } finally {
+        db.close();
+      }
+    }
+    if (!st.isDirectory()) {
+      return { ok: false, as_of: asOf, error: `既不是文件也不是目录：${root}` };
+    }
   } catch {
     return { ok: false, as_of: asOf, error: `目录不存在：${root}` };
   }
@@ -48,7 +73,16 @@ async function runKbIndex(input: unknown, ctx: ToolContext): Promise<ToolResult>
   const db = openIndexDb();
   try {
     const result = await scanAndIndex({ db, root, maxFiles });
-    return { ok: true, as_of: result.asOf, data: { ...result, stats: indexStats(db), dbPath: indexPath() } };
+    return {
+      ok: true,
+      as_of: result.asOf,
+      data: {
+        summary: `扫描 ${result.scanned}，入库 ${result.indexed}，跳过 ${result.skipped}，不支持 ${result.unsupported}`,
+        ...result,
+        stats: indexStats(db),
+        dbPath: indexPath(),
+      },
+    };
   } finally {
     db.close();
   }
@@ -59,7 +93,11 @@ async function runKbSearch(input: unknown): Promise<ToolResult> {
   const query = typeof raw['query'] === 'string' ? raw['query'].trim() : '';
   if (query.length === 0) return { ok: false, as_of: nowIso(), error: 'query 必须是非空字符串' };
   const limit = typeof raw['limit'] === 'number' && raw['limit'] > 0 ? Math.floor(raw['limit']) : 10;
-  const root = typeof raw['root'] === 'string' && raw['root'].trim().length > 0 ? raw['root'].trim() : undefined;
+  // 🔴 必须展开 ~ 并归一化：searchIndex 内部用 path.resolve，传 ~/Downloads 会被解析成 <cwd>/~/Downloads
+  const root =
+    typeof raw['root'] === 'string' && raw['root'].trim().length > 0
+      ? normalizePath(raw['root'].trim())
+      : undefined;
 
   const res = searchIndex({ query, limit, ...(root ? { root } : {}) });
   return { ok: true, as_of: res.asOf, data: res };
@@ -79,7 +117,7 @@ export const kbIndexTool: ToolSpec = {
   name: 'kb.index',
   title: '建/更新本地索引',
   description:
-    '扫描一个本地目录（只读文件、只写应用私有索引库），把文本文件切块进 FTS5 索引。敏感目录与依赖/缓存目录自动排除；docx/pdf/xlsx 本版只记元数据。重复调用只处理内容变化的文件。',
+    '扫描一个本地目录（只读文件、只写应用私有索引库），把文本文件切块进 FTS5 索引。path 必须是目录；单文件请用 file.read。敏感目录与依赖/缓存目录自动排除；docx/pdf/xlsx 本版只记元数据。重复调用只处理内容变化的文件。',
   risk: 'medium',
   inputSchema: {
     type: 'object',
@@ -96,7 +134,7 @@ export const kbSearchTool: ToolSpec = {
   name: 'kb.search',
   title: '检索本地索引',
   description:
-    '在已建索引的本地目录里做 BM25 全文检索（中文按二元组切词）。每条结果带片段、引用坐标（路径#行号区间）和「为什么命中」。',
+    '在已建索引的本地目录里做 BM25 全文检索（中文按二元组切词）。root 可写 ~/Downloads 或绝对路径（会展开）。每条结果带片段、引用坐标（路径#行号区间）和「为什么命中」。',
   risk: 'low',
   inputSchema: {
     type: 'object',

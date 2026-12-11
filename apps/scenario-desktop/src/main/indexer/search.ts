@@ -212,7 +212,7 @@ export function searchIndex(opts: SearchOptions): SearchResponse {
       asOf,
       ...(note ? { note } : {}),
       ...(hits.length === 0 && plan.match.length > 0
-        ? { note: note ?? '索引里没有命中；确认目标目录已建索引（kb.index）或换个关键词' }
+        ? { note: note ?? '索引里没有命中；若目录已索引，可能是文件里没有这个词（换个关键词或确认内容）' }
         : {}),
     };
   } finally {
