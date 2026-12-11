@@ -121,3 +121,38 @@ export interface PendingApprovalInfo {
   risk: RiskLevel
   createdAt: string
 }
+
+/** 聪明度快照（主进程 ScoreSnapshot 的视图投影；渲染层只读） */
+export interface SmartnessDimView {
+  score: number | null;
+  baseline: number | null;
+  delta: number | null;
+  contribution: number | null;
+  label: string;
+  used: Array<{ id: string; score: number }>;
+  skipped: string[];
+}
+
+export interface SmartnessView {
+  date: string;
+  scoreModel: string;
+  score: number | null;
+  scope: string;
+  dims: Record<string, SmartnessDimView>;
+  samples: Record<string, number>;
+  drivers: Array<{ at: string; kind: string; detail: string }>;
+  caveats: string[];
+  createdAt: string;
+}
+
+/** 修改授权（M1c）：三级 × 三范围 × 三时长 */
+export interface GrantView {
+  id: string;
+  scope: 'file' | 'dir' | 'space';
+  path: string;
+  level: 'edit' | 'ai-write';
+  expiresAt: string | null;
+  duration: 'session' | 'today' | 'always';
+  createdAt: string;
+  source: string;
+}

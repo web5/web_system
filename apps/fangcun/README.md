@@ -75,15 +75,15 @@ packages/collab-core/           # 协作内核（原样迁入，含 4 组契约�
 cd ~/workspace/web_system-fangcun
 pnpm install                              # 首次（本 worktree 未复用主仓 node_modules）
 node apps/fangcun/node_modules/electron/install.js   # 🔴 仓库 .npmrc 有 ignore-dep-scripts=true，electron 二进制需手动装
-pnpm --filter scenario-desktop dev        # 起窗
+pnpm --filter fangcun dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（47 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（62 项）
+SCENARIO_SMOKE=1 pnpm --filter fangcun dev            # 离线冒烟（57 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter fangcun dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（62 项）
 bash apps/fangcun/scripts/dev-with-llm.sh --smoke     # + 真模型（69 项，TokenHub）
 bash apps/fangcun/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
-SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
+SCENARIO_SANDBOX=1 pnpm --filter fangcun dev # sandbox:true 实测（07 §3.2）
 pnpm --filter scenario-desktop package:mac     # macOS 出包：dist/Fangcun.app + .dmg（零新依赖）
 ```
 

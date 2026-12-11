@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { chunkText, profileForExt, tokensForIndex } from '@fangcun/core';
+import { extractDocument, isExtractable } from './extract';
 import {
   extOf,
   isExcludedDirName,
@@ -83,14 +84,14 @@ function sha256Of(buf: Buffer, size: number): string {
   return h.digest('hex');
 }
 
-interface FileCandidate {
+export interface FileCandidate {
   path: string;
   size: number;
   mtime: number;
   ext: string;
 }
 
-async function walkFiles(
+export async function walkFiles(
   root: string,
   opts: { maxFiles: number; signal?: AbortSignal; onProgress?: ScanOptions['onProgress'] },
 ): Promise<{ files: FileCandidate[]; truncated: boolean }> {
@@ -161,7 +162,9 @@ async function indexOneFile(
 ): Promise<IndexOneResult> {
   const asOf = new Date().toISOString();
 
-  if (PENDING_EXTENSIONS.has(file.ext)) {
+  const pending = PENDING_EXTENSIONS.has(file.ext);
+  const extractable = isExtractable(file.ext);
+  if (pending && !extractable) {
     upsertFile(db, {
       workspaceId,
       path: file.path,
@@ -170,6 +173,7 @@ async function indexOneFile(
       ext: file.ext,
       sha256: `pending:${file.size}:${file.mtime}`,
       textStatus: 'unsupported',
+      detail: `${file.ext} 暂不抽正文（M1 支持 docx/xlsx/pdf）`,
       indexedAt: asOf,
     });
     return { status: 'unsupported', chunks: 0, reused: false };
@@ -206,7 +210,7 @@ async function indexOneFile(
     return { status: 'error', chunks: 0, reused: false };
   }
 
-  if (buf.subarray(0, 8192).includes(0)) {
+  if (!extractable && buf.subarray(0, 8192).includes(0)) {
     upsertFile(db, {
       workspaceId,
       path: file.path,
@@ -224,6 +228,76 @@ async function indexOneFile(
   const existing = findFile(db, file.path);
   if (existing && existing.sha256 === sha && existing.text_status === 'indexed') {
     return { status: 'indexed', chunks: 0, reused: true };
+  }
+
+  // docx / xlsx：抽正文（抽不出写原因，绝不入空块 —— spec FR-13 / B5）
+  if (extractable) {
+    try {
+      const outcome = extractDocument(file.ext, buf);
+      const officeChunks: Array<{
+        kind: string;
+        ordinal: number;
+        headingPath: string;
+        lineStart: number;
+        lineEnd: number;
+        charStart: number;
+        charEnd: number;
+        text: string;
+        page?: number | null;
+        tokens: string;
+      }> = [];
+      for (const seg of outcome.segments) {
+        const parts = chunkText(seg.text, { profile: seg.profile });
+        for (const c of parts) {
+          const heading = seg.headingPath.length > 0 ? seg.headingPath : c.headingPath;
+          officeChunks.push({
+            kind: seg.kind,
+            ordinal: officeChunks.length,
+            headingPath: heading,
+            lineStart: c.lineStart,
+            lineEnd: c.lineEnd,
+            charStart: c.charStart,
+            charEnd: c.charEnd,
+            text: c.text,
+            page: seg.page ?? null,
+            tokens: tokensForIndex(`${heading} ${heading} ${c.text}`),
+          });
+        }
+      }
+      withTransaction(db, () => {
+        const id = upsertFile(db, {
+          workspaceId,
+          path: file.path,
+          size: file.size,
+          mtime: file.mtime,
+          ext: file.ext,
+          sha256: sha,
+          textStatus: officeChunks.length === 0 ? 'empty' : 'indexed',
+          detail: outcome.note,
+          indexedAt: asOf,
+        });
+        deleteFileChunks(db, id);
+        if (officeChunks.length > 0) insertChunks(db, id, officeChunks);
+      });
+      return {
+        status: officeChunks.length === 0 ? 'empty' : 'indexed',
+        chunks: officeChunks.length,
+        reused: false,
+      };
+    } catch (err) {
+      upsertFile(db, {
+        workspaceId,
+        path: file.path,
+        size: file.size,
+        mtime: file.mtime,
+        ext: file.ext,
+        sha256: sha,
+        textStatus: 'unsupported',
+        detail: (err as Error).message,
+        indexedAt: asOf,
+      });
+      return { status: 'unsupported', chunks: 0, reused: false };
+    }
   }
 
   let text: string;

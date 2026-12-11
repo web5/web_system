@@ -1,6 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isInsideRoots, isSensitivePath, normalizePath } from './paths';
+import { grants, type GrantLevel } from './grants';
 
 /**
  * F5 · 写路径白名单（07 §4 验收判据：越界写返回 `path_denied`，对应 AC V-3）。
@@ -20,6 +21,8 @@ export type WriteDenyCode = 'path_denied' | 'sensitive_path';
 export interface WriteAllowed {
   ok: true;
   path: string;
+  /** 放行来源：白名单 or 显式授权（审计与 UI 要区分） */
+  authorizedBy?: 'write_roots' | 'grant';
 }
 
 export interface WriteDenied {
@@ -56,7 +59,18 @@ async function realpathOrSelf(p: string): Promise<string> {
   }
 }
 
-export async function assertWritablePath(rawPath: string, roots: string[]): Promise<WriteDecision> {
+export interface WriteGuardOptions {
+  /** 需要的授权级别（用户保存 = edit；AI 应用改动 = ai-write） */
+  level?: GrantLevel;
+  /** 默认允许的空间/白名单根（用于 grants 的默认规则） */
+  spaceRoots?: string[];
+}
+
+export async function assertWritablePath(
+  rawPath: string,
+  roots: string[],
+  options: WriteGuardOptions = {},
+): Promise<WriteDecision> {
   const abs = normalizePath(rawPath);
 
   if (isSensitivePath(abs)) {
@@ -70,6 +84,21 @@ export async function assertWritablePath(rawPath: string, roots: string[]): Prom
 
   const literalRoots = roots.map((r) => normalizePath(r));
   if (!isInsideRoots(abs, literalRoots)) {
+    // 显式授权（M1c）：路径不在白名单内时，看有没有覆盖它的、级别够的 grant。
+    // 仍然要过 realpath 校验 —— 授权到目录时，软链逃逸不能顺着授权溜出去。
+    const level = options.level ?? 'edit';
+    const decision = grants().check({
+      path: abs,
+      level,
+      allowedRoots: [...literalRoots, ...(options.spaceRoots ?? [])],
+    });
+    if (decision.ok && decision.grant) {
+      const realGrant = await realpathOrSelf(decision.grant.path);
+      const realCandidate = await realpathOfTarget(abs);
+      if (realCandidate === realGrant || realCandidate.startsWith(`${realGrant}${path.sep}`)) {
+        return { ok: true, path: abs, authorizedBy: 'grant' };
+      }
+    }
     return {
       ok: false,
       code: 'path_denied',

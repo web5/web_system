@@ -22,6 +22,12 @@ import type {
 } from '../shared/types';
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
+import { openIndexDb } from './indexer/db';
+import { startIndexWatcher, type IndexWatcher } from './indexer/watcher';
+import { startEvalScheduler, type EvalScheduler } from './indexer/eval/scheduler';
+import { loadOrBuildSnapshot } from './score/snapshot';
+import { grants } from './safety/grants';
+import type { DatabaseSync } from 'node:sqlite';
 import { appDir, artifactsDir, configPath, loadConfig, migrateLegacyAppDir, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
 import {
@@ -43,6 +49,9 @@ import {
   memoryIdSchema,
   draftListSchema,
   draftNewSchema,
+  grantCheckSchema,
+  grantRevokeSchema,
+  grantSaveSchema,
   recoverPathSchema,
   recoverWriteSchema,
   settingsSaveSchema,
@@ -168,7 +177,10 @@ handle('doc:save', docSaveSchema, async (payload, event) => {
   let authorizedBy = 'write_roots';
   if (payload.path) {
     // F5：脚本/模型给的路径没有"用户点过"这层授权，必须落在 writeRoots 内
-    const decision = await assertWritablePath(payload.path, cfg.writeRoots);
+    const decision = await assertWritablePath(payload.path, cfg.writeRoots, {
+      level: 'edit',
+      ...(cfg.workspaceRoot ? { spaceRoots: [cfg.workspaceRoot] } : {}),
+    });
     if (!decision.ok) {
       await appendAudit({ actor: 'system', action: 'write.denied', detail: `${decision.code} ${decision.path}` });
       return { ok: false, code: decision.code, error: decision.error, as_of: asOf };
@@ -464,6 +476,49 @@ handleVoid('pack:list', (): PackSummary[] => {
   }));
 });
 
+// ── IPC：修改授权（M1c：三级 × 三范围 × 三时长；主进程唯一真源）──
+handle('grant:check', grantCheckSchema, (payload) => {
+  const cfg = loadConfig();
+  const decision = grants().check({
+    path: payload.path,
+    level: payload.level,
+    allowedRoots: [...cfg.writeRoots, ...(cfg.workspaceRoot ? [cfg.workspaceRoot] : [])],
+  });
+  return { ok: true, allowed: decision.ok, grant: decision.grant, reason: decision.reason };
+});
+
+handle('grant:save', grantSaveSchema, async (payload) => {
+  const grant = grants().grant({ ...payload, source: 'ui' });
+  await appendAudit({
+    actor: 'human',
+    action: 'grant.save',
+    detail: `${grant.scope}/${grant.level}/${grant.duration} ${grant.path}`,
+  });
+  return { ok: true, grant };
+});
+
+handle('grant:revoke', grantRevokeSchema, async (payload) => {
+  const removed = grants().revoke(payload.id);
+  await appendAudit({ actor: 'human', action: 'grant.revoke', detail: `${payload.id} removed=${removed}` });
+  return { ok: removed };
+});
+
+handleVoid('grant:list', () => ({ ok: true, grants: grants().list() }));
+
+handleVoid('score:today', () => {
+  // 每日首次访问触发一次（同日幂等）；失败返回 null，首页显示「基线积累中」而不是报错
+  try {
+    const db = openIndexDb();
+    try {
+      return { ok: true, snapshot: loadOrBuildSnapshot(db) };
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
 handleVoid('pack:current', () => {
   const cfg = loadConfig();
   const pack = getBuiltinPack(cfg.packId);
@@ -569,6 +624,8 @@ handle('artifact:apply', artifactApplySchema, async (payload) => {
     path: payload.path,
     edits: payload.edits,
     roots: cfg.allowedRoots,
+    level: 'ai-write',
+    ...(cfg.workspaceRoot ? { spaceRoots: [cfg.workspaceRoot] } : {}),
   });
   if (res.ok) {
     await appendAudit({
@@ -827,7 +884,46 @@ on('win:toggle-devtools', () => {
 });
 
 // 生命周期双钩子：退出/关窗回收 SSE，不残留连接
-app.on('before-quit', () => abortAgent());
+/** 增量索引（M1）：watcher 与它独占的库连接；退出时一起收 */
+let indexWatcher: IndexWatcher | null = null;
+let indexDb: DatabaseSync | null = null;
+/** 评测调度：只跑免费判分（出题/Index Lift 必须显式触发） */
+let evalScheduler: EvalScheduler | null = null;
+
+function startIndexing(): void {
+  try {
+    const cfg = loadConfig();
+    if (!cfg.indexWatch || cfg.indexRoots.length === 0) return;
+    indexDb = openIndexDb();
+    indexWatcher = startIndexWatcher({
+      db: indexDb,
+      roots: cfg.indexRoots,
+      reconcileMs: cfg.indexReconcileMinutes * 60_000,
+    });
+    if (indexDb) {
+      evalScheduler = startEvalScheduler({ db: indexDb });
+    }
+  } catch {
+    // 索引是增强能力：起不来不阻断起窗，用户仍可手动 /index
+    indexWatcher = null;
+    indexDb?.close();
+    indexDb = null;
+  }
+}
+
+app.on('before-quit', () => {
+  abortAgent();
+  try {
+    indexWatcher?.stop();
+    evalScheduler?.stop();
+    indexDb?.close();
+  } catch {
+    /* 退出路径不抛 */
+  }
+  indexWatcher = null;
+  evalScheduler = null;
+  indexDb = null;
+});
 app.on('window-all-closed', () => {
   abortAgent();
   if (process.platform !== 'darwin') app.quit();
@@ -856,6 +952,8 @@ void app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false);
 
   createWindow();
+  // 增量索引后台启动：不阻塞首屏；失败只影响自动更新，不影响手动 /index
+  setTimeout(() => startIndexing(), 1500);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

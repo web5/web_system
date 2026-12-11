@@ -43,3 +43,18 @@ handle('doc:openPath', { path })                        // allowedRoots 内只�
 | 文件树读到大目录 | 限 3 层/500 项 |
 | 点文件路径越界 | `doc:openPath` 校验 allowedRoots |
 | 登录态误导 | 明确「未登录」+ 登录按钮禁用/待接入 |
+
+## 7. M1a 布局变更（2026-12-11，取代 §1）
+
+§1 的「左栏文件树 + 顶部 12 按钮」作废，改为：
+
+```
+┌ topbar：方寸 | 面包屑 | ⌘K | 空间 | 聪明度 77 | 登录/头像 | 产物 | 设置 ┐
+│ 首页 /m/<id>：模块工作台（7 卡 + 聪明度卡位）                        │
+│ 写作 /w/<bundle>：空间目录 240 | 编辑器 + 底部 AI 输入 | 改动刻度 56 │
+└ 浮层：空间浏览 · 产物 · 设置 · 记忆（v-show，不卸载编辑器）          ┘
+```
+
+拆分约束：`App.vue` 只做路由与状态装配，视图进 `views/`、通用件进 `components/`，单文件 ≤600 行；
+`smoke.ts` 的 `data-action` 选择器同批更新。
+详见 `fangcun-space-browser` / `fangcun-home-modules` / `fangcun-writing-mode`。

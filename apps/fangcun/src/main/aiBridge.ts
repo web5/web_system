@@ -18,6 +18,11 @@ import { runTool, waitForApproval } from './tools';
 import { buildModelTools, compactToolResult, modelToolPromptNote } from './tools/openAiTools';
 import { appendMessage, createConversation, getConversation, linkConversation, type StoredCard } from './conversations';
 import { activeMemoriesForInjection } from './memory';
+import { openIndexDb } from './indexer/db';
+import { buildSpatialMap } from './indexer/map';
+import { buildPrefetch } from './indexer/prefetch';
+import { citationNote, verifyCitations } from './indexer/citations';
+import { recordIndexEvent, type IndexEventType } from './indexer/events';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -46,6 +51,35 @@ const MAX_TOOL_ROUNDS = 10;
 
 /** 改稿意图：有打开文稿时，强制模型第一轮调用 artifact_propose（否则它常只解释不动手） */
 const EDIT_INTENT = /改|修改|调整|删除|删掉|去掉|替换|润色|精简|扩写|改写|格式|空行|间距|间隙|排版|缩短|压缩|加长|续写/;
+
+/** 埋点（失败静默）：观测不该打断对话 */
+function recordEventSafe(type: IndexEventType, payload: Record<string, unknown>): void {
+  try {
+    const db = openIndexDb();
+    try {
+      recordIndexEvent(db, { type, payload });
+    } finally {
+      db.close();
+    }
+  } catch {
+    // 忽略
+  }
+}
+
+/** L0 空间地图（≤400 字）：每轮注入，让模型知道「用户空间里有什么」 */
+function spatialMapNote(): string {
+  try {
+    const db = openIndexDb();
+    try {
+      return buildSpatialMap(db).text;
+    } finally {
+      db.close();
+    }
+  } catch {
+    // 索引库坏了不能挡住对话：地图缺失时按「没有空间」处理
+    return '';
+  }
+}
 
 const DEFAULT_SYSTEM = [
   '你是「方寸」的投研写作助手。',
@@ -101,6 +135,8 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
     const pack = getBuiltinPack(cfg.packId);
     const systemBase = (pack?.systemPrompt ?? '').trim() || DEFAULT_SYSTEM;
     const toolNote = [
+      spatialMapNote(),
+      '【空间优先】凡涉及「我的/上次/那份/我写的」先 kb_search；索引只能证明「你说过/写过」，行情口径仍走 data.*；引用带 path#Lx-Ly。',
       modelToolPromptNote(),
       req.docPath
         ? '当前文稿全文已在「产物区」上下文里，改稿/改格式直接用 artifact_propose，不要重复 file.read 当前文稿。'
@@ -153,15 +189,47 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
         },
       });
     }
+    // 空间指代预取（FR-7/8）：命中指代词才搜一次，结果标「未使用可忽略」放在最后一条 user 之前
+    const prefetch = (() => {
+      try {
+        const db = openIndexDb();
+        try {
+          return buildPrefetch(req.instruction, db);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    })();
+    if (prefetch) {
+      send({ type: 'info', kind: 'prefetch', data: { note: `已预取 ${prefetch.hits.length} 条可能相关的资料（未使用可忽略）` } });
+      recordEventSafe('prefetch', { hits: prefetch.hits.length, query: req.instruction.slice(0, 60) });
+    }
+    const chatMessages = buildChatMessages({ system, history, user: composed.prompt });
+    if (prefetch) {
+      // 插在最后一条 user 之前：近因位置，别塞进 system 尾部（那里最容易被长上下文淹没）
+      chatMessages.splice(Math.max(0, chatMessages.length - 1), 0, { role: 'system', content: prefetch.note });
+    }
     const payload: ModelPayload = {
-      messages: buildChatMessages({ system, history, user: composed.prompt }),
-      gatewayInput: composeGatewayInput({ system, history, user: composed.prompt }),
+      messages: chatMessages,
+      gatewayInput: prefetch
+        ? `${composeGatewayInput({ system, history, user: composed.prompt })}\n\n${prefetch.note}`
+        : composeGatewayInput({ system, history, user: composed.prompt }),
       ...(req.docPath ? { docPath: req.docPath } : {}),
       ...(req.selection ? { selection: req.selection } : {}),
       forceArtifact: Boolean(req.docPath) && EDIT_INTENT.test(req.instruction),
     };
     const turnCards: StoredCard[] = [];
-    const answer = await runModelPrompt(send, payload, abort, turnCards);
+    const turnStarted = Date.now();
+    let answer = '';
+    try {
+      answer = await runModelPrompt(send, payload, abort, turnCards);
+      recordEventSafe('turn', { ok: true, ms: Date.now() - turnStarted });
+    } catch (err) {
+      recordEventSafe('turn', { ok: false, ms: Date.now() - turnStarted });
+      throw err;
+    }
     if (answer.trim().length > 0 || turnCards.length > 0) {
       await appendMessage(conversation.id, {
         role: 'assistant',
@@ -405,6 +473,34 @@ async function runModelPrompt(
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
+/** 引用校验：回答里出现 path#Lx-Ly 就回查索引；查不到只提示「待核」，不删引用（A-6） */
+function emitCitationCheck(send: (e: AiEvent) => void, answer: string): void {
+  if (!answer.includes('#L')) return;
+  try {
+    const db = openIndexDb();
+    try {
+      const res = verifyCitations(answer, db);
+      const note = citationNote(res);
+      if (note.length > 0) {
+        send({ type: 'info', kind: 'citation-check', data: { note, total: res.total, unverified: res.issues.length } });
+      }
+      try {
+        recordIndexEvent(db, {
+          type: 'citation_check',
+          payload: { total: res.total, unverified: res.issues.length },
+        });
+        for (const ref of res.ok.slice(0, 10)) recordIndexEvent(db, { type: 'hit_used', payload: { path: ref.path } });
+      } catch {
+        // 埋点失败不影响回合
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    // 校验失败不打断回合
+  }
+}
+
 /** OpenAI 兼容通道：流式 + tool_calls 循环（最多 10 轮工具，第 11 次只作答） */
 interface ToolCallAcc {
   id: string;
@@ -515,6 +611,7 @@ async function runOpenAiPrompt(
           data: { note: `已达 ${MAX_TOOL_ROUNDS} 轮工具上限，基于已有结果作答；要改稿请直接说改哪一段` },
         });
       }
+      emitCitationCheck(send, answer);
       // 🔴 回合收口必须发 done：否则渲染层 busy 永远停在「生成中…」
       send({ type: 'done' });
       return answer;
@@ -657,7 +754,9 @@ async function runOpenAiPrompt(
         ...(result.error !== undefined ? { error: result.error } : {}),
         as_of: result.as_of,
       });
-      const compacted = compactToolResult(result, meta.name === 'file.read' ? 20000 : 2000);
+      // 回灌上限分级：kb.* 的候选带 locator，2000 字会被硬切（实测模型只看到半截 JSON）
+      const cap = meta.name.startsWith('kb.') ? 6000 : meta.name === 'file.read' ? 20000 : 2000;
+      const compacted = compactToolResult(result, cap);
       cards.push({
         kind: 'tool',
         name: meta.name,

@@ -2,6 +2,14 @@ import { stat } from 'node:fs/promises';
 import { nowIso, type ToolContext, type ToolResult, type ToolSpec } from '@fangcun/core';
 import { indexPath, loadConfig } from '../config';
 import { indexStats, openIndexDb } from '../indexer/db';
+import { buildSpatialMap } from '../indexer/map';
+import { recordIndexEvent } from '../indexer/events';
+import { getChunkContext } from '../indexer/chunkContext';
+import { buildEvalSetOnce, scoreOnce } from '../indexer/eval/run';
+import { liftSummary, runAblation } from '../indexer/eval/ablation';
+import { appendLift, loadEvalSet } from '../indexer/eval/store';
+import { createEvalAsk } from '../indexer/eval/model';
+import type { SearchIntent } from '../indexer/search';
 import { indexSingleFile, scanAndIndex } from '../indexer/scan';
 import { searchIndex } from '../indexer/search';
 import { isInsideRoots, isSensitivePath, normalizePath } from '../safety/paths';
@@ -99,8 +107,39 @@ async function runKbSearch(input: unknown): Promise<ToolResult> {
       ? normalizePath(raw['root'].trim())
       : undefined;
 
-  const res = searchIndex({ query, limit, ...(root ? { root } : {}) });
-  return { ok: true, as_of: res.asOf, data: res };
+  const intentRaw = typeof raw['intent'] === 'string' ? raw['intent'] : '';
+  const intent: SearchIntent =
+    intentRaw === 'find_doc' || intentRaw === 'find_compare' || intentRaw === 'find_prior' ? intentRaw : 'find_fact';
+  const types = Array.isArray(raw['types'])
+    ? (raw['types'] as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+    : undefined;
+  const since = typeof raw['since'] === 'string' && raw['since'].trim().length > 0 ? raw['since'].trim() : undefined;
+  const until = typeof raw['until'] === 'string' && raw['until'].trim().length > 0 ? raw['until'].trim() : undefined;
+
+  const res = searchIndex({
+    query,
+    limit,
+    intent,
+    ...(root ? { root } : {}),
+    ...(types ? { types } : {}),
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
+  });
+  // 埋点：判分/聪明度要用「检索了多少次、裁决如何、耗时多少」
+  try {
+    const evDb = openIndexDb();
+    try {
+      recordIndexEvent(evDb, {
+        type: 'search',
+        payload: { intent, hits: res.hits.length, verdict: res.verdict, coverage: res.coverage, tookMs: res.tookMs },
+      });
+    } finally {
+      evDb.close();
+    }
+  } catch {
+    // 埋点失败不影响检索
+  }
+  return { ok: true, as_of: res.asOf, data: { summary: `${res.verdict} · ${res.hits.length} 条命中`, ...res } };
 }
 
 async function runKbStats(): Promise<ToolResult> {
@@ -140,12 +179,187 @@ export const kbSearchTool: ToolSpec = {
     type: 'object',
     properties: {
       query: { type: 'string', description: '检索词/问题片段，中文可用 2 字词' },
+      intent: {
+        type: 'string',
+        enum: ['find_doc', 'find_fact', 'find_compare', 'find_prior'],
+        description: '意图：找材料 / 找事实 / 跨文档对比 / 找历史结论（find_doc 会优先文件名）',
+      },
+      types: { type: 'array', items: { type: 'string' }, description: '只看这些类型（md/pdf/docx/xlsx…）' },
+      since: { type: 'string', description: '修改时间下界（2026-12-01 或 ISO）' },
+      until: { type: 'string', description: '修改时间上界' },
       limit: { type: 'number', description: '返回条数（默认 10，上限 50）' },
       root: { type: 'string', description: '只在某个目录下搜（可选）' },
     },
     required: ['query'],
   },
   run: runKbSearch,
+};
+
+async function runKbMap(): Promise<ToolResult> {
+  const asOf = nowIso();
+  const db = openIndexDb();
+  try {
+    const map = buildSpatialMap(db);
+    return { ok: true, as_of: asOf, data: { summary: map.text, ...map.json } };
+  } finally {
+    db.close();
+  }
+}
+
+async function runKbChunk(input: unknown): Promise<ToolResult> {
+  const asOf = nowIso();
+  const raw = asRecord(input);
+  const id = typeof raw['chunkId'] === 'number' ? Math.floor(raw['chunkId']) : Number(raw['chunkId']);
+  if (!Number.isFinite(id) || id <= 0) return { ok: false, as_of: asOf, error: 'chunkId 必须是正整数' };
+  const db = openIndexDb();
+  try {
+    const ctx = getChunkContext(db, id);
+    if (!ctx) return { ok: false, as_of: asOf, error: `没有这个块：${id}（可能已被重索引）` };
+    return { ok: true, as_of: asOf, data: { summary: `${ctx.locator}`, ...ctx } };
+  } finally {
+    db.close();
+  }
+}
+
+async function runKbEval(): Promise<ToolResult> {
+  const asOf = nowIso();
+  const db = openIndexDb();
+  try {
+    const res = scoreOnce(db);
+    if (!res) {
+      return {
+        ok: false,
+        as_of: asOf,
+        error: '还没有评测集：需要先「出题」（kb.eval.build，会花 token，需用户批准）。判分本身不花 token。',
+      };
+    }
+    const r = res.run;
+    return {
+      ok: true,
+      as_of: asOf,
+      data: {
+        summary: `recall@5 ${(r.recall5 * 100).toFixed(0)}% · MRR ${r.mrr.toFixed(2)} · 精确率 ${(
+          r.contextPrecision * 100
+        ).toFixed(0)}% · 样本 ${r.samples}${r.smallSample ? '（样本不足）' : ''}`,
+        ...r,
+      },
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbEvalTool: ToolSpec = {
+  name: 'kb.eval',
+  title: '索引评测（判分）',
+  description:
+    '按现成评测集给本地索引判分（recall@5 / MRR / 上下文精确率），零模型成本。没有评测集时提示先出题。',
+  risk: 'low',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+  run: runKbEval,
+};
+
+async function runKbEvalBuild(input: unknown): Promise<ToolResult> {
+  const asOf = nowIso();
+  const raw = asRecord(input);
+  const force = raw['force'] === true;
+  const maxItems = typeof raw['maxItems'] === 'number' && raw['maxItems'] > 0 ? Math.min(Math.floor(raw['maxItems']), 200) : undefined;
+  const db = openIndexDb();
+  try {
+    const res = await buildEvalSetOnce(db, createEvalAsk(), {
+      force,
+      ...(maxItems ? { maxItems } : {}),
+    });
+    return {
+      ok: true,
+      as_of: asOf,
+      data: {
+        summary: res.saved
+          ? `已生成 ${res.items.length} 道题（丢弃 ${res.dropped.length}，模型调用 ${res.calls} 次）`
+          : res.reason ?? '未生成',
+        ...res,
+      },
+    };
+  } catch (err) {
+    return { ok: false, as_of: asOf, error: `出题失败：${(err as Error).message}` };
+  } finally {
+    db.close();
+  }
+}
+
+async function runKbEvalLift(input: unknown): Promise<ToolResult> {
+  const asOf = nowIso();
+  const raw = asRecord(input);
+  const maxItems = typeof raw['maxItems'] === 'number' && raw['maxItems'] > 0 ? Math.min(Math.floor(raw['maxItems']), 30) : 10;
+  const items = loadEvalSet();
+  if (items.length === 0) {
+    return { ok: false, as_of: asOf, error: '还没有评测集：先出题（kb.eval.build）再算 Index Lift' };
+  }
+  const db = openIndexDb();
+  try {
+    const result = await runAblation(db, items, { ask: createEvalAsk(), maxItems });
+    appendLift(result);
+    return { ok: true, as_of: asOf, data: { summary: liftSummary(result), ...result } };
+  } catch (err) {
+    return { ok: false, as_of: asOf, error: `Index Lift 失败：${(err as Error).message}` };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbEvalLiftTool: ToolSpec = {
+  name: 'kb.eval.lift',
+  title: '索引贡献（Index Lift）',
+  description:
+    '离线反事实：同一批题各跑 A（带检索）/B（不带检索），配对 judge 判优劣，算 Index Lift。会花 token（每题 3 次调用），需用户批准。',
+  risk: 'medium',
+  inputSchema: {
+    type: 'object',
+    properties: { maxItems: { type: 'number', description: '最多测几道题（默认 10，上限 30）' } },
+    required: [],
+  },
+  run: runKbEvalLift,
+};
+
+export const kbEvalBuildTool: ToolSpec = {
+  name: 'kb.eval.build',
+  title: '索引评测（出题）',
+  description:
+    '从语料自动生成评测题（抽样→出题→反向校验→去泄漏），会调用模型并花 token；语料没变则直接跳过。需要用户批准。',
+  risk: 'medium',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      force: { type: 'boolean', description: '语料没变也重建' },
+      maxItems: { type: 'number', description: '最多生成几道题（默认 60）' },
+    },
+    required: [],
+  },
+  run: runKbEvalBuild,
+};
+
+export const kbChunkTool: ToolSpec = {
+  name: 'kb.chunk',
+  title: '取单块原文',
+  description:
+    '按 chunkId 取一块正文（≤1500 字）+ 相邻块指针。kb.search 命中后想看全文时用它，不要用 file.read 读整篇（30 页研报整读 ≈ 2 万字，只有一段有用）。',
+  risk: 'low',
+  inputSchema: {
+    type: 'object',
+    properties: { chunkId: { type: 'number', description: 'kb.search 结果里的 chunkId' } },
+    required: ['chunkId'],
+  },
+  run: runKbChunk,
+};
+
+export const kbMapTool: ToolSpec = {
+  name: 'kb.map',
+  title: '空间地图',
+  description:
+    '返回用户空间的地图：顶层目录与文件数、最近改动的文件、索引状态。系统每轮也会自动注入摘要；这个工具用于用户明确问「我空间里有什么/最近改了什么」。',
+  risk: 'low',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+  run: runKbMap,
 };
 
 export const kbStatsTool: ToolSpec = {

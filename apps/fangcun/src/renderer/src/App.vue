@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
 import Table from '@tiptap/extension-table';
@@ -25,7 +25,22 @@ import {
   type FactcheckResult,
   type StyleProfile,
 } from '@fangcun/core';
-import type { AiEvent, AppStatus, PackSummary, ToolInfo } from '../../shared/types';
+import type { AiEvent, AppStatus, PackSummary, SmartnessView, ToolInfo } from '../../shared/types';
+import HomeModules from './views/HomeModules.vue';
+import SpaceBrowser from './views/SpaceBrowser.vue';
+import WritingMode from './views/WritingMode.vue';
+import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
+import { computeChangeMarkers, shouldDegrade, type ChangeMarker, type EditStatus } from './modules/changes';
+import {
+  appendVersion,
+  nextVersion,
+  parseVersionIndex,
+  sourceLabel,
+  versionFileName,
+  versionsDirOf,
+  type VersionEntry,
+  type VersionSource,
+} from './modules/versions';
 
 interface ChatMessage {
   id: number;
@@ -314,6 +329,46 @@ const conversationId = ref<string | null>(null);
 /** 模型提议的改稿（未应用）；一次只展示一条 */
 const proposal = ref<ProposalView | null>(null);
 const proposalBusy = ref(false);
+/** 逐处改动的处理状态（与 proposal.edits 一一对应） */
+const editStates = ref<EditStatus[]>([]);
+/** 文档版本号：TipTap 的 doc 变化不进 Vue 依赖，用它触发刻度重算 */
+const docRevision = ref(0);
+/** 版本（手动保存产生；回滚也产生新版本） */
+const versions = ref<VersionEntry[]>([]);
+/** 有未决改动时点保存 → 三选一（不许静默覆盖） */
+const saveConfirm = ref<{ count: number } | null>(null);
+
+watch(
+  proposal,
+  (p) => {
+    editStates.value = p ? p.edits.map(() => 'pending' as EditStatus) : [];
+  },
+  { immediate: true },
+);
+
+/** 改动刻度：按块序号 + 块内比例定位（纯函数见 modules/changes.ts） */
+const changeMarkers = computed<ChangeMarker[]>(() => {
+  void docRevision.value;
+  const p = proposal.value;
+  const ed = editor.value;
+  if (!p || !ed) return [];
+  const blocks: string[] = [];
+  const doc = ed.state.doc;
+  for (let i = 0; i < doc.childCount; i += 1) blocks.push(doc.child(i).textContent);
+  return computeChangeMarkers(p.edits, editStates.value, blocks);
+});
+
+/** 改动过大 → 降级为整篇替换（不再逐处） */
+const degradeToWhole = computed<boolean>(() => {
+  const p = proposal.value;
+  const ed = editor.value;
+  if (!p || !ed) return false;
+  const blocks: string[] = [];
+  const doc = ed.state.doc;
+  for (let i = 0; i < doc.childCount; i += 1) blocks.push(doc.child(i).textContent);
+  return shouldDegrade(p.edits, blocks);
+});
+
 const editPending = ref(false);
 const selectionText = ref('');
 /** 左栏：方寸空间文件树 */
@@ -331,6 +386,7 @@ const memoryPendingCount = computed(() => memoryPending.value.length);
 interface AuthState {
   loggedIn: boolean;
   username?: string;
+  nickname?: string;
   hasAccount: boolean;
 }
 const auth = ref<AuthState>({ loggedIn: false, hasAccount: false });
@@ -340,7 +396,7 @@ const authUsername = ref('');
 const authPassword = ref('');
 const authError = ref<string | null>(null);
 const authBusy = ref(false);
-const authName = computed(() => (auth.value.loggedIn ? auth.value.username ?? '' : ''));
+const authName = computed(() => (auth.value.loggedIn ? auth.value.nickname || auth.value.username || '' : ''));
 
 const treeRows = computed<TreeRow[]>(() => {
   const out: TreeRow[] = [];
@@ -355,6 +411,77 @@ const treeRows = computed<TreeRow[]>(() => {
   walk(treeNodes.value, 0);
   return out;
 });
+
+/** M1a：首页（模块工作台）/ 工作台。默认首页；目录树仍在工作台里（空间浮层 M1a-2 接管） */
+const view = ref<'home' | 'workspace' | 'writing'>('home');
+
+/** 模块卡统计：按空间内目录归属数文件（树只到 3 层，口径=可见文件数，不声称"最近"） */
+const moduleStats = computed<Record<ModuleId, ModuleStat>>(() => {
+  const out = {} as Record<ModuleId, ModuleStat>;
+  for (const m of MODULES) out[m.id] = { count: 0, recent: [] };
+  const walk = (nodes: TreeNode[]): void => {
+    for (const node of nodes) {
+      if (node.type === 'dir') {
+        if (node.children) walk(node.children);
+        continue;
+      }
+      for (const m of MODULES) {
+        if (!node.path.includes(`/${m.spaceDir}/`)) continue;
+        const stat = out[m.id];
+        if (!stat) continue;
+        stat.count += 1;
+        if (stat.recent.length < 2) stat.recent.push(node.name);
+      }
+    }
+  };
+  walk(treeNodes.value);
+  return out;
+});
+
+const moduleStatsTotal = computed(() => Object.values(moduleStats.value).reduce((n, s) => n + s.count, 0));
+
+/** 模块卡点击：可用的进工作台；未上线的只提示，不假装能用（spec B6） */
+function enterModule(id: string): void {
+  const def = MODULES.find((m) => m.id === id);
+  if (!def) return;
+  if (def.entry === 'coming') {
+    status.value = `${def.name}模块在 M1b 上线；先在工作台里用空间与写作`;
+    return;
+  }
+  view.value = id === 'writing' ? 'writing' : 'workspace';
+}
+
+/** 写作模式：AI 输入 → 复用既有 sendInstruction（等待模型/工具链，不改协议） */
+async function writingSend(text: string): Promise<void> {
+  await sendInstruction(text);
+}
+
+/** 写作模式：返回首页（编辑器实例不销毁，切回来内容还在） */
+function exitWriting(): void {
+  view.value = 'home';
+}
+
+/** 空间浏览浮层（M1a-2）：全屏、只读预览；要改再「用编辑器打开」 */
+/** 今日聪明度快照（主进程算；同一天幂等） */
+const smartness = ref<SmartnessView | null>(null);
+
+const spaceOpen = ref(false);
+
+function openSpace(): void {
+  spaceOpen.value = true;
+}
+
+/** 从空间浏览进编辑器：关浮层、切工作台、走既有 openTreeFile（含 04-article 的 bundle 分支） */
+async function openFromSpace(filePath: string): Promise<void> {
+  spaceOpen.value = false;
+  view.value = 'workspace';
+  await openTreeFile(filePath);
+}
+
+/** 修改授权：授权模型（三级×三范围×三时长）在 M1c，这里先如实说明，不假装已开 */
+function grantSpaceFile(filePath: string): void {
+  status.value = `修改授权在 M1c 上线：${filePath.split('/').pop() ?? ''}（当前只读预览）`;
+}
 /** 最近一次应用的路径（用于撤销） */
 const lastAppliedPath = ref<string | null>(null);
 /** 记忆.md 用 Markdown 源码编辑（TipTap 不支持表格，富文本会把表格压平） */
@@ -467,7 +594,12 @@ async function applyProposal(): Promise<void> {
   try {
     // 🔴 必须转成纯对象：p 来自响应式 ref，Proxy 过不了 IPC 的结构化克隆
     //    （实测报 "An object could not be cloned."）
-    const edits = p.edits.map((e) => ({ find: e.find, replace: e.replace }));
+    const pendingIdx = p.edits.map((_, i) => i).filter((i) => (editStates.value[i] ?? 'pending') === 'pending');
+    if (pendingIdx.length === 0) {
+      proposal.value = null;
+      return;
+    }
+    const edits = pendingIdx.map((i) => ({ find: p.edits[i].find, replace: p.edits[i].replace }));
     const res = await window.desktopAPI.artifact.apply({ path: p.docPath, edits });
     if (!res.ok || res.content === undefined) {
       push('error', `应用失败：${res.error ?? '未知原因'}`);
@@ -486,7 +618,8 @@ async function applyProposal(): Promise<void> {
     dirty.value = false;
     currentFilePath.value = p.docPath;
     lastAppliedPath.value = p.docPath;
-    const appliedCount = p.edits.length;
+    for (const i of pendingIdx) editStates.value[i] = 'accepted';
+    const appliedCount = pendingIdx.length;
     proposal.value = null;
     status.value = `已应用 ${appliedCount} 处修改（可撤销）`;
   } catch (err) {
@@ -521,6 +654,94 @@ async function undoApply(): Promise<void> {
   } catch (err) {
     push('error', `撤销失败：${(err as Error).message}`);
   }
+}
+
+/** 应用后把新内容装回编辑器（rawMode 走源码） */
+async function reloadDocContent(content: string): Promise<void> {
+  if (rawMode.value) {
+    rawContent.value = content;
+    await rawSaveNow();
+    return;
+  }
+  loadingDoc = true;
+  editor.value?.commands.setContent(mdToHtml(content));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
+}
+
+/** 全部处理完（没有 pending/stale）就收起提案卡 */
+function resolveProposalIfDone(): void {
+  const left = editStates.value.some((st) => st === 'pending' || st === 'stale');
+  if (!left) proposal.value = null;
+}
+
+/** 点刻度：滚到该段并选中开头，让用户看见上下文 */
+function jumpToEdit(key: string): void {
+  const marker = changeMarkers.value.find((m) => m.key === key);
+  const ed = editor.value;
+  if (!marker || !ed) return;
+  const doc = ed.state.doc;
+  let pos = 0;
+  for (let i = 0; i < doc.childCount && i < marker.paraIndex; i += 1) pos += doc.child(i).nodeSize;
+  ed.chain().focus().setTextSelection(Math.min(pos + 1, doc.content.size)).scrollIntoView().run();
+}
+
+/** 接受一处（同段合并时按组处理） */
+async function acceptEditGroup(key: string): Promise<void> {
+  const marker = changeMarkers.value.find((m) => m.key === key);
+  const p = proposal.value;
+  if (!p || !marker || proposalBusy.value) return;
+  if (marker.status === 'stale') {
+    push('error', '这处改动定位失效（原文已变），请让 AI 重新生成');
+    return;
+  }
+  const idxs = marker.indices.filter((i) => (editStates.value[i] ?? 'pending') === 'pending');
+  if (idxs.length === 0) return;
+  const docPath = p.docPath ?? currentFilePath.value ?? null;
+  if (!docPath) {
+    push('error', '没有打开的文稿，无法应用修改');
+    return;
+  }
+  proposalBusy.value = true;
+  try {
+    const edits = idxs.map((i) => ({ find: p.edits[i].find, replace: p.edits[i].replace }));
+    const res = await window.desktopAPI.artifact.apply({ path: docPath, edits });
+    if (!res.ok || res.content === undefined) {
+      for (const i of idxs) editStates.value[i] = 'stale';
+      push('error', `应用失败：${res.error ?? '原文已变'}`);
+      return;
+    }
+    await reloadDocContent(res.content);
+    dirty.value = false;
+    currentFilePath.value = docPath;
+    lastAppliedPath.value = docPath;
+    for (const i of idxs) editStates.value[i] = 'accepted';
+    status.value = `已接受 ${idxs.length} 处改动（可撤销）`;
+    resolveProposalIfDone();
+  } catch (err) {
+    push('error', `应用失败：${(err as Error).message}`);
+  } finally {
+    proposalBusy.value = false;
+  }
+}
+
+/** 拒绝一处（只改状态，不碰磁盘） */
+function rejectEditGroup(key: string): void {
+  const marker = changeMarkers.value.find((m) => m.key === key);
+  if (!marker) return;
+  for (const i of marker.indices) {
+    if ((editStates.value[i] ?? 'pending') === 'pending') editStates.value[i] = 'rejected';
+  }
+  status.value = `已拒绝 ${marker.indices.length} 处改动`;
+  resolveProposalIfDone();
+}
+
+/** 全部拒绝 */
+function rejectAllEdits(): void {
+  editStates.value = editStates.value.map(() => 'rejected' as EditStatus);
+  proposal.value = null;
+  status.value = '已拒绝全部改动';
 }
 
 function prefillSelectionRewrite(): void {
@@ -563,6 +784,26 @@ async function submitAuth(): Promise<void> {
     await loadAuth();
     loginOpen.value = false;
     authPassword.value = '';
+    status.value = `已登录：${authName.value}`;
+  } catch (err) {
+    authError.value = (err as Error).message;
+  } finally {
+    authBusy.value = false;
+  }
+}
+
+async function submitWechat(): Promise<void> {
+  if (authBusy.value) return;
+  authBusy.value = true;
+  authError.value = null;
+  try {
+    const res = await window.desktopAPI.auth.wechatLogin();
+    if (!res.ok) {
+      authError.value = res.error ?? '微信登录失败';
+      return;
+    }
+    await loadAuth();
+    loginOpen.value = false;
     status.value = `已登录：${authName.value}`;
   } catch (err) {
     authError.value = (err as Error).message;
@@ -1135,8 +1376,6 @@ function handleEvent(ev: AiEvent): void {
         `用量：prompt ${ev.promptTokens ?? '-'} / completion ${ev.completionTokens ?? '-'}${ev.estimated ? '（估算）' : ''}`,
       );
       void refreshUsage();
-  void loadMemories();
-  void loadAuth();
       break;
     case 'error': {
       const failed = push('error', ev.message);
@@ -1186,6 +1425,9 @@ function handleEvent(ev: AiEvent): void {
   }
 }
 
+/** 全局快捷键处理器（⌘⇧O）；onBeforeUnmount 里移除，防重复注册 */
+let hotkeyHandler: ((e: KeyboardEvent) => void) | null = null;
+
 onMounted(async () => {
   editor.value = new Editor({
     extensions: [
@@ -1202,6 +1444,7 @@ onMounted(async () => {
   editor.value.on('update', () => {
     if (loadingDoc) return;
     dirty.value = true;
+    docRevision.value += 1;
     scheduleAutosave();
   });
   editor.value.on('selectionUpdate', () => {
@@ -1211,6 +1454,14 @@ onMounted(async () => {
     selectionText.value = from === to ? '' : ed.state.doc.textBetween(from, to, ' ').trim();
   });
   startRecoveryLoop();
+  // M1a-2 空间浏览：⌘⇧O 随时打开（写作时不打断编辑器，浮层 v-if 覆盖）
+  hotkeyHandler = (e: KeyboardEvent): void => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'o' || e.key === 'O')) {
+      e.preventDefault();
+      spaceOpen.value = !spaceOpen.value;
+    }
+  };
+  window.addEventListener('keydown', hotkeyHandler);
 
   // 订阅主进程推送的事件；返回取消函数，卸载时调用（防重复订阅）
   unsub = window.desktopAPI.ai.onEvent(handleEvent);
@@ -1227,6 +1478,13 @@ onMounted(async () => {
   void refreshUsage();
   void loadMemories();
   void loadAuth();
+  // 聪明度：主进程算好当天快照（缺数据时口径更低，不报错）
+  try {
+    const scoreRes = await window.desktopAPI.score.today();
+    if (scoreRes.ok && scoreRes.snapshot) smartness.value = scoreRes.snapshot;
+  } catch {
+    smartness.value = null;
+  }
 
   // 方寸空间：没有工作区且非冒烟 → 进首启引导
   const wsRes = await window.desktopAPI.workspace.get();
@@ -1239,6 +1497,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  if (hotkeyHandler) window.removeEventListener('keydown', hotkeyHandler);
   unsub?.();
   if (recoveryTimer) clearInterval(recoveryTimer);
   recoveryTimer = null;
@@ -1765,6 +2024,7 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
   currentBundle.value = res.path ? res.path.split('/04-article/')[0] : null;
   currentDraftVersion.value = versionOfPath(res.path ?? null);
   await refreshDrafts();
+  await loadVersions();
   dirty.value = false;
   proposal.value = null;
   lastAppliedPath.value = null;
@@ -1889,7 +2149,105 @@ function mdToHtml(md: string): string {
   return renderMarkdown(md, { maxChars: 5_000_000 }).html;
 }
 
-async function saveDoc(): Promise<void> {
+/** 当前产物 bundle 的绝对路径（版本目录挂在它下面） */
+function currentBundlePath(): string | null {
+  const hit = bundles.value.find((b) => b.dir === currentBundle.value);
+  return hit?.path ?? null;
+}
+
+/** 读版本索引：坏文件退化成空，不打断打开产物 */
+async function loadVersions(): Promise<void> {
+  versions.value = [];
+  const bundlePath = currentBundlePath();
+  if (!bundlePath) return;
+  try {
+    const res = await window.desktopAPI.doc.openPath({ path: `${versionsDirOf(bundlePath)}/index.json` });
+    if (!res.ok || res.content === undefined) return;
+    versions.value = parseVersionIndex(String(res.content)).items;
+  } catch {
+    versions.value = [];
+  }
+}
+
+/** 保存成功后落一个版本：`<bundle>/.versions/v{n}.md` + index.json。失败不阻断保存本身 */
+async function recordVersion(source: VersionSource): Promise<void> {
+  const bundlePath = currentBundlePath();
+  if (!bundlePath) return;
+  try {
+    const dir = versionsDirOf(bundlePath);
+    const v = nextVersion(versions.value);
+    const fileRes = await window.desktopAPI.doc.save({
+      path: `${dir}/${versionFileName(v)}`,
+      content: currentMarkdown(),
+    });
+    if (!fileRes.ok) return;
+    const { index } = appendVersion(
+      { kind: 'fangcun.versions', version: 1, items: versions.value },
+      {
+        at: new Date().toISOString(),
+        source,
+        summary: currentBundleName.value ?? '',
+      },
+    );
+    await window.desktopAPI.doc.save({ path: `${dir}/index.json`, content: JSON.stringify(index, null, 2) });
+    versions.value = index.items;
+  } catch {
+    // 版本是增强能力，写失败不打断保存主链路
+  }
+}
+
+/** 未决改动数（pending + 定位失效） */
+function unresolvedEditCount(): number {
+  return editStates.value.filter((st) => st === 'pending' || st === 'stale').length;
+}
+
+/** 保存入口（写作模式与顶栏都走这里）：有未决改动先问，不静默覆盖 */
+async function requestSave(): Promise<void> {
+  const left = unresolvedEditCount();
+  if (proposal.value && left > 0) {
+    saveConfirm.value = { count: left };
+    return;
+  }
+  await saveDoc('manual');
+}
+
+async function confirmAcceptAllSave(): Promise<void> {
+  saveConfirm.value = null;
+  await applyProposal();
+  await saveDoc('ai');
+}
+
+async function confirmSaveAccepted(): Promise<void> {
+  saveConfirm.value = null;
+  editStates.value = editStates.value.map((st) => (st === 'pending' ? 'rejected' : st));
+  proposal.value = null;
+  await saveDoc('manual');
+}
+
+function cancelSave(): void {
+  saveConfirm.value = null;
+}
+
+/** 回滚到某个版本：只载入编辑器，保存才落盘（并生成新版本，不改历史） */
+async function restoreVersion(entry: VersionEntry): Promise<void> {
+  const bundlePath = currentBundlePath();
+  if (!bundlePath) return;
+  const res = await window.desktopAPI.doc.openPath({ path: `${versionsDirOf(bundlePath)}/${entry.file}` });
+  if (!res.ok || res.content === undefined) {
+    push('error', `读取版本失败：${res.error ?? '未知原因'}`);
+    return;
+  }
+  loadingDoc = true;
+  editor.value?.commands.setContent(mdToHtml(String(res.content)));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
+  dirty.value = true;
+  productsOpen.value = false;
+  status.value = `已载入 v${entry.v}（未保存）；保存后生成新版本`;
+}
+
+async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
   if (!editor.value) return;
   const res = await window.desktopAPI.doc.save({
     ...(currentFilePath.value ? { path: currentFilePath.value } : {}),
@@ -1898,6 +2256,7 @@ async function saveDoc(): Promise<void> {
   if (res.ok) {
     status.value = `已保存：${res.path ?? '(未指定路径)'}`;
     if (res.path) currentFilePath.value = res.path;
+    await recordVersion(source);
     return;
   }
   if (res.canceled) {
@@ -1913,10 +2272,10 @@ async function saveDoc(): Promise<void> {
 <template>
   <div class="app">
     <header class="topbar">
-      <div class="brand">
+      <button class="brand" data-action="brand-home" title="回首页" @click="view = 'home'">
         <span class="logo">方寸</span>
         <span class="sub">Fangcun</span>
-      </div>
+      </button>
       <div class="topbar-center">
         <input
           v-if="editingTitle"
@@ -1943,34 +2302,83 @@ async function saveDoc(): Promise<void> {
         <span v-else-if="autosaveAt" class="autosave ok">已保存 {{ autosaveAt }}</span>
       </div>
       <div class="actions">
-        <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
-        <select
-          v-if="currentDrafts.length > 0"
-          class="draft-picker"
-          data-action="draft-picker"
-          :value="currentFilePath ?? ''"
-          title="切换稿"
-          @change="switchDraft(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
-            v{{ d.version }}{{ d.version === currentDraftVersion ? '（当前）' : '' }}
-          </option>
-        </select>
-        <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
-        <button class="ghost" @click="openDoc">打开</button>
-        <button class="ghost" @click="saveDoc">保存</button>
-        <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
-        <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
-          记忆 {{ memoryPendingCount }}
+        <button v-if="view !== 'workspace'" class="ghost" data-action="view-workspace" @click="view = 'workspace'">
+          工作台
         </button>
+        <button v-else class="ghost" data-action="view-home" @click="view = 'home'">首页</button>
+        <!-- 工作台（旧三栏）专用：这些是编辑器/稿件的操作，首页与写作模式不需要（会被各自界面承担） -->
+        <template v-if="view === 'workspace'">
+          <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
+          <select
+            v-if="currentDrafts.length > 0"
+            class="draft-picker"
+            data-action="draft-picker"
+            :value="currentFilePath ?? ''"
+            title="切换稿"
+            @change="switchDraft(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
+              v{{ d.version }}{{ d.version === currentDraftVersion ? '（当前）' : '' }}
+            </option>
+          </select>
+          <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
+          <button class="ghost" @click="openDoc">打开</button>
+          <button class="ghost" data-action="save" @click="requestSave">保存</button>
+          <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
+          <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
+            记忆 {{ memoryPendingCount }}
+          </button>
+        </template>
+        <!-- 全局入口：任何视图都在 -->
+        <button class="ghost" data-action="space-open" @click="openSpace">空间</button>
         <button class="ghost" data-action="products" @click="productsOpen = !productsOpen">
           产物 {{ bundles.length }}
         </button>
-        <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
+        <button v-if="busy" class="ghost" @click="abortTurn">停止</button>
+        <!-- M1a-3：登录进一级（未登录=主色按钮），旧左下面板在写作模式替换前保留 -->
+        <button v-if="!auth.loggedIn" class="primary" data-action="login-open" @click="openAuth('login')">
+          登录
+        </button>
+        <button v-else class="ghost" data-action="account-chip" :title="`已登录：${authName}`" @click="openAuth('login')">
+          {{ authName ? authName.slice(0, 6) : '账号' }}
+        </button>
       </div>
     </header>
 
-    <main class="body">
+    <main class="body" :class="{ 'body-single': view !== 'workspace' }">
+      <HomeModules
+        v-if="view === 'home'"
+        :workspace-name="workspace?.name"
+        :file-count="moduleStatsTotal"
+        :space-ready="Boolean(workspace)"
+        :stats="moduleStats"
+        :snapshot="smartness"
+        @enter="enterModule"
+        @open-space="openSpace"
+      />
+      <WritingMode
+        v-else-if="view === 'writing'"
+        :editor="editor"
+        :nodes="treeNodes"
+        :space-name="workspace?.name"
+        :doc-title="currentBundleName ?? undefined"
+        :saved-at="autosaveAt"
+        :autosave-error="autosaveError"
+        :busy="busy"
+        :markers="changeMarkers"
+        :version-label="currentDraftVersion ? `v${currentDraftVersion}` : undefined"
+        @send="writingSend"
+        @save="requestSave"
+        @new-doc="newArticle"
+        @open-file="openTreeFile"
+        @exit="exitWriting"
+        @jump="jumpToEdit"
+        @accept="acceptEditGroup"
+        @reject="rejectEditGroup"
+        @accept-all="applyProposal"
+        @reject-all="rejectAllEdits"
+      />
+      <template v-else>
       <aside class="sidebar">
         <div class="sidebar-head">
           <span class="sidebar-title">{{ workspace?.name ?? '方寸空间' }}</span>
@@ -2241,6 +2649,7 @@ async function saveDoc(): Promise<void> {
           </div>
         </div>
       </section>
+      </template>
     </main>
 
     <footer class="statusbar">
@@ -2324,6 +2733,16 @@ async function saveDoc(): Promise<void> {
       </div>
     </div>
 
+    <SpaceBrowser
+      v-if="spaceOpen"
+      :nodes="treeNodes"
+      :space-root="workspace?.spaceRoot"
+      :space-name="workspace?.name"
+      @close="spaceOpen = false"
+      @open="openFromSpace"
+      @grant="grantSpaceFile"
+    />
+
     <div v-if="productsOpen" class="drawer-overlay" @click.self="productsOpen = false">
       <aside class="products-drawer" role="dialog" aria-label="产物">
         <header class="drawer-head">
@@ -2347,20 +2766,62 @@ async function saveDoc(): Promise<void> {
           </button>
           <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
         </div>
-        <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 工具 {{ toolList.length }}</footer>
+        <div v-if="versions.length > 0" class="rail-versions">
+          <div class="rail-sub">版本 {{ versions.length }}（保存即版本）</div>
+          <button
+            v-for="ver in versions.slice(-5).reverse()"
+            :key="ver.v"
+            class="rail-item"
+            data-action="version-item"
+            :title="`${sourceLabel(ver.source)} · ${ver.at}`"
+            @click="restoreVersion(ver)"
+          >
+            <span class="rail-name">v{{ ver.v }} · {{ sourceLabel(ver.source) }}</span>
+            <span class="rail-time">{{ ver.at.slice(11, 16) }}</span>
+          </button>
+        </div>
+        <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 版本 {{ versions.length }} · 工具 {{ toolList.length }}</footer>
       </aside>
+    </div>
+
+    <!-- 保存三选一：有未决改动时不许静默覆盖（spec FR-6） -->
+    <div v-if="saveConfirm" class="save-confirm-overlay" data-action="save-confirm" @click.self="cancelSave">
+      <div class="save-confirm-card">
+        <h3 class="sc-title">还有 {{ saveConfirm.count }} 处改动没决定</h3>
+        <p class="sc-note">直接保存会丢掉这些改动。要怎么处理？</p>
+        <div class="sc-actions">
+          <button class="primary" data-action="save-accept-all" :disabled="proposalBusy" @click="confirmAcceptAllSave">
+            全部接受并保存
+          </button>
+          <button data-action="save-accepted-only" :disabled="proposalBusy" @click="confirmSaveAccepted">
+            只存已接受的
+          </button>
+          <button class="ghost" data-action="save-cancel" @click="cancelSave">取消</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="loginOpen" class="login-overlay" @click.self="loginOpen = false">
       <form class="login-card" @submit.prevent="submitAuth">
-        <h2>{{ authMode === 'login' ? '登录' : '注册本机账号' }}</h2>
+        <h2>{{ authMode === 'login' ? '登录' : '注册账号' }}</h2>
         <p class="login-note">
           {{
             authMode === 'login'
-              ? '用本机账号登录；会话只保存在本次运行。'
-              : '首次使用：设置本机用户名与密码（密码至少 6 位）。'
+              ? '微信登录或使用方寸账号登录；登录状态加密保存在本机。'
+              : '首次使用：设置用户名与密码（密码至少 6 位）。'
           }}
         </p>
+        <button
+          type="button"
+          class="primary wechat-login"
+          data-action="login-wechat"
+          :disabled="authBusy"
+          @click="submitWechat"
+        >
+          {{ authBusy ? '等待微信登录…' : '微信登录 / 扫码' }}
+        </button>
+        <p class="login-tip">首次微信登录自动创建账号；电脑已登录微信时可一键确认</p>
+        <div class="login-or"><span>或使用账号密码</span></div>
         <label class="login-field">
           <span>用户名</span>
           <input v-model="authUsername" autocomplete="username" maxlength="32" placeholder="2–32 个字符" />
@@ -2562,6 +3023,18 @@ body {
   align-items: baseline;
   gap: 6px;
   flex-shrink: 0;
+  /* M1a：品牌区是「回首页」按钮，清掉按钮默认样式，键盘仍可聚焦 */
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.brand:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .brand .logo {
   font-size: 14px;
@@ -2707,6 +3180,15 @@ button.ghost:disabled {
   grid-template-columns: 216px minmax(360px, 40%) minmax(380px, 1fr);
   min-height: 0;
 }
+/* 首页 / 写作模式是单区视图：grid 会把唯一子元素塞进 216px 的第一列（实测首页被压成一条），
+   这里改成 flex 并让孩子铺满 */
+.body.body-single {
+  display: flex;
+}
+.body.body-single > * {
+  flex: 1;
+  min-width: 0;
+}
 .chat,
 .workspace {
   min-width: 0;
@@ -2715,6 +3197,56 @@ button.ghost:disabled {
   flex-direction: column;
 }
 /* 登录弹窗 */
+.save-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.2);
+}
+.save-confirm-card {
+  width: 380px;
+  max-width: 92vw;
+  background: #fff;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+}
+.sc-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.sc-note {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+.sc-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.sc-actions button {
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #fff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.sc-actions button.primary {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+.rail-sub {
+  margin: 10px 12px 4px;
+  font-size: 10.5px;
+  color: #9ca3af;
+}
 .login-overlay {
   position: fixed;
   inset: 0;
@@ -2742,6 +3274,31 @@ button.ghost:disabled {
   font-size: 11.5px;
   line-height: 1.6;
   color: #6b7280;
+}
+.wechat-login {
+  width: 100%;
+  margin: 2px 0 6px;
+}
+.login-tip {
+  margin: 0 0 12px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8a8f98;
+}
+.login-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: #9aa0a6;
+}
+.login-or::before,
+.login-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(0, 0, 0, 0.08);
 }
 .login-field {
   display: block;

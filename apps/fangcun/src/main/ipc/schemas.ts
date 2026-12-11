@@ -198,3 +198,21 @@ export function describeIssues(error: z.ZodError, max = 3): string {
     .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
     .join('; ');
 }
+
+export const grantCheckSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    level: z.enum(['edit', 'ai-write']),
+  })
+  .strict();
+
+export const grantSaveSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    level: z.enum(['edit', 'ai-write']),
+    scope: z.enum(['file', 'dir', 'space']),
+    duration: z.enum(['session', 'today', 'always']),
+  })
+  .strict();
+
+export const grantRevokeSchema = z.object({ id: z.string().min(1).max(120) }).strict();

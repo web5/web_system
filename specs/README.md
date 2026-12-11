@@ -8,15 +8,15 @@
 
 | 指标 | 数量 |
 |---|---|
-| feature 总数 | 86 |
-| 有 requirements.md | 27 |
-| 有 design.md | 58 |
+| feature 总数 | 94 |
+| 有 requirements.md | 35 |
+| 有 design.md | 66 |
 | 仅 api-design | 10 |
 | 仅 page-spec | 7 |
 | 仅原型 | 3 |
 | 仅 inventory | 1 |
 | 空目录 | 0 |
-| 文件总数 | 159 |
+| 文件总数 | 175 |
 
 > 「文件总数」口径：`specs/<feature>/` 下递归的 `.md` 文件数（不含 `.sdd-baseline.json`、`prototype.html`、`.sql` 等非 md 产物）。
 
@@ -24,7 +24,7 @@
 
 > 形态判定与 `scripts/audit-specs.mjs` 同源（`scripts/lib/spec-rules.mjs`），不另立口径。
 
-### 有 design（58）
+### 有 design（66）
 
 | Feature | 状态 | 文件 | 最后更新 |
 |---|---|---|---|
@@ -48,11 +48,19 @@
 | [`fangcun-approvals`](./fangcun-approvals/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-conversation`](./fangcun-conversation/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-edit-authorization`](./fangcun-edit-authorization/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-home-modules`](./fangcun-home-modules/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-index-evaluation`](./fangcun-index-evaluation/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-memory`](./fangcun-memory/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-render`](./fangcun-render/) | 已实现 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-retrieval-context`](./fangcun-retrieval-context/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-shell`](./fangcun-shell/) | 实施中 | requirements.md · design.md | 2026-12-11 |
-| [`fangcun-space-index`](./fangcun-space-index/) | 已实现 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-smartness`](./fangcun-smartness/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-space-browser`](./fangcun-space-browser/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-space-index`](./fangcun-space-index/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-work-module`](./fangcun-work-module/) | 已评审确认 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-workspace`](./fangcun-workspace/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-writing-mode`](./fangcun-writing-mode/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`from-zero-bootstrap`](./from-zero-bootstrap/) | 已实现 | requirements.md · design.md | 2026-11-06 |
 | [`glossary-collect`](./glossary-collect/) | 实施中 | design.md | 2026-11-06 |
 | [`iam-multi-system`](./iam-multi-system/) | 待评审 | requirements.md · design.md | 2026-11-06 |

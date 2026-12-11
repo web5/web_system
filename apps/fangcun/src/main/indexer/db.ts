@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { indexPath } from '../config';
+import { artifactsDir, indexPath } from '../config';
+import { migrateIndex } from './schema';
 
 /**
  * 本地索引库（node:sqlite / FTS5）。
@@ -17,9 +18,8 @@ import { indexPath } from '../config';
  *   - chunks 增列 heading_path（标题路径，检索解释里直接当「哪一节」用）。
  */
 
-export const SCHEMA_VERSION = '1';
-
-const SCHEMA = `
+/** 基础表（v1 形态）：新库先建它，再交给 migrateIndex 逐版升级 */
+export const BASE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS files (
   sha256       TEXT NOT NULL,
   sensitivity  TEXT NOT NULL DEFAULT 'normal',
   text_status  TEXT NOT NULL DEFAULT 'indexed',
+  detail       TEXT NOT NULL DEFAULT '',
   indexed_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_files_workspace ON files(workspace_id);
@@ -107,6 +108,7 @@ export interface FileRow {
   ext: string;
   sha256: string;
   text_status: string;
+  detail: string;
 }
 
 export interface ChunkRow {
@@ -122,17 +124,44 @@ export interface ChunkRow {
   text: string;
 }
 
+/** 表里有没有某列（PRAGMA table_info） */
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return rows.some((r) => String(r.name) === column);
+}
+
+/** 幂等补列：老库升级不重建表（schema v1 → 后续迁移都靠它打底） */
+export function ensureColumn(db: DatabaseSync, table: string, column: string, decl: string): void {
+  if (hasColumn(db, table, column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+}
+
+/** 最近一次迁移失败的原因（null = 正常）；起窗时不阻断，下次 open 自动重试 */
+let lastMigrationError: string | null = null;
+
+export function getLastMigrationError(): string | null {
+  return lastMigrationError;
+}
+
 export function openIndexDb(dbPath: string = indexPath()): DatabaseSync {
   if (dbPath !== ':memory:') mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
+  // 增量索引（watcher）与 IPC 各持一条连接：给写锁一个等待窗口，别直接抛 SQLITE_BUSY
+  db.exec('PRAGMA busy_timeout = 3000');
   db.exec('PRAGMA foreign_keys = ON');
-  db.exec(SCHEMA);
-  db.prepare('INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
-    'schema_version',
-    SCHEMA_VERSION,
-  );
+  db.exec(BASE_SCHEMA);
+  // M1：老库已有 files 表（没有 detail 列）—— ALTER 幂等补列，避免"抽不出原因"只能写日志
+  ensureColumn(db, 'files', 'detail', "TEXT NOT NULL DEFAULT ''");
+  // 🔴 版本号由迁移器写，**不再每次 open 无条件覆盖**（旧实现会让迁移永远认为已是最新）
+  try {
+    migrateIndex(db, { artifactsDir: dbPath === ':memory:' ? undefined : artifactsDir() });
+    lastMigrationError = null;
+  } catch (err) {
+    // 迁移失败（库被锁/磁盘满）：本次跳过，保留 v1 表继续可用；下次 open 重跑
+    lastMigrationError = (err as Error).message;
+  }
   return db;
 }
 
@@ -168,7 +197,7 @@ export function upsertWorkspace(db: DatabaseSync, rootPath: string): number {
 export function findFile(db: DatabaseSync, filePath: string): FileRow | null {
   const row = db
     .prepare(
-      'SELECT id, workspace_id, path, size, mtime, ext, sha256, text_status FROM files WHERE path = ?',
+      'SELECT id, workspace_id, path, size, mtime, ext, sha256, text_status, detail FROM files WHERE path = ?',
     )
     .get(filePath);
   return row ? (asRows<FileRow>([row])[0] ?? null) : null;
@@ -180,6 +209,29 @@ export function deleteFileChunks(db: DatabaseSync, fileId: number): void {
   db.prepare('DELETE FROM chunks WHERE file_id = ?').run(fileId);
 }
 
+/** 按路径删掉一个文件的索引（删块 + 删行）；磁盘文件不动 */
+export function deleteFileByPath(db: DatabaseSync, filePath: string): boolean {
+  const row = findFile(db, filePath);
+  if (!row) return false;
+  deleteFileChunks(db, row.id);
+  db.prepare('DELETE FROM files WHERE id = ?').run(row.id);
+  return true;
+}
+
+export interface FileStateRow {
+  path: string;
+  size: number;
+  mtime: number;
+}
+
+/** 对账用：某个 workspace 下所有已索引文件的 size/mtime（不读 sha，速度快） */
+export function listFileStates(db: DatabaseSync, workspaceId: number): FileStateRow[] {
+  const rows = db
+    .prepare('SELECT path, size, mtime FROM files WHERE workspace_id = ?')
+    .all(workspaceId) as unknown as FileStateRow[];
+  return rows.map((r) => ({ path: String(r.path), size: Number(r.size), mtime: Number(r.mtime) }));
+}
+
 export interface UpsertFileInput {
   workspaceId: number;
   path: string;
@@ -188,6 +240,8 @@ export interface UpsertFileInput {
   ext: string;
   sha256: string;
   textStatus: TextStatus;
+  /** 抽不出/失败的原因（人话），成功时为空 */
+  detail?: string;
   indexedAt: string;
 }
 
@@ -196,7 +250,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
   const existing = findFile(db, input.path);
   if (existing) {
     db.prepare(
-      'UPDATE files SET workspace_id = ?, size = ?, mtime = ?, ext = ?, sha256 = ?, text_status = ?, indexed_at = ? WHERE id = ?',
+      'UPDATE files SET workspace_id = ?, size = ?, mtime = ?, ext = ?, sha256 = ?, text_status = ?, detail = ?, indexed_at = ? WHERE id = ?',
     ).run(
       input.workspaceId,
       input.size,
@@ -204,6 +258,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
       input.ext,
       input.sha256,
       input.textStatus,
+      (input.detail ?? '').slice(0, 300),
       input.indexedAt,
       existing.id,
     );
@@ -211,7 +266,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
   }
   const res = db
     .prepare(
-      'INSERT INTO files(workspace_id, path, size, mtime, ext, sha256, sensitivity, text_status, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO files(workspace_id, path, size, mtime, ext, sha256, sensitivity, text_status, detail, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .run(
       input.workspaceId,
@@ -222,6 +277,7 @@ export function upsertFile(db: DatabaseSync, input: UpsertFileInput): number {
       input.sha256,
       'normal',
       input.textStatus,
+      (input.detail ?? '').slice(0, 300),
       input.indexedAt,
     );
   return Number(res.lastInsertRowid);
@@ -236,17 +292,30 @@ export interface ChunkInput {
   charStart: number;
   charEnd: number;
   text: string;
+  /** pdf 页码（其它格式为空） */
+  page?: number | null;
   /** 已切分好的 token 串（含标题路径加权） */
   tokens: string;
 }
 
 export function insertChunks(db: DatabaseSync, fileId: number, chunks: ChunkInput[]): void {
   const stmt = db.prepare(
-    'INSERT INTO chunks(file_id, kind, ordinal, heading_path, line_start, line_end, char_start, char_end, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO chunks(file_id, kind, ordinal, heading_path, page, line_start, line_end, char_start, char_end, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const fts = db.prepare('INSERT INTO chunks_fts(tokens, chunk_id) VALUES (?, ?)');
   for (const c of chunks) {
-    const res = stmt.run(fileId, c.kind, c.ordinal, c.headingPath, c.lineStart, c.lineEnd, c.charStart, c.charEnd, c.text);
+    const res = stmt.run(
+      fileId,
+      c.kind,
+      c.ordinal,
+      c.headingPath,
+      c.page ?? null,
+      c.lineStart,
+      c.lineEnd,
+      c.charStart,
+      c.charEnd,
+      c.text,
+    );
     fts.run(c.tokens, Number(res.lastInsertRowid));
   }
 }

@@ -398,6 +398,180 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       `已用 ${String(usageRes.total)} / ${String(usageRes.quota)} · 剩余 ${String(usageRes.remaining)}`,
     );
 
+    // ①e2 M1a 首页（模块工作台）：7 个模块卡可见；随后切到工作台，后面的 DOM 断言都在工作台里
+    const homeCards = (await win.webContents.executeJavaScript(
+      `(() => {
+         const els = Array.from(document.querySelectorAll('[data-action="module-card"]'));
+         const home = document.querySelector('.home');
+         const firstCard = els[0];
+         const actions = document.querySelectorAll('.topbar .actions button');
+         return {
+           count: els.length,
+           ids: els.map((e) => e.getAttribute('data-module-id') || ''),
+           homeWidth: Math.round(home ? home.getBoundingClientRect().width : 0),
+           cardWidth: Math.round(firstCard ? firstCard.getBoundingClientRect().width : 0),
+           topButtons: actions.length,
+         };
+       })()`,
+    )) as { count: number; ids: string[]; homeWidth: number; cardWidth: number; topButtons: number };
+    record('首页 7 个模块卡', homeCards.count === 7, `模块=${homeCards.ids.join(',')}`);
+    // B-2 回归：首页被 grid 塞进 216px 第一列 / 顶栏堆了工作台按钮（2026-12-11 实拍发现）
+    record(
+      '首页布局铺满 + 顶栏不堆按钮',
+      homeCards.homeWidth > 800 && homeCards.cardWidth > 180 && homeCards.topButtons <= 5,
+      `首页宽=${homeCards.homeWidth}px · 卡片宽=${homeCards.cardWidth}px · 顶栏按钮=${homeCards.topButtons}`,
+    );
+
+    // ①e2a 聪明度卡：有分或明确「数据不足」（不编分数），有分时能打开明细
+    const smartnessUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const card = document.querySelector('[data-action="smartness-card"]');
+      const state = card ? card.getAttribute('data-state') || '' : 'missing';
+      const text = card ? card.textContent || '' : '';
+      let opened = false;
+      let closed = true;
+      if (state === 'scored') {
+        card?.click();
+        await sleep(160);
+        opened = Boolean(document.querySelector('[data-action="smartness-drawer"]'));
+        document.querySelector('[data-action="smartness-close"]')?.click();
+        await sleep(120);
+        closed = !document.querySelector('[data-action="smartness-drawer"]');
+      }
+      return { state, text, opened, closed };
+    })()`)) as { state: string; text: string; opened: boolean; closed: boolean };
+    record(
+      '首页聪明度：有分或明确数据不足（不编分数）',
+      (smartnessUi.state === 'scored' || smartnessUi.state === 'building') &&
+        (smartnessUi.state !== 'scored' || (smartnessUi.opened && smartnessUi.closed)),
+      `state=${smartnessUi.state} · 明细=${smartnessUi.opened}/${smartnessUi.closed} · ${smartnessUi.text.slice(0, 40)}`,
+    );
+
+    // ①e2b M1b-1 写作模式三栏骨架：左目录 / 中编辑器 / 右刻度 / 底部 AI 输入
+    const writingUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-module-id=\"writing\"]')?.click();
+      await sleep(240);
+      const root = document.querySelector('[data-view=\"writing\"]');
+      const editor = document.querySelector('.wm-editor .ProseMirror');
+      const input = document.querySelector('[data-action=\"wm-input\"]');
+      const gutter = document.querySelector('[data-action=\"cg-root\"]');
+      const rows = document.querySelectorAll('[data-action=\"wm-row\"]').length;
+      return { root: Boolean(root), editor: Boolean(editor), input: Boolean(input), gutter: Boolean(gutter), rows };
+    })()`)) as { root: boolean; editor: boolean; input: boolean; gutter: boolean; rows: number };
+    record(
+      '写作模式：三栏骨架',
+      writingUi.root && writingUi.editor && writingUi.input && writingUi.gutter && writingUi.rows > 0,
+      `三栏=${writingUi.root} · 编辑器=${writingUi.editor} · 输入=${writingUi.input} · 刻度=${writingUi.gutter} · 目录行=${writingUi.rows}`,
+    );
+
+    // ①e2c M1b-2 改动刻度：注入一条合成提案（原文里没有 → stale），断言刻度出现且可全拒绝收起
+    win.webContents.send('ai:event', {
+      type: 'artifact_proposal',
+      proposal: {
+        edits: [{ find: '这句在冒烟文档里不存在', replace: '替换文本' }],
+        docPath: file,
+        reason: 'smoke-gutter',
+      },
+    } as unknown as Parameters<typeof win.webContents.send>[1]);
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    const gutterUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const marks = Array.from(document.querySelectorAll('[data-action=\"cg-marker\"]'));
+      const status = marks[0]?.getAttribute('data-status') || '';
+      marks[0]?.click();
+      await sleep(120);
+      document.querySelector('[data-action=\"cg-reject\"]')?.click();
+      await sleep(160);
+      return { count: marks.length, status, cleared: document.querySelectorAll('[data-action=\"cg-marker\"]').length === 0 };
+    })()`)) as { count: number; status: string; cleared: boolean };
+    record(
+      '改动刻度：合成提案 → stale 刻度 → 全拒绝收起',
+      gutterUi.count === 1 && gutterUi.status === 'stale' && gutterUi.cleared,
+      `刻度=${gutterUi.count} · 状态=${gutterUi.status} · 收起=${gutterUi.cleared}`,
+    );
+
+    // ①e2d 保存三选一：有未决改动时点保存必须先问（不静默覆盖）
+    win.webContents.send('ai:event', {
+      type: 'artifact_proposal',
+      proposal: { edits: [{ find: '另一句不存在的原文', replace: 'x' }], docPath: file, reason: 'smoke-save' },
+    } as unknown as Parameters<typeof win.webContents.send>[1]);
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    const saveGuard = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-action="wm-save"]')?.click();
+      await sleep(220);
+      const modal = document.querySelector('[data-action="save-confirm"]');
+      const buttons = modal ? modal.querySelectorAll('button').length : 0;
+      document.querySelector('[data-action="save-cancel"]')?.click();
+      await sleep(120);
+      return { modal: Boolean(modal), buttons, closed: !document.querySelector('[data-action="save-confirm"]') };
+    })()`)) as { modal: boolean; buttons: number; closed: boolean };
+    record(
+      '保存护栏：未决改动 → 三选一 → 取消',
+      saveGuard.modal && saveGuard.buttons === 3 && saveGuard.closed,
+      `弹层=${saveGuard.modal} · 按钮=${saveGuard.buttons} · 关闭=${saveGuard.closed}`,
+    );
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"cg-marker\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"cg-reject\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    // ①e3 M1a-2 空间浏览浮层：打开 → 目录树有行 → 关闭（Esc 由组件监听，这里点 ✕）
+    const spaceUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      document.querySelector('[data-action="space-open"]')?.click();
+      await sleep(260);
+      const panel = document.querySelector('.space-browser');
+      const rows = document.querySelectorAll('[data-action="space-row"]').length;
+      document.querySelector('[data-action="space-close"]')?.click();
+      await sleep(160);
+      return { opened: Boolean(panel), rows, closed: !document.querySelector('.space-browser') };
+    })()`)) as { opened: boolean; rows: number; closed: boolean };
+    record(
+      '空间浏览：打开 / 目录树 / 关闭',
+      spaceUi.opened && spaceUi.rows > 0 && spaceUi.closed,
+      `打开=${spaceUi.opened} · 行=${spaceUi.rows} · 关闭=${spaceUi.closed}`,
+    );
+
+    // ①e5 M1c 修改授权：空间外默认拒 → 授权可写 → 撤销即失效（真 IPC + 真 grants.json）
+    const grantProbe = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const p = ${JSON.stringify(path.join(os.homedir(), '.fangcun-smoke-grant.md'))};
+      const before = await window.desktopAPI.grant.check({ path: p, level: 'edit' });
+      const saved = await window.desktopAPI.grant.save({ path: p, level: 'edit', scope: 'file', duration: 'session' });
+      const after = await window.desktopAPI.grant.check({ path: p, level: 'edit' });
+      const id = saved.grant?.id;
+      const revoked = id ? await window.desktopAPI.grant.revoke({ id }) : { ok: false };
+      await sleep(80);
+      const final = await window.desktopAPI.grant.check({ path: p, level: 'edit' });
+      return { before: before.allowed, after: after.allowed, revoked: revoked.ok, final: final.allowed };
+    })()`)) as { before: boolean; after: boolean; revoked: boolean; final: boolean };
+    record(
+      '修改授权：默认拒绝 → 授权可写 → 撤销即失效',
+      grantProbe.before === false && grantProbe.after === true && grantProbe.revoked === true && grantProbe.final === false,
+      `默认=${grantProbe.before} · 授权后=${grantProbe.after} · 撤销=${grantProbe.revoked} · 撤销后=${grantProbe.final}`,
+    );
+
+    // ①e4 M1a-3：登录入口在顶栏一级可见（未登录=主色按钮；已登录=账号 chip）
+    const loginEntry = (await win.webContents.executeJavaScript(
+      `(() => ({ login: Boolean(document.querySelector('[data-action="login-open"]')),
+                 chip: Boolean(document.querySelector('[data-action="account-chip"]')) }))()`,
+    )) as { login: boolean; chip: boolean };
+    record('顶栏登录入口', loginEntry.login || loginEntry.chip, `登录按钮=${loginEntry.login} · 账号chip=${loginEntry.chip}`);
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
     // ①f2 设置抽屉端到端：打开 → 有「模型凭证 / 体验额度」→ 关闭
     const settingsUi = (await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -808,6 +982,16 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const kbRescan = (await win.webContents.executeJavaScript(
       `window.desktopAPI.tool.run({ name: 'kb.index', input: { path: ${JSON.stringify(kbDir)} } })`,
     )) as { ok: boolean; error?: string };
+    // 索引评测（判分零成本）：没有题集时必须明说「先出题」，不能假装 0 分
+    const evalRes = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.tool.run({ name: 'kb.eval', input: {} })",
+    )) as { ok?: boolean; error?: string; data?: { samples?: number } };
+    record(
+      '索引评测：无题集时提示先出题',
+      evalRes.ok === true || /出题/.test(String(evalRes.error ?? '')),
+      evalRes.ok === true ? `已判分 ${String(evalRes.data?.samples ?? 0)} 条` : String(evalRes.error ?? '-').slice(0, 60),
+    );
+
     record(
       '索引：目录不存在时明确报错（不假装成功）',
       kbRescan.ok === false,
