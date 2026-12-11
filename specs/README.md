@@ -48,7 +48,7 @@
 | [`fangcun-approvals`](./fangcun-approvals/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-conversation`](./fangcun-conversation/) | 实施中 | requirements.md · design.md | 2026-12-11 |
-| [`fangcun-edit-authorization`](./fangcun-edit-authorization/) | 已评审确认 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-edit-authorization`](./fangcun-edit-authorization/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-home-modules`](./fangcun-home-modules/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-index-evaluation`](./fangcun-index-evaluation/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-memory`](./fangcun-memory/) | 实施中 | requirements.md · design.md | 2026-12-11 |
