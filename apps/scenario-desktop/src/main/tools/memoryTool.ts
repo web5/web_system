@@ -36,7 +36,14 @@ export const memoryProposeTool: ToolSpec = {
       return {
         ok: true,
         as_of: nowIso(),
-        data: { id: entry.id, status: entry.status, note: '已提议，等待用户在「记忆」里确认' },
+        data: entry.duplicate
+          ? {
+              id: entry.id,
+              status: entry.status,
+              duplicate: true,
+              note: '已存在相似记忆，本次未重复写入；如需修改请先在记忆面板忽略旧条目',
+            }
+          : { id: entry.id, status: entry.status, duplicate: false, note: '已提议，等待用户在「记忆」里确认' },
       };
     } catch (err) {
       return { ok: false, as_of: nowIso(), error: (err as Error).message };

@@ -62,3 +62,27 @@ describe('长期记忆', () => {
     expect(() => proposeMemory({ text: '   ' }, dbPath)).toThrow(/不能为空/);
   });
 });
+
+describe('写入前去重', () => {
+  it('相同内容第二次提议 → 返回已有条目，不新增', () => {
+    const a = proposeMemory({ text: '作者写文章偏好先给结论，再给证据' }, dbPath);
+    const b = proposeMemory({ text: '作者写文章偏好先给结论，再给证据。' }, dbPath);
+    expect(b.duplicate).toBe(true);
+    expect(b.id).toBe(a.id);
+    expect(listMemories(dbPath).pending).toHaveLength(1);
+  });
+
+  it('近义改写（先给结论/再展开论据）也识别为重复', () => {
+    proposeMemory({ text: '作者写文章时要求先给结论，再展开论据。' }, dbPath);
+    const b = proposeMemory({ text: '作者写文章偏好先给结论，再给证据。' }, dbPath);
+    expect(b.duplicate).toBe(true);
+    expect(listMemories(dbPath).pending).toHaveLength(1);
+  });
+
+  it('不同主题不误判', () => {
+    proposeMemory({ text: '作者偏好用蓝色标记风险项' }, dbPath);
+    const b = proposeMemory({ text: '作者写文章先给结论再给证据' }, dbPath);
+    expect(b.duplicate).toBeFalsy();
+    expect(listMemories(dbPath).pending).toHaveLength(2);
+  });
+});

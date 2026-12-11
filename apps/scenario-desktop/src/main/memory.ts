@@ -17,6 +17,8 @@ export type MemoryStatus = 'pending' | 'active' | 'archived';
 export type MemoryConfidence = 'high' | 'medium' | 'low';
 
 export interface MemoryEntry {
+  /** 仅 proposeMemory 返回值用：true 表示命中相似记忆、本次未写入 */
+  duplicate?: boolean;
   id: string;
   kind: MemoryKind;
   text: string;
@@ -77,10 +79,49 @@ function toEntry(row: Row): MemoryEntry {
   };
 }
 
+function normalizeForCompare(text: string): string {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+function bigrams(text: string): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < text.length - 1; i += 1) out.add(text.slice(i, i + 2));
+  return out;
+}
+
+/** 字符二元组 Dice 相似度；包含关系直接 1。用于写入前识别重复记忆。 */
+export function memorySimilarity(a: string, b: string): number {
+  const x = normalizeForCompare(a);
+  const y = normalizeForCompare(b);
+  if (x.length === 0 || y.length === 0) return 0;
+  if (x === y || x.includes(y) || y.includes(x)) return 1;
+  const bx = bigrams(x);
+  const by = bigrams(y);
+  let common = 0;
+  for (const g of bx) if (by.has(g)) common += 1;
+  return (2 * common) / (bx.size + by.size);
+}
+
+function findSimilar(input: MemoryInput, dbPath?: string): MemoryEntry | null {
+  const text = String(input.text ?? '').trim();
+  const { active, pending } = listMemories(dbPath);
+  for (const m of [...active, ...pending]) {
+    const subjectMatch =
+      input.subject && m.subject && input.subject.trim() === m.subject.trim() && m.predicate === String(input.predicate ?? '');
+    if (subjectMatch) return { ...m, duplicate: true };
+    if (memorySimilarity(text, m.text) >= 0.52) return { ...m, duplicate: true };
+  }
+  return null;
+}
+
 export function proposeMemory(input: MemoryInput, dbPath?: string): MemoryEntry {
   const text = String(input.text ?? '').trim();
   if (text.length === 0) throw new Error('记忆内容不能为空');
   if (input.sensitivity === 'secret') throw new Error('secret 级别不写库（D-M06）');
+  const similar = findSimilar(input, dbPath);
+  if (similar) return similar;
   const now = new Date().toISOString();
   const entry: MemoryEntry = {
     id: `mem_${Date.now().toString(36)}_${randomUUID().slice(0, 8)}`,
