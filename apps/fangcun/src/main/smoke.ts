@@ -1036,8 +1036,10 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     // ⑧e 索引评测闭环（真模型，`SCENARIO_EVAL_SMOKE=1` 才跑）：出题 → 判分 → Index Lift
     if (process.env['SCENARIO_EVAL_SMOKE'] === '1') {
       const evalItems = Math.max(1, Math.min(Number(process.env['SCENARIO_EVAL_ITEMS'] ?? 10) || 10, 200));
+      const evalMinutes = Number(process.env['SCENARIO_EVAL_MINUTES'] ?? 0);
+      const deadlineArg = Number.isFinite(evalMinutes) && evalMinutes >= 1 ? `, deadlineMs: ${Math.floor(evalMinutes) * 60_000}` : '';
       const evalBuild = (await win.webContents.executeJavaScript(
-        `window.desktopAPI.tool.run({ name: 'kb.eval.build', input: { maxItems: ${evalItems}, force: true } })`,
+        `window.desktopAPI.tool.run({ name: 'kb.eval.build', input: { maxItems: ${evalItems}, force: true${deadlineArg} } })`,
       )) as { ok?: boolean; error?: string; data?: { items?: unknown[]; dropped?: unknown[]; calls?: number; summary?: string } };
       record(
         '评测：自建题集（真模型）',
