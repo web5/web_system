@@ -194,6 +194,73 @@ importers:
         specifier: ^2.2.0
         version: 2.2.12(typescript@5.6.3)
 
+  apps/fangcun:
+    dependencies:
+      '@fangcun/collab':
+        specifier: workspace:*
+        version: link:../../packages/collab-core
+      '@fangcun/core':
+        specifier: workspace:*
+        version: link:../../packages/scenario-core
+      '@tiptap/extension-collaboration':
+        specifier: ^2.11.5
+        version: 2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)(y-prosemirror@1.3.7(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.3)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
+      '@tiptap/extension-table':
+        specifier: 2.11.5
+        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)
+      '@tiptap/extension-table-cell':
+        specifier: 2.11.5
+        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))
+      '@tiptap/extension-table-header':
+        specifier: 2.11.5
+        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))
+      '@tiptap/extension-table-row':
+        specifier: 2.11.5
+        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))
+      '@tiptap/starter-kit':
+        specifier: ^2.11.5
+        version: 2.27.3
+      '@tiptap/vue-3':
+        specifier: ^2.11.5
+        version: 2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)(vue@3.5.31(typescript@5.9.3))
+      pinia:
+        specifier: ^2.3.0
+        version: 2.3.1(typescript@5.9.3)(vue@3.5.31(typescript@5.9.3))
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.31(typescript@5.9.3)
+      yjs:
+        specifier: ^13.6.20
+        version: 13.6.33
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.0
+        version: 22.20.7
+      '@vitejs/plugin-vue':
+        specifier: ^6.0.0
+        version: 6.1.1(vite@7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0))(vue@3.5.31(typescript@5.9.3))
+      electron:
+        specifier: 45.1.0
+        version: 45.1.0
+      electron-vite:
+        specifier: 6.0.0
+        version: 6.0.0(@swc/core@1.15.43)(vite@7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0))
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vite:
+        specifier: 7.3.7
+        version: 7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0)
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0)(less@4.5.1)(sass@1.98.0)(terser@5.49.0)
+      vue-tsc:
+        specifier: ^2.1.10
+        version: 2.2.12(typescript@5.9.3)
+
   apps/kedou-ai-minigram:
     devDependencies:
       '@types/jest':
@@ -299,116 +366,6 @@ importers:
       vue-tsc:
         specifier: ^2.2.12
         version: 2.2.12(typescript@5.5.4)
-
-  apps/fangcun:
-    dependencies:
-      '@fangcun/collab':
-        specifier: workspace:*
-        version: link:../../packages/collab-core
-      '@fangcun/core':
-        specifier: workspace:*
-        version: link:../../packages/scenario-core
-      '@tiptap/extension-collaboration':
-        specifier: ^2.11.5
-        version: 2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)(y-prosemirror@1.3.7(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.3)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
-      '@tiptap/extension-table':
-        specifier: 2.11.5
-        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)
-      '@tiptap/extension-table-cell':
-        specifier: 2.11.5
-        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))
-      '@tiptap/extension-table-header':
-        specifier: 2.11.5
-        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))
-      '@tiptap/extension-table-row':
-        specifier: 2.11.5
-        version: 2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))
-      '@tiptap/starter-kit':
-        specifier: ^2.11.5
-        version: 2.27.3
-      '@tiptap/vue-3':
-        specifier: ^2.11.5
-        version: 2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)(vue@3.5.31(typescript@5.9.3))
-      pinia:
-        specifier: ^2.3.0
-        version: 2.3.1(typescript@5.9.3)(vue@3.5.31(typescript@5.9.3))
-      vue:
-        specifier: ^3.5.13
-        version: 3.5.31(typescript@5.9.3)
-      yjs:
-        specifier: ^13.6.20
-        version: 13.6.33
-      zod:
-        specifier: ^3.25.76
-        version: 3.25.76
-    devDependencies:
-      '@types/node':
-        specifier: ^22.20.0
-        version: 22.20.7
-      '@vitejs/plugin-vue':
-        specifier: ^6.0.0
-        version: 6.1.1(vite@7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0))(vue@3.5.31(typescript@5.9.3))
-      electron:
-        specifier: 45.1.0
-        version: 45.1.0(supports-color@8.1.1)
-      electron-vite:
-        specifier: 6.0.0
-        version: 6.0.0(@swc/core@1.15.43)(supports-color@8.1.1)(vite@7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0))
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vite:
-        specifier: 7.3.7
-        version: 7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0(supports-color@8.1.1))(less@4.5.1)(sass@1.98.0)(supports-color@8.1.1)(terser@5.49.0)
-      vue-tsc:
-        specifier: ^2.1.10
-        version: 2.2.12(typescript@5.9.3)
-      '@tiptap/starter-kit':
-        specifier: ^2.11.5
-        version: 2.27.3
-      '@tiptap/vue-3':
-        specifier: ^2.11.5
-        version: 2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)(vue@3.5.31(typescript@5.9.3))
-      pinia:
-        specifier: ^2.3.0
-        version: 2.3.1(typescript@5.9.3)(vue@3.5.31(typescript@5.9.3))
-      vue:
-        specifier: ^3.5.13
-        version: 3.5.31(typescript@5.9.3)
-      yjs:
-        specifier: ^13.6.20
-        version: 13.6.33
-      zod:
-        specifier: ^3.25.76
-        version: 3.25.76
-    devDependencies:
-      '@types/node':
-        specifier: ^22.20.0
-        version: 22.20.7
-      '@vitejs/plugin-vue':
-        specifier: ^6.0.0
-        version: 6.1.1(vite@7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0))(vue@3.5.31(typescript@5.9.3))
-      electron:
-        specifier: 45.1.0
-        version: 45.1.0
-      electron-vite:
-        specifier: 6.0.0
-        version: 6.0.0(@swc/core@1.15.43)(vite@7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0))
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vite:
-        specifier: 7.3.7
-        version: 7.3.7(@types/node@22.20.7)(less@4.5.1)(sass@1.98.0)(terser@5.49.0)
-      vitest:
-        specifier: ^3.2.7
-        version: 3.2.7(@types/node@22.20.7)(jsdom@26.1.0)(less@4.5.1)(sass@1.98.0)(terser@5.49.0)
-      vue-tsc:
-        specifier: ^2.1.10
-        version: 2.2.12(typescript@5.9.3)
 
   apps/shell:
     dependencies:
@@ -4687,6 +4644,27 @@ packages:
     resolution: {integrity: sha512-9Ax1UIRDOdPk/bGnHbKM39Bw+Zb0PV8IInlT6hr8K1or0wWZuiyE4zlKP3bhAB6IcDr4mJLJQ6TEmxKihivC5A==}
     peerDependencies:
       '@tiptap/core': ^2.7.0
+
+  '@tiptap/extension-table-cell@2.11.5':
+    resolution: {integrity: sha512-S967Au0pgeULstP3FaasOf/LEh72p61Ooh1PcUMF/az4x8EeGgpcEUARpVUxsGxLFvogv6LmhPHZdtcGgdHcBw==}
+    peerDependencies:
+      '@tiptap/core': ^2.7.0
+
+  '@tiptap/extension-table-header@2.11.5':
+    resolution: {integrity: sha512-O1iBtzZP1XZDi4h1Xmgq1T63il+fpKPvBIMZ0JJH9TyCw5i5rcrMLL2dyy5zaWK3BFRJuYBNSke4c+VWnr/g6w==}
+    peerDependencies:
+      '@tiptap/core': ^2.7.0
+
+  '@tiptap/extension-table-row@2.11.5':
+    resolution: {integrity: sha512-+/VWhCuW24BcM5aaIc/f0bC6ZR1Q5gnuqw13MIo7gyPx7iIY6BXK8roGiZSs8wYAN4uBEf3EKFm0bSZwQuAeyg==}
+    peerDependencies:
+      '@tiptap/core': ^2.7.0
+
+  '@tiptap/extension-table@2.11.5':
+    resolution: {integrity: sha512-NKXLhKWdAdURklm98YkCd2ai4fh8jY8HS/+X2s/2QiQt8Z98CU1keCm35fJEEExM234iB/hCqG5vY4JgTc0Tvw==}
+    peerDependencies:
+      '@tiptap/core': ^2.7.0
+      '@tiptap/pm': ^2.7.0
 
   '@tiptap/extension-text-style@2.27.3':
     resolution: {integrity: sha512-Z4ZKju7vA2vUCeWVgEWERHvnln6XtgEMcb29xW8i25dSrw5Qefn/b+ym7JPkaMvjWbbQ+5VtECiaEYdL3rRH6Q==}
@@ -11599,27 +11577,6 @@ packages:
   zrender@6.1.0:
     resolution: {integrity: sha512-oEGMDB6pOP2S6OwRR4PdVv610zrjnA3Bh+JnSG12fYJlBKjtNAoEb5fSUoCOOINlH96I2fU38/A2UpRKs67xYQ==}
 
-  '@tiptap/extension-table-cell@2.11.5':
-    resolution: {integrity: sha512-S967Au0pgeULstP3FaasOf/LEh72p61Ooh1PcUMF/az4x8EeGgpcEUARpVUxsGxLFvogv6LmhPHZdtcGgdHcBw==}
-    peerDependencies:
-      '@tiptap/core': ^2.7.0
-
-  '@tiptap/extension-table-header@2.11.5':
-    resolution: {integrity: sha512-O1iBtzZP1XZDi4h1Xmgq1T63il+fpKPvBIMZ0JJH9TyCw5i5rcrMLL2dyy5zaWK3BFRJuYBNSke4c+VWnr/g6w==}
-    peerDependencies:
-      '@tiptap/core': ^2.7.0
-
-  '@tiptap/extension-table-row@2.11.5':
-    resolution: {integrity: sha512-+/VWhCuW24BcM5aaIc/f0bC6ZR1Q5gnuqw13MIo7gyPx7iIY6BXK8roGiZSs8wYAN4uBEf3EKFm0bSZwQuAeyg==}
-    peerDependencies:
-      '@tiptap/core': ^2.7.0
-
-  '@tiptap/extension-table@2.11.5':
-    resolution: {integrity: sha512-NKXLhKWdAdURklm98YkCd2ai4fh8jY8HS/+X2s/2QiQt8Z98CU1keCm35fJEEExM234iB/hCqG5vY4JgTc0Tvw==}
-    peerDependencies:
-      '@tiptap/core': ^2.7.0
-      '@tiptap/pm': ^2.7.0
-
 snapshots:
 
   '@ampproject/remapping@2.3.0':
@@ -15350,6 +15307,23 @@ snapshots:
   '@tiptap/extension-strike@2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
     dependencies:
       '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
+
+  '@tiptap/extension-table-cell@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
+    dependencies:
+      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
+
+  '@tiptap/extension-table-header@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
+    dependencies:
+      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
+
+  '@tiptap/extension-table-row@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
+    dependencies:
+      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
+
+  '@tiptap/extension-table@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)':
+    dependencies:
+      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
+      '@tiptap/pm': 2.27.3
 
   '@tiptap/extension-text-style@2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
     dependencies:
@@ -24877,21 +24851,3 @@ snapshots:
   zrender@6.1.0:
     dependencies:
       tslib: 2.3.0
-
-  '@tiptap/extension-table-cell@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
-    dependencies:
-      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
-
-  '@tiptap/extension-table-header@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
-    dependencies:
-      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
-
-  '@tiptap/extension-table-row@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))':
-    dependencies:
-      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
-
-  '@tiptap/extension-table@2.11.5(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)':
-    dependencies:
-      '@tiptap/core': 2.27.3(@tiptap/pm@2.27.3)
-      '@tiptap/pm': 2.27.3
-
