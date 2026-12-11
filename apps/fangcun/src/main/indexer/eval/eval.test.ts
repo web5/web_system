@@ -90,19 +90,35 @@ describe('自建评测集', () => {
     const ask = async (prompt: string): Promise<string> => {
       n += 1;
       if (prompt.includes('能否回答')) return '{"answerable":true}';
-      if (n === 1) return `{"query":"${LONG_TEXT.slice(0, 12)}","mustTerms":["净息差"]}`; // 抄原文 → leaked
+      // 第一版抄原文 → 触发「改写」；改写版换成正常问句（这条链路要能救回来，而不是直接丢）
+      if (n === 1) return `{"query":"${LONG_TEXT.slice(0, 12)}","mustTerms":["净息差"]}`;
+      if (prompt.includes('上一版太像原文')) return '{"query":"这家公司净息差和手续费收入怎么样","mustTerms":["净息差"]}';
       if (prompt.includes('年报-1')) return '{"query":"第二家公司的净息差是多少","mustTerms":["净息差"]}';
       return '{"query":"年报里的净息差和手续费收入怎么样","mustTerms":["净息差","手续费"]}';
     };
     const res = await generateEvalSet(db, { ask, corpusHash: corpusHashOf(db), maxItems: 3, perFile: 1 });
     expect(res.calls).toBeGreaterThan(0);
     expect(res.items.length).toBeGreaterThanOrEqual(1);
-    expect(res.dropped.some((d) => d.reason === 'leaked')).toBe(true);
+    // 改写救回来了 → 不该记 leaked
+    expect(res.dropped.some((d) => d.reason === 'leaked')).toBe(false);
     for (const item of res.items) {
       expect(item.goldPath).toContain('/space/');
       expect(item.corpusHash).toBe(corpusHashOf(db));
       expect(item.intent).toMatch(/find_/);
     }
+    db.close();
+  });
+
+  it('改写后仍抄原文 → 丢弃并计入 droppedByReason.leaked', async () => {
+    const { db } = seedDb();
+    const ask = async (prompt: string): Promise<string> => {
+      if (prompt.includes('能否回答')) return '{"answerable":true}';
+      return `{"query":"${LONG_TEXT.slice(0, 12)}","mustTerms":["净息差"]}`;
+    };
+    const res = await generateEvalSet(db, { ask, corpusHash: 'x', maxItems: 1, perFile: 1, maxCalls: 6 });
+    expect(res.items).toHaveLength(0);
+    expect(res.droppedByReason.leaked).toBeGreaterThanOrEqual(1);
+    expect(Object.values(res.droppedByReason).reduce((a, b) => a + b, 0)).toBe(res.dropped.length);
     db.close();
   });
 

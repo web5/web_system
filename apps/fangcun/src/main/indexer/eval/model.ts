@@ -16,12 +16,26 @@ export interface EvalAskOptions {
 
 export function createEvalAsk(opts: EvalAskOptions = {}): (prompt: string) => Promise<string> {
   const cfg = opts.cfg ?? loadConfig();
-  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const timeoutMs = opts.timeoutMs ?? 15_000;
   const maxTokens = opts.maxTokens ?? 400;
 
   return async (prompt: string): Promise<string> => {
     if (cfg.provider !== 'openai') throw new Error('评测只支持 openai 兼容通道');
     if (!cfg.token) throw new Error('没有可用的模型凭证');
+    // 出题是长串调用：一次网络抖动不该让整批作废（实测 50 题时碰到过 fetch failed）
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await callOnce(prompt);
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 1) await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('模型调用失败');
+  };
+
+  async function callOnce(prompt: string): Promise<string> {
     const res = await fetch(chatCompletionsUrl(cfg), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.token}` },
@@ -42,5 +56,5 @@ export function createEvalAsk(opts: EvalAskOptions = {}): (prompt: string) => Pr
       choices?: Array<{ message?: { content?: string } }>;
     };
     return String(json.choices?.[0]?.message?.content ?? '');
-  };
+  }
 }

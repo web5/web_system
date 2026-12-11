@@ -44,21 +44,36 @@ export interface BuildOnceResult extends GenerateResult {
 export async function buildEvalSetOnce(
   db: DatabaseSync,
   ask: (prompt: string) => Promise<string>,
-  opts: { force?: boolean; maxItems?: number } = {},
+  opts: { force?: boolean; maxItems?: number; deadlineMs?: number } = {},
 ): Promise<BuildOnceResult> {
   const corpusHash = corpusHashOf(db);
   const existing = loadEvalSet();
   if (!opts.force && existing.length > 0 && !shouldRegenerate(existing, corpusHash)) {
-    return { items: [], dropped: [], calls: 0, saved: false, reason: '语料未变，跳过重新出题（只跑判分即可）' };
+    return {
+      items: [],
+      dropped: [],
+      droppedByReason: { unparsable: 0, unanswerable: 0, leaked: 0, duplicate: 0, budget: 0 },
+      calls: 0,
+      saved: false,
+      reason: '语料未变，跳过重新出题（只跑判分即可）',
+    };
   }
   if (existing.length > 0 && !shouldRegenerate(existing, corpusHash)) {
-    return { items: [], dropped: [], calls: 0, saved: false, reason: '语料未变（force 也无需重建）' };
+    return {
+      items: [],
+      dropped: [],
+      droppedByReason: { unparsable: 0, unanswerable: 0, leaked: 0, duplicate: 0, budget: 0 },
+      calls: 0,
+      saved: false,
+      reason: '语料未变（force 也无需重建）',
+    };
   }
 
   const generated = await generateEvalSet(db, {
     ask,
     corpusHash,
     ...(opts.maxItems ? { maxItems: opts.maxItems } : {}),
+    ...(opts.deadlineMs ? { deadlineMs: opts.deadlineMs } : {}),
   });
   if (generated.items.length === 0) {
     return { ...generated, saved: false, reason: '没有生成出可用题目（全部被校验/去泄漏丢弃）' };
