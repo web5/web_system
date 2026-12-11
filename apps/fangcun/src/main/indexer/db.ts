@@ -127,6 +127,8 @@ export function openIndexDb(dbPath: string = indexPath()): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
+  // 增量索引（watcher）与 IPC 各持一条连接：给写锁一个等待窗口，别直接抛 SQLITE_BUSY
+  db.exec('PRAGMA busy_timeout = 3000');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
   db.prepare('INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
@@ -178,6 +180,29 @@ export function findFile(db: DatabaseSync, filePath: string): FileRow | null {
 export function deleteFileChunks(db: DatabaseSync, fileId: number): void {
   db.prepare('DELETE FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE file_id = ?)').run(fileId);
   db.prepare('DELETE FROM chunks WHERE file_id = ?').run(fileId);
+}
+
+/** 按路径删掉一个文件的索引（删块 + 删行）；磁盘文件不动 */
+export function deleteFileByPath(db: DatabaseSync, filePath: string): boolean {
+  const row = findFile(db, filePath);
+  if (!row) return false;
+  deleteFileChunks(db, row.id);
+  db.prepare('DELETE FROM files WHERE id = ?').run(row.id);
+  return true;
+}
+
+export interface FileStateRow {
+  path: string;
+  size: number;
+  mtime: number;
+}
+
+/** 对账用：某个 workspace 下所有已索引文件的 size/mtime（不读 sha，速度快） */
+export function listFileStates(db: DatabaseSync, workspaceId: number): FileStateRow[] {
+  const rows = db
+    .prepare('SELECT path, size, mtime FROM files WHERE workspace_id = ?')
+    .all(workspaceId) as unknown as FileStateRow[];
+  return rows.map((r) => ({ path: String(r.path), size: Number(r.size), mtime: Number(r.mtime) }));
 }
 
 export interface UpsertFileInput {

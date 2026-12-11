@@ -12,7 +12,7 @@ export default defineConfig({
     // CI 用 Node 20（无 node:sqlite）；本地 Node 22+ 才跑 DB 相关测试
     exclude:
       nodeMajor < 22
-        ? ['**/memory.test.ts', '**/indexer/indexer.test.ts', '**/tools/openAiTools.test.ts']
+        ? ['**/memory.test.ts', '**/indexer/indexer.test.ts', '**/indexer/watcher.test.ts', '**/tools/openAiTools.test.ts']
         : [],
     include: [
       'src/**/*.test.ts',

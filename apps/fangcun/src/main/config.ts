@@ -29,6 +29,10 @@ export interface AppConfig {
   allowedRoots: string[];
   /** 声明要建索引的目录（05 §5.1 的「用户只答是/否」在 M1，V1 先显式声明） */
   indexRoots: string[];
+  /** 是否开启增量索引（fs.watch + 对账）；默认开，显式 false 才关 */
+  indexWatch: boolean;
+  /** 增量索引兜底对账间隔（分钟）；事件会丢，靠它追上 */
+  indexReconcileMinutes: number;
   /** 允许写入的目录（F5）：默认只有 ~/.scenariodesk/artifacts */
   writeRoots: string[];
   /**
@@ -328,6 +332,9 @@ export function loadConfig(): AppConfig {
     },
   });
 
+  const indexWatch = fileCfg.indexWatch !== false;
+  const reconcileRaw = Number(fileCfg.indexReconcileMinutes);
+  const indexReconcileMinutes = Number.isFinite(reconcileRaw) ? Math.min(Math.max(Math.floor(reconcileRaw), 1), 120) : 10;
   const workspaceRoot = typeof fileCfg.workspaceRoot === 'string' && fileCfg.workspaceRoot.trim() ? fileCfg.workspaceRoot : undefined;
   const workspaceName = typeof fileCfg.workspaceName === 'string' ? fileCfg.workspaceName : undefined;
   const workspaceId = typeof fileCfg.workspaceId === 'string' ? fileCfg.workspaceId : undefined;
@@ -352,6 +359,8 @@ export function loadConfig(): AppConfig {
     allowedRoots: [...new Set([...(roots.length > 0 ? roots : [homedir()]), ...(workspaceRoot ? [workspaceRoot] : [])])],
     // 未显式配索引目录时，默认索引工作区（空间信息处理的锚）
     indexRoots: indexRoots.length > 0 ? indexRoots : workspaceRoot ? [workspaceRoot] : [],
+    indexWatch,
+    indexReconcileMinutes,
     ...(workspaceRoot ? { workspaceRoot } : {}),
     ...(workspaceId ? { workspaceId } : {}),
     ...(workspaceName ? { workspaceName } : {}),

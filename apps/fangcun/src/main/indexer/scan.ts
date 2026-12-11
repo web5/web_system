@@ -83,14 +83,14 @@ function sha256Of(buf: Buffer, size: number): string {
   return h.digest('hex');
 }
 
-interface FileCandidate {
+export interface FileCandidate {
   path: string;
   size: number;
   mtime: number;
   ext: string;
 }
 
-async function walkFiles(
+export async function walkFiles(
   root: string,
   opts: { maxFiles: number; signal?: AbortSignal; onProgress?: ScanOptions['onProgress'] },
 ): Promise<{ files: FileCandidate[]; truncated: boolean }> {

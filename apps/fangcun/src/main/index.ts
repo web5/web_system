@@ -22,6 +22,9 @@ import type {
 } from '../shared/types';
 import { abortAgent, runAgent } from './aiBridge';
 import { appendAudit } from './audit';
+import { openIndexDb } from './indexer/db';
+import { startIndexWatcher, type IndexWatcher } from './indexer/watcher';
+import type { DatabaseSync } from 'node:sqlite';
 import { appDir, artifactsDir, configPath, loadConfig, migrateLegacyAppDir, publicSettings, saveConfig } from './config';
 import { handle, handleVoid, on } from './ipc/guard';
 import {
@@ -827,7 +830,39 @@ on('win:toggle-devtools', () => {
 });
 
 // 生命周期双钩子：退出/关窗回收 SSE，不残留连接
-app.on('before-quit', () => abortAgent());
+/** 增量索引（M1）：watcher 与它独占的库连接；退出时一起收 */
+let indexWatcher: IndexWatcher | null = null;
+let indexDb: DatabaseSync | null = null;
+
+function startIndexing(): void {
+  try {
+    const cfg = loadConfig();
+    if (!cfg.indexWatch || cfg.indexRoots.length === 0) return;
+    indexDb = openIndexDb();
+    indexWatcher = startIndexWatcher({
+      db: indexDb,
+      roots: cfg.indexRoots,
+      reconcileMs: cfg.indexReconcileMinutes * 60_000,
+    });
+  } catch {
+    // 索引是增强能力：起不来不阻断起窗，用户仍可手动 /index
+    indexWatcher = null;
+    indexDb?.close();
+    indexDb = null;
+  }
+}
+
+app.on('before-quit', () => {
+  abortAgent();
+  try {
+    indexWatcher?.stop();
+    indexDb?.close();
+  } catch {
+    /* 退出路径不抛 */
+  }
+  indexWatcher = null;
+  indexDb = null;
+});
 app.on('window-all-closed', () => {
   abortAgent();
   if (process.platform !== 'darwin') app.quit();
@@ -856,6 +891,8 @@ void app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false);
 
   createWindow();
+  // 增量索引后台启动：不阻塞首屏；失败只影响自动更新，不影响手动 /index
+  setTimeout(() => startIndexing(), 1500);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
