@@ -20,6 +20,8 @@ import { appendMessage, createConversation, getConversation, linkConversation, t
 import { activeMemoriesForInjection } from './memory';
 import { openIndexDb } from './indexer/db';
 import { buildSpatialMap } from './indexer/map';
+import { buildPrefetch } from './indexer/prefetch';
+import { citationNote, verifyCitations } from './indexer/citations';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -172,9 +174,32 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
         },
       });
     }
+    // 空间指代预取（FR-7/8）：命中指代词才搜一次，结果标「未使用可忽略」放在最后一条 user 之前
+    const prefetch = (() => {
+      try {
+        const db = openIndexDb();
+        try {
+          return buildPrefetch(req.instruction, db);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    })();
+    if (prefetch) {
+      send({ type: 'info', kind: 'prefetch', data: { note: `已预取 ${prefetch.hits.length} 条可能相关的资料（未使用可忽略）` } });
+    }
+    const chatMessages = buildChatMessages({ system, history, user: composed.prompt });
+    if (prefetch) {
+      // 插在最后一条 user 之前：近因位置，别塞进 system 尾部（那里最容易被长上下文淹没）
+      chatMessages.splice(Math.max(0, chatMessages.length - 1), 0, { role: 'system', content: prefetch.note });
+    }
     const payload: ModelPayload = {
-      messages: buildChatMessages({ system, history, user: composed.prompt }),
-      gatewayInput: composeGatewayInput({ system, history, user: composed.prompt }),
+      messages: chatMessages,
+      gatewayInput: prefetch
+        ? `${composeGatewayInput({ system, history, user: composed.prompt })}\n\n${prefetch.note}`
+        : composeGatewayInput({ system, history, user: composed.prompt }),
       ...(req.docPath ? { docPath: req.docPath } : {}),
       ...(req.selection ? { selection: req.selection } : {}),
       forceArtifact: Boolean(req.docPath) && EDIT_INTENT.test(req.instruction),
@@ -424,6 +449,25 @@ async function runModelPrompt(
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
+/** 引用校验：回答里出现 path#Lx-Ly 就回查索引；查不到只提示「待核」，不删引用（A-6） */
+function emitCitationCheck(send: (e: AiEvent) => void, answer: string): void {
+  if (!answer.includes('#L')) return;
+  try {
+    const db = openIndexDb();
+    try {
+      const res = verifyCitations(answer, db);
+      const note = citationNote(res);
+      if (note.length > 0) {
+        send({ type: 'info', kind: 'citation-check', data: { note, total: res.total, unverified: res.issues.length } });
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    // 校验失败不打断回合
+  }
+}
+
 /** OpenAI 兼容通道：流式 + tool_calls 循环（最多 10 轮工具，第 11 次只作答） */
 interface ToolCallAcc {
   id: string;
@@ -534,6 +578,7 @@ async function runOpenAiPrompt(
           data: { note: `已达 ${MAX_TOOL_ROUNDS} 轮工具上限，基于已有结果作答；要改稿请直接说改哪一段` },
         });
       }
+      emitCitationCheck(send, answer);
       // 🔴 回合收口必须发 done：否则渲染层 busy 永远停在「生成中…」
       send({ type: 'done' });
       return answer;
@@ -676,7 +721,9 @@ async function runOpenAiPrompt(
         ...(result.error !== undefined ? { error: result.error } : {}),
         as_of: result.as_of,
       });
-      const compacted = compactToolResult(result, meta.name === 'file.read' ? 20000 : 2000);
+      // 回灌上限分级：kb.* 的候选带 locator，2000 字会被硬切（实测模型只看到半截 JSON）
+      const cap = meta.name.startsWith('kb.') ? 6000 : meta.name === 'file.read' ? 20000 : 2000;
+      const compacted = compactToolResult(result, cap);
       cards.push({
         kind: 'tool',
         name: meta.name,

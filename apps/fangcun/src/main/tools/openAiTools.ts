@@ -17,6 +17,7 @@ export const MODEL_TOOL_ALLOWLIST = [
   'data.research',
   'kb.search',
   'kb.map',
+  'kb.chunk',
   'kb.stats',
   'kb.index',
   'memory.propose',
@@ -115,7 +116,7 @@ export function modelToolPromptNote(): string {
   return [
     '【可用工具】',
     'data_quote 行情 / data_fundflow 主力资金 / data_announcement 公告 / data_dragon 龙虎榜 /',
-    'data_research 研报 / kb_search 本地检索 / kb_map 空间地图 / kb_stats 索引状态 / file_read 读文件。',
+    'data_research 研报 / kb_search 本地检索 / kb_map 空间地图 / kb_chunk 取单块 / kb_stats 索引状态 / file_read 读文件。',
     '需要数据时直接调用，不要凭记忆报数；工具失败就说明失败。',
     'kb_index 会扫描目录建索引（需用户点「允许」才执行），只在需要检索本地资料时调用。',
     '长期记忆已注入 system；用户问「你记得什么/看我的记忆」时调用 memory_list 列出（sensitive 不返回）。',

@@ -104,3 +104,4 @@
 
 - 2026-12-11 建立 spec（由 17 号产品方案 §3/§4/§5 拆出，状态已评审确认）。
 - 2026-12-11 首片落地：`indexer/map.ts`（L0 ≤400 字，空空间给人话）、`search.ts`（intent/types/since/until + find_doc 文件名路由与分桶排序 + verdict/coverage/next）、`tools/kb.ts`（kb.search 增参、新增 kb.map）、`kb.stats` 进模型 allowlist、`aiBridge` 每轮注入空间地图 + 「空间优先」三条。FR-1/FR-2/FR-4/FR-5/FR-6/FR-10/FR-11 已实现；FR-3（kb.chunk）/FR-7（预取）/FR-9（引用校验）在下一片。单测 412（+7）、冒烟 54/54。
+- 2026-12-11 第二片落地：`indexer/chunkContext.ts` + `kb.chunk`（L2 单块 + 相邻块，≤1500 字）、`indexer/prefetch.ts`（指代/空间名词触发，命中 top3 注入最后一条 user 之前，无触发不预取）、`indexer/citations.ts`（locator 回查，区间重叠判定，查不到只标「待核」）、`aiBridge` 回灌上限分级（kb.* 6000）。FR-3/FR-7/FR-8/FR-9 已实现。单测 420（+8）、冒烟 54/54。

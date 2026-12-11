@@ -3,6 +3,7 @@ import { nowIso, type ToolContext, type ToolResult, type ToolSpec } from '@fangc
 import { indexPath, loadConfig } from '../config';
 import { indexStats, openIndexDb } from '../indexer/db';
 import { buildSpatialMap } from '../indexer/map';
+import { getChunkContext } from '../indexer/chunkContext';
 import type { SearchIntent } from '../indexer/search';
 import { indexSingleFile, scanAndIndex } from '../indexer/scan';
 import { searchIndex } from '../indexer/search';
@@ -185,6 +186,35 @@ async function runKbMap(): Promise<ToolResult> {
     db.close();
   }
 }
+
+async function runKbChunk(input: unknown): Promise<ToolResult> {
+  const asOf = nowIso();
+  const raw = asRecord(input);
+  const id = typeof raw['chunkId'] === 'number' ? Math.floor(raw['chunkId']) : Number(raw['chunkId']);
+  if (!Number.isFinite(id) || id <= 0) return { ok: false, as_of: asOf, error: 'chunkId 必须是正整数' };
+  const db = openIndexDb();
+  try {
+    const ctx = getChunkContext(db, id);
+    if (!ctx) return { ok: false, as_of: asOf, error: `没有这个块：${id}（可能已被重索引）` };
+    return { ok: true, as_of: asOf, data: { summary: `${ctx.locator}`, ...ctx } };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbChunkTool: ToolSpec = {
+  name: 'kb.chunk',
+  title: '取单块原文',
+  description:
+    '按 chunkId 取一块正文（≤1500 字）+ 相邻块指针。kb.search 命中后想看全文时用它，不要用 file.read 读整篇（30 页研报整读 ≈ 2 万字，只有一段有用）。',
+  risk: 'low',
+  inputSchema: {
+    type: 'object',
+    properties: { chunkId: { type: 'number', description: 'kb.search 结果里的 chunkId' } },
+    required: ['chunkId'],
+  },
+  run: runKbChunk,
+};
 
 export const kbMapTool: ToolSpec = {
   name: 'kb.map',
