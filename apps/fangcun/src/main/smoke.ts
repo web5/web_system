@@ -400,10 +400,27 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
 
     // ①e2 M1a 首页（模块工作台）：7 个模块卡可见；随后切到工作台，后面的 DOM 断言都在工作台里
     const homeCards = (await win.webContents.executeJavaScript(
-      `(() => { const els = Array.from(document.querySelectorAll('[data-action="module-card"]'));
-         return { count: els.length, ids: els.map((e) => e.getAttribute('data-module-id') || '') }; })()`,
-    )) as { count: number; ids: string[] };
+      `(() => {
+         const els = Array.from(document.querySelectorAll('[data-action="module-card"]'));
+         const home = document.querySelector('.home');
+         const firstCard = els[0];
+         const actions = document.querySelectorAll('.topbar .actions button');
+         return {
+           count: els.length,
+           ids: els.map((e) => e.getAttribute('data-module-id') || ''),
+           homeWidth: Math.round(home ? home.getBoundingClientRect().width : 0),
+           cardWidth: Math.round(firstCard ? firstCard.getBoundingClientRect().width : 0),
+           topButtons: actions.length,
+         };
+       })()`,
+    )) as { count: number; ids: string[]; homeWidth: number; cardWidth: number; topButtons: number };
     record('首页 7 个模块卡', homeCards.count === 7, `模块=${homeCards.ids.join(',')}`);
+    // B-2 回归：首页被 grid 塞进 216px 第一列 / 顶栏堆了工作台按钮（2026-12-11 实拍发现）
+    record(
+      '首页布局铺满 + 顶栏不堆按钮',
+      homeCards.homeWidth > 800 && homeCards.cardWidth > 180 && homeCards.topButtons <= 5,
+      `首页宽=${homeCards.homeWidth}px · 卡片宽=${homeCards.cardWidth}px · 顶栏按钮=${homeCards.topButtons}`,
+    );
 
     // ①e2b M1b-1 写作模式三栏骨架：左目录 / 中编辑器 / 右刻度 / 底部 AI 输入
     const writingUi = (await win.webContents.executeJavaScript(`(async () => {

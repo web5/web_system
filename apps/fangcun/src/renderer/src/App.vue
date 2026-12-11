@@ -386,6 +386,7 @@ const memoryPendingCount = computed(() => memoryPending.value.length);
 interface AuthState {
   loggedIn: boolean;
   username?: string;
+  nickname?: string;
   hasAccount: boolean;
 }
 const auth = ref<AuthState>({ loggedIn: false, hasAccount: false });
@@ -395,7 +396,7 @@ const authUsername = ref('');
 const authPassword = ref('');
 const authError = ref<string | null>(null);
 const authBusy = ref(false);
-const authName = computed(() => (auth.value.loggedIn ? auth.value.username ?? '' : ''));
+const authName = computed(() => (auth.value.loggedIn ? auth.value.nickname || auth.value.username || '' : ''));
 
 const treeRows = computed<TreeRow[]>(() => {
   const out: TreeRow[] = [];
@@ -780,6 +781,26 @@ async function submitAuth(): Promise<void> {
     await loadAuth();
     loginOpen.value = false;
     authPassword.value = '';
+    status.value = `已登录：${authName.value}`;
+  } catch (err) {
+    authError.value = (err as Error).message;
+  } finally {
+    authBusy.value = false;
+  }
+}
+
+async function submitWechat(): Promise<void> {
+  if (authBusy.value) return;
+  authBusy.value = true;
+  authError.value = null;
+  try {
+    const res = await window.desktopAPI.auth.wechatLogin();
+    if (!res.ok) {
+      authError.value = res.error ?? '微信登录失败';
+      return;
+    }
+    await loadAuth();
+    loginOpen.value = false;
     status.value = `已登录：${authName.value}`;
   } catch (err) {
     authError.value = (err as Error).message;
@@ -2277,31 +2298,35 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
           工作台
         </button>
         <button v-else class="ghost" data-action="view-home" @click="view = 'home'">首页</button>
-        <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
-        <select
-          v-if="currentDrafts.length > 0"
-          class="draft-picker"
-          data-action="draft-picker"
-          :value="currentFilePath ?? ''"
-          title="切换稿"
-          @change="switchDraft(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
-            v{{ d.version }}{{ d.version === currentDraftVersion ? '（当前）' : '' }}
-          </option>
-        </select>
-        <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
-        <button class="ghost" @click="openDoc">打开</button>
-        <button class="ghost" data-action="save" @click="requestSave">保存</button>
-        <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
-        <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
-          记忆 {{ memoryPendingCount }}
-        </button>
+        <!-- 工作台（旧三栏）专用：这些是编辑器/稿件的操作，首页与写作模式不需要（会被各自界面承担） -->
+        <template v-if="view === 'workspace'">
+          <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
+          <select
+            v-if="currentDrafts.length > 0"
+            class="draft-picker"
+            data-action="draft-picker"
+            :value="currentFilePath ?? ''"
+            title="切换稿"
+            @change="switchDraft(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
+              v{{ d.version }}{{ d.version === currentDraftVersion ? '（当前）' : '' }}
+            </option>
+          </select>
+          <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
+          <button class="ghost" @click="openDoc">打开</button>
+          <button class="ghost" data-action="save" @click="requestSave">保存</button>
+          <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
+          <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
+            记忆 {{ memoryPendingCount }}
+          </button>
+        </template>
+        <!-- 全局入口：任何视图都在 -->
         <button class="ghost" data-action="space-open" @click="openSpace">空间</button>
         <button class="ghost" data-action="products" @click="productsOpen = !productsOpen">
           产物 {{ bundles.length }}
         </button>
-        <button class="ghost" :disabled="!busy" @click="abortTurn">停止</button>
+        <button v-if="busy" class="ghost" @click="abortTurn">停止</button>
         <!-- M1a-3：登录进一级（未登录=主色按钮），旧左下面板在写作模式替换前保留 -->
         <button v-if="!auth.loggedIn" class="primary" data-action="login-open" @click="openAuth('login')">
           登录
@@ -2312,7 +2337,7 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       </div>
     </header>
 
-    <main class="body">
+    <main class="body" :class="{ 'body-single': view !== 'workspace' }">
       <HomeModules
         v-if="view === 'home'"
         :workspace-name="workspace?.name"
@@ -2769,14 +2794,25 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
 
     <div v-if="loginOpen" class="login-overlay" @click.self="loginOpen = false">
       <form class="login-card" @submit.prevent="submitAuth">
-        <h2>{{ authMode === 'login' ? '登录' : '注册本机账号' }}</h2>
+        <h2>{{ authMode === 'login' ? '登录' : '注册账号' }}</h2>
         <p class="login-note">
           {{
             authMode === 'login'
-              ? '用本机账号登录；会话只保存在本次运行。'
-              : '首次使用：设置本机用户名与密码（密码至少 6 位）。'
+              ? '微信登录或使用方寸账号登录；登录状态加密保存在本机。'
+              : '首次使用：设置用户名与密码（密码至少 6 位）。'
           }}
         </p>
+        <button
+          type="button"
+          class="primary wechat-login"
+          data-action="login-wechat"
+          :disabled="authBusy"
+          @click="submitWechat"
+        >
+          {{ authBusy ? '等待微信登录…' : '微信登录 / 扫码' }}
+        </button>
+        <p class="login-tip">首次微信登录自动创建账号；电脑已登录微信时可一键确认</p>
+        <div class="login-or"><span>或使用账号密码</span></div>
         <label class="login-field">
           <span>用户名</span>
           <input v-model="authUsername" autocomplete="username" maxlength="32" placeholder="2–32 个字符" />
@@ -3135,6 +3171,15 @@ button.ghost:disabled {
   grid-template-columns: 216px minmax(360px, 40%) minmax(380px, 1fr);
   min-height: 0;
 }
+/* 首页 / 写作模式是单区视图：grid 会把唯一子元素塞进 216px 的第一列（实测首页被压成一条），
+   这里改成 flex 并让孩子铺满 */
+.body.body-single {
+  display: flex;
+}
+.body.body-single > * {
+  flex: 1;
+  min-width: 0;
+}
 .chat,
 .workspace {
   min-width: 0;
@@ -3220,6 +3265,31 @@ button.ghost:disabled {
   font-size: 11.5px;
   line-height: 1.6;
   color: #6b7280;
+}
+.wechat-login {
+  width: 100%;
+  margin: 2px 0 6px;
+}
+.login-tip {
+  margin: 0 0 12px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8a8f98;
+}
+.login-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: #9aa0a6;
+}
+.login-or::before,
+.login-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(0, 0, 0, 0.08);
 }
 .login-field {
   display: block;
