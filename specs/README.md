@@ -44,7 +44,7 @@
 | [`design-reviewer`](./design-reviewer/) | 待评审 | design.md | 2026-11-06 |
 | [`dict-module`](./dict-module/) | 实施中 | design.md · api-design.md · page-spec.md … +1 | 2026-11-06 |
 | [`fangcun-agent-tools`](./fangcun-agent-tools/) | 实施中 | requirements.md · design.md | 2026-12-10 |
-| [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-10 |
+| [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-conversation`](./fangcun-conversation/) | 实施中 | requirements.md · design.md | 2026-12-10 |
 | [`fangcun-workspace`](./fangcun-workspace/) | 实施中 | requirements.md · design.md | 2026-12-10 |
 | [`from-zero-bootstrap`](./from-zero-bootstrap/) | 已实现 | requirements.md · design.md | 2026-11-06 |

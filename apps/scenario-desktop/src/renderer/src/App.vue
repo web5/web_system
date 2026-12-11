@@ -1204,7 +1204,9 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
   if (styleProfile.value) push('system', `文风注入：开（${styleProfile.value.avgSentenceChars} 字/句为基准）`);
   await window.desktopAPI.ai.run({
     instruction,
-    docSnapshot: editor.value?.getText() ?? '',
+    // 🔴 必须发 Markdown 原文：getText() 会压平标题/引用标记，模型按纯文本提议后
+    //    apply 在 .md 里找不到原文（实测「稿子里找不到这段原文」）。
+    docSnapshot: currentMarkdown(),
     ...(conversationId.value ? { conversationId: conversationId.value } : {}),
     ...(currentScope.value ? { bundleId: currentScope.value } : {}),
     ...(currentFilePath.value ? { docPath: currentFilePath.value } : {}),
