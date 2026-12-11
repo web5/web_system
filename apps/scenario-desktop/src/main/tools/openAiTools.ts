@@ -63,15 +63,27 @@ export function buildModelTools(registry: RegistryLike = defaultRegistry as unkn
     function: {
       name: 'artifact_propose',
       description:
-        '向用户提议修改当前文稿的一段。不会直接写入，用户点「应用」后才生效。find 必须是原文里精确且唯一的片段（≥8 字），replace 是替换后的文字。改格式（多余空行/间距）时，find 里带上相邻两段的文字边界，replace 去掉多余空行。',
+        '向用户提议修改当前文稿（可一次多处）。不会直接写入，用户点「应用」后才生效。edits 每项的 find 必须是原文里精确且唯一的片段（≥8 字），replace 是替换后的文字；多处修改按顺序应用。改格式（多余空行/间距）时，find 里带上相邻两段的文字边界。',
       parameters: {
         type: 'object',
         properties: {
-          find: { type: 'string', description: '原文中要替换的精确片段（≥8 字，全文唯一）' },
-          replace: { type: 'string', description: '替换后的文字' },
+          edits: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 20,
+            items: {
+              type: 'object',
+              properties: {
+                find: { type: 'string', description: '原文中要替换的精确片段（≥8 字，全文唯一）' },
+                replace: { type: 'string', description: '替换后的文字' },
+              },
+              required: ['find', 'replace'],
+              additionalProperties: false,
+            },
+          },
           reason: { type: 'string', description: '为什么这样改（给用户看）' },
         },
-        required: ['find', 'replace'],
+        required: ['edits'],
         additionalProperties: false,
       },
     },
@@ -99,8 +111,9 @@ export function modelToolPromptNote(): string {
     'data_quote 行情 / data_fundflow 主力资金 / data_announcement 公告 / data_dragon 龙虎榜 /',
     'data_research 研报 / kb_search 本地检索 / file_read 读文件。',
     '需要数据时直接调用，不要凭记忆报数；工具失败就说明失败。',
-    '改稿用 artifact_propose：find 给原文精确片段（≥8 字且全文唯一），replace 给新文，',
-    '不要整篇重写；用户确认后才生效。改格式（多余空行/间距）时，find 带上相邻两段的文字边界，',
+    '改稿用 artifact_propose：edits 数组每项 find 给原文精确片段（≥8 字且全文唯一），',
+    'replace 给新文；能一次说完的多处改动放同一个 edits 数组（按顺序应用），不要整篇重写。',
+    '用户确认后才生效。改格式（多余空行/间距）时，find 带上相邻两段的文字边界，',
     'replace 去掉多余空行，不要只发空白字符。',
   ].join(' ');
 }

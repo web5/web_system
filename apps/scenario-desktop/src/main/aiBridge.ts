@@ -525,11 +525,22 @@ async function runOpenAiPrompt(
       // 提议改稿：只展示给用户，不写盘（apply 由用户点击触发）
       if (tc.name === 'artifact_propose') {
         const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
-        const find = typeof args['find'] === 'string' ? args['find'] : '';
-        const replace = typeof args['replace'] === 'string' ? args['replace'] : '';
         const reason = typeof args['reason'] === 'string' ? args['reason'] : undefined;
-        if (find.trim().length < 8) {
-          const message = 'find 太短：请给原文中至少 8 字、全文唯一的片段';
+        const legacy =
+          typeof args['find'] === 'string' && typeof args['replace'] === 'string'
+            ? [{ find: args['find'], replace: args['replace'] }]
+            : [];
+        const rawEdits = Array.isArray(args['edits']) ? (args['edits'] as unknown[]) : legacy;
+        const edits = rawEdits
+          .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
+          .map((e) => ({ find: String(e['find'] ?? ''), replace: String(e['replace'] ?? '') }))
+          .filter((e) => e.find.trim().length > 0);
+        const tooShort = edits.findIndex((e) => e.find.trim().length < 8);
+        if (edits.length === 0 || tooShort >= 0) {
+          const message =
+            edits.length === 0
+              ? '没有要改的内容：edits 至少一项，find 给原文精确片段'
+              : `第 ${tooShort + 1} 处 find 太短：请给原文中至少 8 字、全文唯一的片段`;
           send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: false, error: message, as_of: new Date().toISOString() });
           cards.push({ kind: 'tool', name: 'artifact.propose', ok: false, input: tc.arguments, output: message, as_of: new Date().toISOString() });
           messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: false, error: message }) });
@@ -538,17 +549,16 @@ async function runOpenAiPrompt(
         send({
           type: 'artifact_proposal',
           callId: tc.id,
-          proposal: { find, replace, ...(reason ? { reason } : {}), ...(docPath ? { docPath } : {}) },
+          proposal: { edits, ...(reason ? { reason } : {}), ...(docPath ? { docPath } : {}) },
         });
         cards.push({
           kind: 'proposal',
-          find,
-          replace,
+          edits,
           ...(reason ? { reason } : {}),
           ...(docPath ? { docPath } : {}),
         });
-        const note = '已向用户展示修改提议，等待确认；未写入文件';
-        send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: true, data: { shown: true }, as_of: new Date().toISOString() });
+        const note = `已向用户展示 ${edits.length} 处修改提议，等待确认；未写入文件`;
+        send({ type: 'tool_result', callId: tc.id, name: 'artifact.propose', ok: true, data: { shown: true, edits: edits.length }, as_of: new Date().toISOString() });
         messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify({ ok: true, note }) });
         continue;
       }

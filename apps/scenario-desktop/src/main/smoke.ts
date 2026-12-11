@@ -321,12 +321,15 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const editFile = path.join(artifactsDir(), 'smoke-edit.md');
     await writeFile(editFile, '第一段：旧结论。\n第二段：旧证据在这里。\n', 'utf-8');
     const applyRes = (await win.webContents.executeJavaScript(
-      `window.desktopAPI.artifact.apply({ path: ${JSON.stringify(editFile)}, find: '第二段：旧证据在这里。', replace: '第二段：新证据。' })`,
+      `window.desktopAPI.artifact.apply({ path: ${JSON.stringify(editFile)}, edits: [
+        { find: '第一段：旧结论。', replace: '第一段：新结论。' },
+        { find: '第二段：旧证据在这里。', replace: '第二段：新证据。' }
+      ] })`,
     )) as { ok?: boolean; error?: string };
     const afterApply = await readFile(editFile, 'utf-8');
     record(
-      '产物补丁：应用后写入（.bak 保留）',
-      applyRes.ok === true && afterApply.includes('新证据') && !afterApply.includes('旧证据在这里'),
+      '产物补丁：多段应用（.bak 保留）',
+      applyRes.ok === true && afterApply.includes('新结论') && afterApply.includes('新证据') && !afterApply.includes('旧证据在这里'),
       applyRes.ok === true ? 'applied' : String(applyRes.error),
     );
     const undoRes = (await win.webContents.executeJavaScript(

@@ -21,7 +21,12 @@ export type StoredCard =
       output?: string;
       as_of: string;
     }
-  | { kind: 'proposal'; find: string; replace: string; reason?: string; docPath?: string };
+  | {
+      kind: 'proposal';
+      edits: Array<{ find: string; replace: string }>;
+      reason?: string;
+      docPath?: string;
+    };
 
 export interface StoredMessage {
   id: string;
@@ -71,10 +76,18 @@ function normalizeCard(raw: unknown): StoredCard | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const c = raw as Record<string, unknown>;
   if (c['kind'] === 'proposal') {
+    const edits = Array.isArray(c['edits'])
+      ? (c['edits'] as unknown[])
+          .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
+          .map((e) => ({ find: String(e['find'] ?? ''), replace: String(e['replace'] ?? '') }))
+          .filter((e) => e.find.length > 0)
+      : typeof c['find'] === 'string' && typeof c['replace'] === 'string'
+        ? [{ find: c['find'], replace: c['replace'] }]
+        : [];
+    if (edits.length === 0) return null;
     return {
       kind: 'proposal',
-      find: String(c['find'] ?? ''),
-      replace: String(c['replace'] ?? ''),
+      edits,
       ...(typeof c['reason'] === 'string' ? { reason: c['reason'] } : {}),
       ...(typeof c['docPath'] === 'string' ? { docPath: c['docPath'] } : {}),
     };

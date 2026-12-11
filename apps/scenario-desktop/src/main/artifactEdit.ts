@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { applyArtifactPatch } from '@scenario/core';
+import { applyArtifactPatches, type ArtifactEdit } from '@scenario/core';
 import { saveDraftAtomic } from './recovery';
 import { assertWritablePath } from './safety/writeGuard';
 
@@ -13,8 +13,7 @@ import { assertWritablePath } from './safety/writeGuard';
 
 interface ApplyInput {
   path: string;
-  find: string;
-  replace: string;
+  edits: ArtifactEdit[];
   roots: string[];
 }
 
@@ -38,7 +37,7 @@ export async function applyArtifactToFile(input: ApplyInput): Promise<EditResult
     return { ok: false, error: '读不到目标文稿' };
   }
 
-  const patched = applyArtifactPatch(text, { find: input.find, replace: input.replace });
+  const patched = applyArtifactPatches(text, input.edits);
   if (!patched.ok) return { ok: false, error: patched.error };
 
   lastBefore.set(decision.path, text);

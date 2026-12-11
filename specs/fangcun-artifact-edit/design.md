@@ -16,13 +16,14 @@
 | A 工具提议 + 人工应用 | 模型只读，写由用户触发 | 多一个 IPC | **选** |
 | B 模型直接写 | 给模型 write 工具 | 不可控、违背 D1 | 不选 |
 | C 整篇重写 | 模型输出全文替换 | 丢用户修改、diff 不可读 | 不选 |
+| D 多段顺序替换 | `edits[]` 在同一文本上依次匹配 | 一处失败即整体放弃 | **选**（G6） |
 
 ## 2. 数据与接口
 
 ```ts
 // core
 export interface ArtifactPatch { find: string; replace: string }
-export function applyArtifactPatch(text: string, patch: ArtifactPatch): { ok: true; content: string } | { ok: false; error: string }
+export function applyArtifactPatches(text: string, edits: ArtifactEdit[]): { ok: true; content: string } | { ok: false; error: string }
 
 // main（artifactEdit.ts）
 applyArtifactToFile({ path, find, replace, allowedRoots }): Promise<{ ok; content?; error? }>

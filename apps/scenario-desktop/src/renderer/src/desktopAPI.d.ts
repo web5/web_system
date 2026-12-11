@@ -104,7 +104,7 @@ interface DesktopAPI {
     status: () => Promise<AppStatus>;
   };
   artifact: {
-    apply: (payload: { path: string; find: string; replace: string }) => Promise<{
+    apply: (payload: { path: string; edits: Array<{ find: string; replace: string }> }) => Promise<{
       ok: boolean;
       content?: string;
       error?: string;

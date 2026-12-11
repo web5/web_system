@@ -127,8 +127,17 @@ export const conversationGetSchema = z
 export const artifactApplySchema = z
   .object({
     path: z.string().min(1).max(4096),
-    find: z.string().min(1).max(4000),
-    replace: z.string().max(20000),
+    edits: z
+      .array(
+        z
+          .object({
+            find: z.string().min(1).max(4000),
+            replace: z.string().max(20000),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(20),
   })
   .strict();
 

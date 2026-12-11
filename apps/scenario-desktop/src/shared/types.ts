@@ -40,7 +40,11 @@ export type AiEvent =
   | {
       type: 'artifact_proposal';
       callId: string;
-      proposal: { find: string; replace: string; reason?: string; docPath?: string };
+      proposal: {
+        edits: Array<{ find: string; replace: string }>;
+        reason?: string;
+        docPath?: string;
+      };
     }
   | { type: 'usage'; promptTokens?: number; completionTokens?: number; estimated?: boolean }
   | { type: 'tool'; name?: string; input?: unknown }

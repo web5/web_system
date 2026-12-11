@@ -469,12 +469,15 @@ handle('artifact:apply', artifactApplySchema, async (payload) => {
   const cfg = loadConfig();
   const res = await applyArtifactToFile({
     path: payload.path,
-    find: payload.find,
-    replace: payload.replace,
+    edits: payload.edits,
     roots: cfg.allowedRoots,
   });
   if (res.ok) {
-    await appendAudit({ actor: 'human', action: 'artifact.apply', detail: `${payload.path} · find=${payload.find.length}字` });
+    await appendAudit({
+      actor: 'human',
+      action: 'artifact.apply',
+      detail: `${payload.path} · ${payload.edits.length} 处`,
+    });
   }
   return res;
 });

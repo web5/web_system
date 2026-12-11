@@ -244,15 +244,19 @@ interface WorkspaceView {
   paths: Record<string, string>;
 }
 interface ProposalView {
-  find: string;
-  replace: string;
+  edits: Array<{ find: string; replace: string }>;
   reason?: string;
   docPath?: string;
 }
 
 type StoredCard =
   | { kind: 'tool'; name: string; ok: boolean; input?: string; output?: string; as_of: string }
-  | { kind: 'proposal'; find: string; replace: string; reason?: string; docPath?: string };
+  | {
+      kind: 'proposal';
+      edits: Array<{ find: string; replace: string }>;
+      reason?: string;
+      docPath?: string;
+    };
 
 interface StoredConversation {
   id: string;
@@ -388,7 +392,7 @@ async function applyProposal(): Promise<void> {
   }
   proposalBusy.value = true;
   try {
-    const res = await window.desktopAPI.artifact.apply({ path: p.docPath, find: p.find, replace: p.replace });
+    const res = await window.desktopAPI.artifact.apply({ path: p.docPath, edits: p.edits });
     if (!res.ok || res.content === undefined) {
       push('error', `应用失败：${res.error ?? '未知原因'}`);
       return;
@@ -401,8 +405,9 @@ async function applyProposal(): Promise<void> {
     dirty.value = false;
     currentFilePath.value = p.docPath;
     lastAppliedPath.value = p.docPath;
+    const appliedCount = p.edits.length;
     proposal.value = null;
-    status.value = '已应用修改（可撤销）';
+    status.value = `已应用 ${appliedCount} 处修改（可撤销）`;
   } catch (err) {
     push('error', `应用失败：${(err as Error).message}`);
   } finally {
@@ -611,8 +616,7 @@ async function loadConversationFor(scope: string | null): Promise<void> {
               role: 'proposal',
               text: '',
               proposal: {
-                find: card.find,
-                replace: card.replace,
+                edits: card.edits,
                 ...(card.reason ? { reason: card.reason } : {}),
                 ...(card.docPath ? { docPath: card.docPath } : {}),
               },
@@ -850,12 +854,16 @@ function handleEvent(ev: AiEvent): void {
     }
     case 'artifact_proposal': {
       const p = ev.proposal;
-      if (p && typeof p.find === 'string' && typeof p.replace === 'string') {
+      const edits = p && Array.isArray(p.edits)
+        ? p.edits
+            .filter((e) => e && typeof e.find === 'string' && typeof e.replace === 'string')
+            .map((e) => ({ find: e.find, replace: e.replace }))
+        : [];
+      if (edits.length > 0) {
         proposal.value = {
-          find: p.find,
-          replace: p.replace,
-          ...(typeof p.reason === 'string' ? { reason: p.reason } : {}),
-          ...(typeof p.docPath === 'string' ? { docPath: p.docPath } : {}),
+          edits,
+          ...(typeof p?.reason === 'string' ? { reason: p.reason } : {}),
+          ...(typeof p?.docPath === 'string' ? { docPath: p.docPath } : {}),
         };
       }
       break;
@@ -1719,9 +1727,12 @@ async function saveDoc(): Promise<void> {
                 <strong>改稿提议</strong>
                 <span v-if="m.proposal.reason" class="proposal-reason">{{ m.proposal.reason }}</span>
               </div>
-              <div class="proposal-diff">
-                <div class="proposal-side old"><span>原文</span><pre>{{ m.proposal.find }}</pre></div>
-                <div class="proposal-side new"><span>改为</span><pre>{{ m.proposal.replace }}</pre></div>
+              <div v-for="(e, i) in m.proposal.edits" :key="i" class="proposal-edit">
+                <div v-if="m.proposal.edits.length > 1" class="proposal-edit-index">第 {{ i + 1 }} 处</div>
+                <div class="proposal-diff">
+                  <div class="proposal-side old"><span>原文</span><pre>{{ e.find }}</pre></div>
+                  <div class="proposal-side new"><span>改为</span><pre>{{ e.replace }}</pre></div>
+                </div>
               </div>
               <div class="proposal-history-note">历史记录 · 不可再应用</div>
             </div>
@@ -1773,14 +1784,17 @@ async function saveDoc(): Promise<void> {
             <strong>建议修改</strong>
             <span v-if="proposal.reason" class="proposal-reason">{{ proposal.reason }}</span>
           </div>
-          <div class="proposal-diff">
-            <div class="proposal-side old"><span>原文</span><pre>{{ proposal.find }}</pre></div>
-            <div class="proposal-side new"><span>改为</span><pre>{{ proposal.replace }}</pre></div>
+          <div v-for="(e, i) in proposal.edits" :key="i" class="proposal-edit">
+            <div v-if="proposal.edits.length > 1" class="proposal-edit-index">第 {{ i + 1 }} 处</div>
+            <div class="proposal-diff">
+              <div class="proposal-side old"><span>原文</span><pre>{{ e.find }}</pre></div>
+              <div class="proposal-side new"><span>改为</span><pre>{{ e.replace }}</pre></div>
+            </div>
           </div>
           <div class="proposal-actions">
             <button class="ghost" @click="dismissProposal">放弃</button>
             <button class="primary" :disabled="proposalBusy || !proposal.docPath" @click="applyProposal">
-              {{ proposalBusy ? '应用中…' : '应用到文章' }}
+              {{ proposalBusy ? '应用中…' : proposal.edits.length > 1 ? `应用 ${proposal.edits.length} 处修改` : '应用到文章' }}
             </button>
           </div>
         </div>
@@ -3156,6 +3170,15 @@ button.ghost:disabled {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin: 8px 0;
+}
+.proposal-edit + .proposal-edit {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.08);
+}
+.proposal-edit-index {
+  font-size: 10.5px;
+  color: #9ca3af;
 }
 .proposal-side {
   border: 1px solid rgba(0, 0, 0, 0.06);

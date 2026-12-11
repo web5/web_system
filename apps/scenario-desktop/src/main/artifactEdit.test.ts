@@ -21,8 +21,7 @@ describe('产物补丁应用', () => {
   it('唯一匹配 → 写入 + .bak 为旧文', async () => {
     const res = await applyArtifactToFile({
       path: file,
-      find: '第二段：证据在这里。',
-      replace: '第二段：证据与来源。',
+      edits: [{ find: '第二段：证据在这里。', replace: '第二段：证据与来源。' }],
       roots: [dir],
     });
     expect(res.ok).toBe(true);
@@ -33,8 +32,7 @@ describe('产物补丁应用', () => {
   it('撤销 → 回到应用前全文', async () => {
     await applyArtifactToFile({
       path: file,
-      find: '第二段：证据在这里。',
-      replace: '第二段：改过了。',
+      edits: [{ find: '第二段：证据在这里。', replace: '第二段：改过了。' }],
       roots: [dir],
     });
     const undo = await undoArtifactApply({ path: file, roots: [dir] });
@@ -44,7 +42,7 @@ describe('产物补丁应用', () => {
 
   it('find 不存在 → 拒绝且不改文件', async () => {
     const before = await readFile(file, 'utf-8');
-    const res = await applyArtifactToFile({ path: file, find: '不存在的段落内容', replace: 'x', roots: [dir] });
+    const res = await applyArtifactToFile({ path: file, edits: [{ find: '不存在的段落内容', replace: 'x' }], roots: [dir] });
     expect(res.ok).toBe(false);
     expect(await readFile(file, 'utf-8')).toBe(before);
   });
@@ -52,8 +50,7 @@ describe('产物补丁应用', () => {
   it('路径越界 → path_denied', async () => {
     const res = await applyArtifactToFile({
       path: '/etc/hosts',
-      find: 'anything at all',
-      replace: 'x',
+      edits: [{ find: 'anything at all', replace: 'x' }],
       roots: [dir],
     });
     expect(res.ok).toBe(false);
@@ -63,5 +60,29 @@ describe('产物补丁应用', () => {
   it('没有应用记录时撤销失败', async () => {
     const res = await undoArtifactApply({ path: file, roots: [dir] });
     expect(res.ok).toBe(false);
+  });
+});
+
+describe('多段补丁落盘', () => {
+  it('一次写多处，撤销回退全部', async () => {
+    const target = path.join(dir, 'multi.md');
+    await writeFile(target, '第一段：先给结论与判断。\n\n第二段：证据在这里。\n', 'utf-8');
+    const res = await applyArtifactToFile({
+      path: target,
+      edits: [
+        { find: '第一段：先给结论与判断。', replace: '第一段：先说结论。' },
+        { find: '第二段：证据在这里。', replace: '第二段：证据与来源。' },
+      ],
+      roots: [dir],
+    });
+    expect(res.ok).toBe(true);
+    const after = await readFile(target, 'utf-8');
+    expect(after).toContain('先说结论');
+    expect(after).toContain('证据与来源');
+    const undo = await undoArtifactApply({ path: target, roots: [dir] });
+    expect(undo.ok).toBe(true);
+    const back = await readFile(target, 'utf-8');
+    expect(back).toContain('第一段：先给结论与判断。');
+    expect(back).toContain('第二段：证据在这里。');
   });
 });

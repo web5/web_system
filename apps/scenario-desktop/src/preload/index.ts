@@ -135,7 +135,7 @@ const desktopAPI = {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
   },
   artifact: {
-    apply: (payload: { path: string; find: string; replace: string }) =>
+    apply: (payload: { path: string; edits: Array<{ find: string; replace: string }> }) =>
       ipcRenderer.invoke('artifact:apply', payload) as Promise<{ ok: boolean; content?: string; error?: string; code?: string }>,
     undo: (payload: { path: string }) =>
       ipcRenderer.invoke('artifact:undo', payload) as Promise<{ ok: boolean; content?: string; error?: string; code?: string }>,

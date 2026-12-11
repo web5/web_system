@@ -127,7 +127,7 @@ describe('回合卡片持久化（工具/改稿）', () => {
       content: '万华化学 69.9',
       cards: [
         { kind: 'tool', name: 'data.quote', ok: true, input: '{"codes":["600309"]}', output: '{"ok":true}', as_of: '2026-12-11T00:00:00Z' },
-        { kind: 'proposal', find: '这个结论非常明显', replace: '结论偏多', reason: '更克制' },
+        { kind: 'proposal', edits: [{ find: '这个结论非常明显', replace: '结论偏多' }], reason: '更克制' },
       ],
     });
     const loaded = await getConversation(conv.id);
