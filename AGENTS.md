@@ -14,6 +14,20 @@
 4. **禁 `kill -9` 共享服务** 6000(gateway) / 6200(deploy-console)；要重启先跟占用方打招呼。
 5. **微前端四步铁律**：构建(mf) → 拷贝 → 改版本表 → 等 10s / 重启（见 `docs/development/admin-dev.md` §一·C）。
 
+## SDD（规格驱动开发）
+
+本仓库任何非平凡改动遵循 SDD：Specify(`requirements.md`) → Clarify → Plan(`design.md`) → Tasks(`tasks.md`) → Implement → Verify。
+详细步骤加载 skill `sdd`（`.agents/skills/sdd/SKILL.md`）；方法真源：
+`~/AiWorkspace/20-私域资产/规格驱动开发SDD-SOP.md`。一页执行卡：`docs/development/sdd-integration.md`。
+
+- 先 `npm run check:specs` 看体系状态；新 feature 一律 `npm run new:spec -- <slug> --design`，不手抄章节。
+- 写码前确认 `specs/<feature>/requirements.md`、`design.md` 状态已到 `已评审确认`；未到先评审，不落码。
+- `tasks.md` 每项绑定验收判据（`V#`/`FR`）；实现按 TDD；收尾逐条给证据。
+- 提交门禁与 trailer（`Design` / `Plan` / `Contract` / `Code`）见 `docs/协作指令速查.md` §2；
+  本地 `npm run check:specs` 必须绿。
+- 非 CodeBuddy 智能体（DSH / Codex / pi）没有 PreToolUse hook：按本段 + skill 自查（软 L1），
+  以 L2 `.githooks` / L3 CI 为最终契约。完整对照见 `docs/development/sdd-integration.md`。
+
 ## 其他入口
 
 - 本地开发总入口：`docs/development/local-dev-guide.md`
