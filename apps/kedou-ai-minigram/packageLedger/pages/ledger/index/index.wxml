@@ -137,8 +137,10 @@
   bindtouchcancel="onVoiceCancel"
 >
   <view class="rec-stage">
-    <!-- 顶部右侧「✕ 取消」：用户显式取消（与系统打断分开，见 onVoiceAbort 注释） -->
-    <text class="rec-cancel" catchtap="onVoiceAbort">✕ 取消</text>
+    <!-- 顶部右侧「× 取消」：用户显式取消（与系统打断分开，见 onVoiceAbort 注释）。
+         字形用 U+00D7 而非 U+2715：U+2715 在部分 Android 中文 ROM 缺字形（真机豆腐块），
+         U+00D7 在 GB2312/GBK 内 ⇒ 任何中文字体必有字形（2026-12-11，与同页 s3-back 一致）。 -->
+    <text class="rec-cancel" catchtap="onVoiceAbort">× 取消</text>
 
     <!--
       R12 被打断态（原型 `:576-583`）：来电 / 切后台时**不许静默收起**。
@@ -380,7 +382,9 @@
   <view class="handle"></view>
   <view class="d-head">
     <text class="d-title">{{entries.length > 1 ? '确认一下' : '确认记账'}}</text>
-    <text class="d-close" bindtap="onMaskTap">✕</text>
+    <!-- 抽屉右上角关闭：**纯图标、无文字兜底** ⇒ 缺字形就是一块豆腐/空白，用户找不到出口。
+         故与 s3-back / rec-cancel 同用 U+00D7（GB2312/GBK 内，任何中文字体必有字形；2026-12-11）。 -->
+    <text class="d-close" bindtap="onMaskTap">×</text>
   </view>
 
   <scroll-view class="d-body" scroll-y>

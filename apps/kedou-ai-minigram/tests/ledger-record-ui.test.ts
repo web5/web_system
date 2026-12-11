@@ -42,6 +42,10 @@ jest.mock('../services/agent-stream', () => ({
 const APP = path.resolve(__dirname, '..');
 const read = (rel: string): string => fs.readFileSync(path.join(APP, rel), 'utf8');
 
+/** 剥 wxml 注释：注释里的字**不渲染**，不剥就是假守护（注释写一句 U+2715 就能骗过字符锁）。 */
+const stripWxmlComments = (src: string): string => src.replace(/<!--[\s\S]*?-->/g, '');
+const readWxmlLive = (rel: string): string => stripWxmlComments(read(rel));
+
 let capturedPage: any = null;
 
 function makePage(): any {
@@ -90,7 +94,7 @@ describe('卡4 · R12 被打断态', () => {
     expect(page.data.asrArc).toBe('mid');    // B1：打断后手势态回中性（原 asrCancelling=false）
   });
 
-  it('「✕ 取消」是用户显式取消 → 静默收起，不说「被打断了」', () => {
+  it('「× 取消」是用户显式取消 → 静默收起，不说「被打断了」', () => {
     const asr = require('../services/asr');
     (asr.getAsrState as jest.Mock).mockReturnValue({ phase: 'recording', seconds: 3, autoStopped: false });
     const page = makePage();
@@ -237,5 +241,57 @@ describe('卡4 · R13 识别整屏态', () => {
     expect(rule).not.toBeNull();
     expect(rule![0]).toMatch(/position:\s*fixed/);
     expect(rule![0]).toMatch(/inset:\s*0/);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════
+// 同页「取消 / 关闭」三入口字符一致 · 一律 U+00D7（A-1 的 A-2 / A-3）
+// ═══════════════════════════════════════════════════════════════
+//
+// 2026-12-11 用户拍板：上一轮 A-1 只改了 S3「正在识别」屏的 `s3-back`（U+2715 → U+00D7）。
+// 同页还有两颗同类入口没改 —— 它们与 s3-back 是**同一场景的多条退路**，字形必须一致：
+//   P1 `rec-cancel`（录音面板顶部「取消」）：录音中/识别中都要「取消这一句」，同页同语义；
+//   P2 `d-close`（确认抽屉右上角关闭）：**纯图标、无任何文字兜底** ⇒ 缺字形就是一块豆腐/空白，
+//      用户看不出关闭入口在哪，风险比 P1 更高。
+//
+// 🔴 为什么必须补断言、不能只改字符：
+//   A-1 段原有 3 条断言（文本含「取消」+ 字号 ≤32rpx + 命中区 ≥88rpx）对 U+2715 与 U+00D7
+//   **都成立** ⇒ 把字符改回 U+2715 全绿，防线形同虚设。故两颗各补**双向字符锁**：
+//     正向锁：可见文本必须含 U+00D7（d-close 更死：整段文本**恰好**是 U+00D7）；
+//     负向锁：U+2715 / U+2716 / U+2717 一个都不许回来（部分 Android 中文 ROM 缺字形 ⇒ 豆腐块）。
+//   同时保住既有的 handler 绑定，防止「改文案顺手把 handler 换掉/漏掉」。
+describe('三入口字形统一 · `rec-cancel` / `d-close` 必须是 U+00D7', () => {
+  /**
+   * 取指定 class 的 `<text>` 的「开标签」与「可见文本」。
+   * 先剥 wxml 注释 —— 注释里残留的 U+2715 不渲染，不剥会让负向锁假红/假绿。
+   */
+  function parts(cls: string): { open: string; inner: string } {
+    const wxml = readWxmlLive('packageLedger/pages/ledger/index/index.wxml');
+    const m = wxml.match(new RegExp(`<text[^>]*class="${cls}"[^>]*>([\\s\\S]*?)<\\/text>`));
+    expect(m).not.toBeNull();
+    const full = m![0];
+    return { open: full.slice(0, full.indexOf('>') + 1), inner: m![1] };
+  }
+
+  it('P1 `rec-cancel`：可见文本含 U+00D7 + 「取消」，不含 U+2715/2716/2717，仍绑 onVoiceAbort', () => {
+    const { open, inner } = parts('rec-cancel');
+    // 正向锁：必须是乘号（GB2312/GBK 内 ⇒ 任何中文字体必有字形）
+    expect(inner).toContain('\u00D7');
+    // 既有意图：语义写在脸上
+    expect(inner).toContain('取消');
+    // 负向锁：杂项符号区的叉一个都不许回来
+    expect(inner).not.toMatch(/[\u2715\u2716\u2717]/);
+    // handler 未变：「取消这一句」的行为仍走 onVoiceAbort（静默收起，不是系统打断）
+    expect(open).toMatch(/catchtap="onVoiceAbort"/);
+  });
+
+  it('P2 `d-close`：可见文本**恰好**是 U+00D7，不含 U+2715/2716/2717，仍绑 onMaskTap', () => {
+    const { open, inner } = parts('d-close');
+    // 纯图标、无文字兜底 ⇒ 锁得比 P1 更死：整个可见文本就只能是这一个字符
+    expect(inner.trim()).toBe('\u00D7');
+    // 负向锁
+    expect(inner).not.toMatch(/[\u2715\u2716\u2717]/);
+    // handler 未变：关闭抽屉仍走 onMaskTap（与点遮罩同一出口）
+    expect(open).toMatch(/bindtap="onMaskTap"/);
   });
 });

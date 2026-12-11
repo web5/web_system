@@ -920,7 +920,7 @@ Page({
    * 现在：录音面板还在（`panel==='s2'`）⇒ 就地盖一层「被打断了 / 这句没记上」，
    * 给「手动记 / 重说」两个出口；不在录音面板时（比如手指还没按上）才直接收。
    *
-   * ⚠️ 与「✕ 取消」**必须分开**：✕ 是用户显式取消（`onVoiceAbort`，静默收起 + 一句 toast），
+   * ⚠️ 与「× 取消」**必须分开**：× 是用户显式取消（`onVoiceAbort`，静默收起 + 一句 toast），
    *    打断是系统事件，不能把用户的主动取消也说成「被打断了」。
    * ⚠️ `preparing` 态也要 cancelAsr()：否则首次授权回来会自己开麦（既有行为，保留）。
    */
@@ -934,7 +934,7 @@ Page({
     this.setData({ panel: 'none', asrArc: 'mid' });
   },
 
-  /** R12：录音面板顶部「✕ 取消」—— 用户显式取消，静默收起（不说「被打断了」） */
+  /** R12：录音面板顶部「× 取消」—— 用户显式取消，静默收起（不说「被打断了」） */
   onVoiceAbort() {
     if (getAsrState().phase !== 'idle') cancelAsr();
     this.setData({ panel: 'none', asrArc: 'mid', asrInterrupted: false });
