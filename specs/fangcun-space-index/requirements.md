@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-space-index
 
 > 状态：已实现 ｜ 2026-12-11
-> 关联代码：`apps/scenario-desktop/src/main/{tools/kb,indexer/scan,indexer/search}.ts`
+> 关联代码：`apps/fangcun/src/main/{tools/kb,indexer/scan,indexer/search}.ts`
 > 下游文档：[`design.md`](./design.md)
 
 ## 0. 一句话背景

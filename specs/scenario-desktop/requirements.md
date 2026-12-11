@@ -1,7 +1,7 @@
 # 需求 spec · scenario-desktop
 
 > 状态：实施中 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop`（Electron 三进程）+ `packages/scenario-core`（纯 TS 内核）+ `packages/collab-core`
+> 关联代码：`apps/fangcun`（Electron 三进程）+ `packages/scenario-core`（纯 TS 内核）+ `packages/collab-core`
 > 下游文档：[`index.md`](./index.md)（能力地图与流程）· 任务目录 `30-任务产物/2026-12-10-桌面端定制化场景Agent/`
 
 ## 0. 一句话背景
@@ -32,7 +32,7 @@
 | 编号 | 决策 | 日期 | 来源 |
 |---|---|---|---|
 | D1 | 首发场景 = A 股投研 → 公众号文章；桌面优先 | 2026-12-10 | 用户 P1–P5 |
-| D2 | 桌面落在 `apps/scenario-desktop`；索引发现式、敏感目录自动排除、V1 只建议不移动 | 2026-12-10 | D-01 / D-17/18/20/22 |
+| D2 | 桌面落在 `apps/fangcun`；索引发现式、敏感目录自动排除、V1 只建议不移动 | 2026-12-10 | D-01 / D-17/18/20/22 |
 | D3 | 对话式、澄清 ≤2、允许质疑、决策留痕、bundle 统一 | 2026-12-10 | D-53–D-60 |
 | D4 | 安全基线：`sandbox:true`、凭证只进进程环境、外部 HTTP 默认拒绝（域名白名单） | 2026-12-10 | 07 §3 |
 | D5 | 凭证模式：先做「平台统一体验账号」+ 本机 token 计量；用户可切「自己的 Token 账户」；**不自动进 Keychain** | 2026-12-10 | 用户 A1/A2/A3 |

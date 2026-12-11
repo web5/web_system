@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-workspace
 
 > 状态：实施中 ｜ 2026-12-10
-> 关联代码：`packages/scenario-core/src/workspaceScaffold.ts`（待建）· `apps/scenario-desktop/src/main/workspace.ts`（待建）· 首启引导 UI
+> 关联代码：`packages/scenario-core/src/workspaceScaffold.ts`（待建）· `apps/fangcun/src/main/workspace.ts`（待建）· 首启引导 UI
 > 下游文档：[`design.md`](./design.md) · 讨论稿 `30-任务产物/2026-12-10-桌面端定制化场景Agent/20-方寸空间目录与初始化-设计v0.3.md`
 
 ## 0. 一句话背景

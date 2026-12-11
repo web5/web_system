@@ -1,6 +1,6 @@
 // OpenAI 兼容 SSE 解析（TokenHub / DeepSeek / 通义 / GLM 等一线国产模型都走这套 chunk 格式）。
 //
-// 为什么要单独一份解析器：`@collab/core` 的 sseParser 认的是 web_system 自家事件协议
+// 为什么要单独一份解析器：`@fangcun/collab` 的 sseParser 认的是 web_system 自家事件协议
 // （`data: {"token":"x"}`）。直接调模型供应商时拿到的是 `choices[0].delta.*`，两套格式不能混。
 //
 // 三个必须处理的点（都在契约测试里钉死）：
@@ -109,7 +109,7 @@ export function parseOpenAiChunk(state: OpenAiParseState, chunk: string): OpenAi
   return out;
 }
 
-/** 把「逐块文本源」转成 delta 流；收到 done 即终止（与 @collab/core 的 streamSse 同形） */
+/** 把「逐块文本源」转成 delta 流；收到 done 即终止（与 @fangcun/collab 的 streamSse 同形） */
 export async function* streamOpenAi(chunks: AsyncIterable<string>): AsyncGenerator<OpenAiDelta> {
   const state = createOpenAiState();
   for await (const chunk of chunks) {

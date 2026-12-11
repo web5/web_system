@@ -1,8 +1,8 @@
 # 需求 spec · scenario-desktop-writing
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`packages/scenario-core/src/{articleBundle,drafts,markdown,prompt,factcheck,style}.ts` + `apps/scenario-desktop/src/renderer/src/App.vue`
-> 下游文档：`apps/scenario-desktop/README.md`（§写作链、§界面布局）
+> 关联代码：`packages/scenario-core/src/{articleBundle,drafts,markdown,prompt,factcheck,style}.ts` + `apps/fangcun/src/renderer/src/App.vue`
+> 下游文档：`apps/fangcun/README.md`（§写作链、§界面布局）
 
 ## 0. 一句话背景
 

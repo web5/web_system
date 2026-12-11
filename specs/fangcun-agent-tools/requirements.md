@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-agent-tools
 
 > 状态：实施中 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop/src/main/{aiBridge,tools/openAiTools}.ts` · `packages/scenario-core/src/openaiSse.ts`
+> 关联代码：`apps/fangcun/src/main/{aiBridge,tools/openAiTools}.ts` · `packages/scenario-core/src/openaiSse.ts`
 > 下游文档：[`design.md`](./design.md) · 17 号方案 §6
 
 ## 0. 一句话背景

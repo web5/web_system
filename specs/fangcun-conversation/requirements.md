@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-conversation
 
 > 状态：实施中 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop/src/main/{aiBridge,conversations}.ts` · `packages/scenario-core/src/{context,pack}.ts` · `App.vue`
+> 关联代码：`apps/fangcun/src/main/{aiBridge,conversations}.ts` · `packages/scenario-core/src/{context,pack}.ts` · `App.vue`
 > 下游文档：[`design.md`](./design.md) · 讨论稿 `30-任务产物/2026-12-10-桌面端定制化场景Agent/17-AI对话交互-实现方案v0.1.md`
 
 ## 0. 一句话背景

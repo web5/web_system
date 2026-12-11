@@ -300,12 +300,12 @@ importers:
         specifier: ^2.2.12
         version: 2.2.12(typescript@5.5.4)
 
-  apps/scenario-desktop:
+  apps/fangcun:
     dependencies:
-      '@collab/core':
+      '@fangcun/collab':
         specifier: workspace:*
         version: link:../../packages/collab-core
-      '@scenario/core':
+      '@fangcun/core':
         specifier: workspace:*
         version: link:../../packages/scenario-core
       '@tiptap/extension-collaboration':

@@ -1,8 +1,8 @@
 # 需求 spec · scenario-desktop-shell
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop/src/main/{index,aiBridge,config,audit}.ts` · `src/main/{ipc,safety,indexer}/` · `src/preload/index.ts`
-> 下游文档：`apps/scenario-desktop/README.md`（命令、坑、已通清单）
+> 关联代码：`apps/fangcun/src/main/{index,aiBridge,config,audit}.ts` · `src/main/{ipc,safety,indexer}/` · `src/preload/index.ts`
+> 下游文档：`apps/fangcun/README.md`（命令、坑、已通清单）
 
 ## 0. 一句话背景
 

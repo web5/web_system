@@ -1,8 +1,8 @@
 # 需求 spec · scenario-desktop-packaging
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop/scripts/package-mac.mjs` · `package.json`（`package:mac`）
-> 下游文档：`apps/scenario-desktop/README.md`（§macOS 出包）
+> 关联代码：`apps/fangcun/scripts/package-mac.mjs` · `package.json`（`package:mac`）
+> 下游文档：`apps/fangcun/README.md`（§macOS 出包）
 
 ## 0. 一句话背景
 

@@ -34,7 +34,7 @@ export function composeGatewayInput(input: BuildMessagesInput): string;
 ```
 
 ```ts
-// apps/scenario-desktop/src/main/conversations.ts
+// apps/fangcun/src/main/conversations.ts
 interface StoredMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string }
 interface Conversation { id: string; title: string; createdAt: string; updatedAt: string; bundleId?: string; messages: StoredMessage[] }
 

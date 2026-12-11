@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-artifact-edit
 
 > 状态：实施中 ｜ 2026-12-10
-> 关联代码：`packages/scenario-core/src/artifactPatch.ts` · `apps/scenario-desktop/src/main/{artifactEdit,aiBridge}.ts` · `App.vue`
+> 关联代码：`packages/scenario-core/src/artifactPatch.ts` · `apps/fangcun/src/main/{artifactEdit,aiBridge}.ts` · `App.vue`
 > 下游文档：[`design.md`](./design.md) · 17 号方案 §7
 
 ## 0. 一句话背景

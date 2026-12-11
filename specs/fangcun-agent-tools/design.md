@@ -23,7 +23,7 @@
 // packages/scenario-core/src/openaiSse.ts 新增 delta
 { type: 'tool_call'; index: number; id?: string; name?: string; arguments?: string }
 
-// apps/scenario-desktop/src/main/tools/openAiTools.ts
+// apps/fangcun/src/main/tools/openAiTools.ts
 export const MODEL_TOOL_ALLOWLIST = [
   'data.quote', 'data.fundflow', 'data.announcement', 'data.dragon', 'data.research',
   'kb.search', 'file.read',

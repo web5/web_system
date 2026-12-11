@@ -4,7 +4,7 @@
 //   data: {"type":"intent","runId":"…","intent":{"agentId":"general","via":"fallback"}}
 //   data: {"type":"content_delta","content":"收到","step":0}
 //   data: {"type":"final","content":"收到","conversationId":"…","usage":{…}}
-// 而 `@collab/core` 的 streamSse 只认 `token` 字段 / `[DONE]`（那份契约是冻结的），
+// 而 `@fangcun/collab` 的 streamSse 只认 `token` 字段 / `[DONE]`（那份契约是冻结的），
 // 其余帧统一归成 info。所以**适配必须发生在 gateway 通道这一侧**：
 // 不去改冻结的解析器，而是在这里把 info.data 的 `type` 映射成 token / done / usage。
 //

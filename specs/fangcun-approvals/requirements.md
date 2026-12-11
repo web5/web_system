@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-approvals
 
 > 状态：实施中 ｜ 2026-12-11
-> 关联代码：`apps/scenario-desktop/src/main/tools/index.ts` · `aiBridge.ts` · `App.vue`
+> 关联代码：`apps/fangcun/src/main/tools/index.ts` · `aiBridge.ts` · `App.vue`
 > 下游文档：[`design.md`](./design.md)
 
 ## 0. 一句话背景

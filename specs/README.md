@@ -52,7 +52,7 @@
 | [`fangcun-render`](./fangcun-render/) | 已实现 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-shell`](./fangcun-shell/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-space-index`](./fangcun-space-index/) | 已实现 | requirements.md · design.md | 2026-12-11 |
-| [`fangcun-workspace`](./fangcun-workspace/) | 实施中 | requirements.md · design.md | 2026-12-10 |
+| [`fangcun-workspace`](./fangcun-workspace/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`from-zero-bootstrap`](./from-zero-bootstrap/) | 已实现 | requirements.md · design.md | 2026-11-06 |
 | [`glossary-collect`](./glossary-collect/) | 实施中 | design.md | 2026-11-06 |
 | [`iam-multi-system`](./iam-multi-system/) | 待评审 | requirements.md · design.md | 2026-11-06 |
@@ -78,8 +78,8 @@
 | [`release-platform`](./release-platform/) | 已实现 | requirements.md · design.md · page-spec-v5-nodes.md … +1 | 2026-11-06 |
 | [`remote-backend-release`](./remote-backend-release/) | 已实现 | design.md | 2026-11-06 |
 | [`remote-mf-pointer`](./remote-mf-pointer/) | 待评审 | design.md | 2026-11-06 |
-| [`scenario-desktop-chat-v2`](./scenario-desktop-chat-v2/) | 已实现 | requirements.md · design.md | 2026-12-10 |
-| [`scenario-desktop-draft-recovery`](./scenario-desktop-draft-recovery/) | 已实现 | requirements.md · design.md | 2026-12-10 |
+| [`scenario-desktop-chat-v2`](./scenario-desktop-chat-v2/) | 已实现 | requirements.md · design.md | 2026-12-11 |
+| [`scenario-desktop-draft-recovery`](./scenario-desktop-draft-recovery/) | 已实现 | requirements.md · design.md | 2026-12-11 |
 | [`service-config-delivery`](./service-config-delivery/) | 已实现 | design.md · tech-design-internal-key-delivery.md | 2026-11-06 |
 | [`static-cdn-phase2`](./static-cdn-phase2/) | 已实现 | design.md · tech-design-sync-boundary.md | 2026-11-06 |
 | [`tts-continuity`](./tts-continuity/) | 待评审 | design.md · page-spec-tts-disabled.md | 2026-11-06 |
@@ -137,12 +137,12 @@
 
 | Feature | 状态 | 文件 | 最后更新 |
 |---|---|---|---|
-| [`scenario-desktop`](./scenario-desktop/) | 实施中 | requirements.md · index.md | 2026-12-10 |
-| [`scenario-desktop-credentials`](./scenario-desktop-credentials/) | 已实现 | requirements.md | 2026-12-10 |
-| [`scenario-desktop-data-tools`](./scenario-desktop-data-tools/) | 已实现 | requirements.md | 2026-12-10 |
-| [`scenario-desktop-packaging`](./scenario-desktop-packaging/) | 已实现 | requirements.md | 2026-12-10 |
-| [`scenario-desktop-shell`](./scenario-desktop-shell/) | 已实现 | requirements.md | 2026-12-10 |
-| [`scenario-desktop-writing`](./scenario-desktop-writing/) | 已实现 | requirements.md | 2026-12-10 |
+| [`scenario-desktop`](./scenario-desktop/) | 实施中 | requirements.md · index.md | 2026-12-11 |
+| [`scenario-desktop-credentials`](./scenario-desktop-credentials/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-data-tools`](./scenario-desktop-data-tools/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-packaging`](./scenario-desktop-packaging/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-shell`](./scenario-desktop-shell/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-writing`](./scenario-desktop-writing/) | 已实现 | requirements.md | 2026-12-11 |
 
 ### 空目录（0）
 

@@ -1,8 +1,8 @@
 # 需求 spec · scenario-desktop-data-tools
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`packages/scenario-core/src/{quote,fundflow,announcement,lhb,research}.ts` + `apps/scenario-desktop/src/main/tools/data*.ts`
-> 下游文档：`apps/scenario-desktop/README.md`（§S2 数据接入）
+> 关联代码：`packages/scenario-core/src/{quote,fundflow,announcement,lhb,research}.ts` + `apps/fangcun/src/main/tools/data*.ts`
+> 下游文档：`apps/fangcun/README.md`（§S2 数据接入）
 
 ## 0. 一句话背景
 

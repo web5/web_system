@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-render
 
 > 状态：已实现 ｜ 2026-12-11
-> 关联代码：`packages/scenario-core/src/{markdownRender,quote}.ts` · `apps/scenario-desktop/src/main/aiBridge.ts` · `App.vue`
+> 关联代码：`packages/scenario-core/src/{markdownRender,quote}.ts` · `apps/fangcun/src/main/aiBridge.ts` · `App.vue`
 > 下游文档：[`design.md`](./design.md)
 
 ## 0. 一句话背景

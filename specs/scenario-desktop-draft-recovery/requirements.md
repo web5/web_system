@@ -1,7 +1,7 @@
 # 需求 spec · scenario-desktop-draft-recovery
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop/src/main/index.ts`（`doc:save`）· `App.vue`（自动保存 / 启动检查）
+> 关联代码：`apps/fangcun/src/main/index.ts`（`doc:save`）· `App.vue`（自动保存 / 启动检查）
 > 下游文档：[`design.md`](./design.md)
 
 ## 0. 一句话背景

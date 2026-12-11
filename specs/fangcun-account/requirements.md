@@ -1,7 +1,7 @@
 # 需求 spec · fangcun-account
 
 > 状态：实施中 ｜ 2026-12-11（后台版）
-> 关联代码：`apps/scenario-desktop/src/main/auth.ts` · `App.vue`
+> 关联代码：`apps/fangcun/src/main/auth.ts` · `App.vue`
 > 下游文档：[`design.md`](./design.md)
 
 ## 0. 一句话背景

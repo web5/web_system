@@ -1,7 +1,7 @@
 # 需求 spec · scenario-desktop-chat-v2
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`packages/scenario-core/src/markdownRender.ts`（待建）· `apps/scenario-desktop/src/renderer/src/App.vue`（消息区）
+> 关联代码：`packages/scenario-core/src/markdownRender.ts`（待建）· `apps/fangcun/src/renderer/src/App.vue`（消息区）
 > 下游文档：[`design.md`](./design.md)
 
 ## 0. 一句话背景

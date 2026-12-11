@@ -1,8 +1,8 @@
 # 需求 spec · scenario-desktop-credentials
 
 > 状态：已实现 ｜ 2026-12-10
-> 关联代码：`apps/scenario-desktop/src/main/{config,usage,usageStore,aiBridge}.ts` · `src/main/index.ts`（settings/usage IPC）· `App.vue`（设置抽屉）
-> 下游文档：`apps/scenario-desktop/README.md`（§设置与体验额度）
+> 关联代码：`apps/fangcun/src/main/{config,usage,usageStore,aiBridge}.ts` · `src/main/index.ts`（settings/usage IPC）· `App.vue`（设置抽屉）
+> 下游文档：`apps/fangcun/README.md`（§设置与体验额度）
 
 ## 0. 一句话背景
 

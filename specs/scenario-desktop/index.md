@@ -2,7 +2,7 @@
 
 > 本文件是**人读入口**，不参与生成；机器索引见 `specs/README.md`（`node scripts/gen-specs-index.mjs`）。
 > 规范真源：`~/AiWorkspace/20-私域资产/规格驱动开发SDD-SOP.md`。
-> 代码根：`apps/scenario-desktop`（Electron 壳）+ `packages/scenario-core`（纯 TS 内核）。
+> 代码根：`apps/fangcun`（Electron 壳）+ `packages/scenario-core`（纯 TS 内核）。
 
 ## 能力地图（spec → 代码 → 验收证据）
 
