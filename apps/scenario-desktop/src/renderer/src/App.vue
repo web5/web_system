@@ -1568,19 +1568,10 @@ function insertEvidence(msg: ChatMessage): void {
   push('system', `已插入证据（${msg.evidence.kind}，as_of ${msg.evidence.asOf}）`);
 }
 
-/** 极简 markdown → HTML（标题/列表/引用/段落），产物区够用即可 */
+/** Markdown → 编辑器 HTML（与聊天渲染同源，支持粗体/斜体/行内代码/链接） */
 function mdToHtml(md: string): string {
-  const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return md
-    .split('\n')
-    .map((line) => {
-      const h = /^(#{1,6})\s+(.*)$/.exec(line);
-      if (h) return `<h${h[1].length}>${esc(h[2])}</h${h[1].length}>`;
-      if (/^\s*[-*]\s+/.test(line)) return `<ul><li>${esc(line.replace(/^\s*[-*]\s+/, ''))}</li></ul>`;
-      if (/^>\s?/.test(line)) return `<blockquote><p>${esc(line.replace(/^>\s?/, ''))}</p></blockquote>`;
-      return line.trim().length === 0 ? '<p></p>' : `<p>${esc(line)}</p>`;
-    })
-    .join('');
+  // 产物可能很长，不能用聊天默认的 20000 字上限
+  return renderMarkdown(md, { maxChars: 5_000_000 }).html;
 }
 
 async function saveDoc(): Promise<void> {
