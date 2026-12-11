@@ -227,7 +227,7 @@ export function migrateLegacyAppDir(): { migrated: boolean; from: string; to: st
 }
 
 /** 读配置里的工作区根 + 其 manifest 的某个目录（同步，供 artifactsDir / writeRoots 用） */
-function workspaceSubdirSync(key: string): string | null {
+export function workspaceSubdirSync(key: string): string | null {
   const root = readConfigFileLike()['workspaceRoot'];
   if (typeof root !== 'string' || root.trim().length === 0) return null;
   for (const spaceName of ['方寸空间', 'Fangcun Space']) {
@@ -360,8 +360,8 @@ export function loadConfig(): AppConfig {
     writeRoots: [
       ...new Set([
         artifactsDir(),
-        // 00-中枢（记忆区）允许人编辑/应用提议；AI 仍只能提议，写由用户点击触发
-        ...(workspaceSubdirSync('home') ? [workspaceSubdirSync('home') as string] : []),
+        // 工作区内的普通文档允许人编辑/应用提议（AI 仍只能提议，写由用户点击触发）
+        ...(workspaceRoot ? [workspaceRoot] : []),
         ...writeRoots,
       ]),
     ],

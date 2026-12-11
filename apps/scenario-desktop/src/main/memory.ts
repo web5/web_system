@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { workspaceSubdirSync } from './config';
 import { openIndexDb } from './indexer/db';
 
 /**
@@ -116,6 +119,7 @@ export function proposeMemory(input: MemoryInput, dbPath?: string): MemoryEntry 
   } finally {
     db.close();
   }
+  if (dbPath === undefined) syncMemoryLedger();
   return entry;
 }
 
@@ -137,35 +141,44 @@ export function listMemories(dbPath?: string): { active: MemoryEntry[]; pending:
 
 export function confirmMemory(id: string, dbPath?: string): MemoryEntry | null {
   const db = openIndexDb(dbPath);
+  let out: MemoryEntry | null = null;
   try {
     const now = new Date().toISOString();
     db.prepare(`UPDATE memories SET status = 'active', updated_at = ? WHERE id = ? AND status = 'pending'`).run(now, id);
     const row = db.prepare(`SELECT * FROM memories WHERE id = ?`).get(id) as unknown as Row | undefined;
-    return row ? toEntry(row) : null;
+    out = row ? toEntry(row) : null;
   } finally {
     db.close();
   }
+  if (dbPath === undefined) syncMemoryLedger();
+  return out;
 }
 
 export function rejectMemory(id: string, dbPath?: string): boolean {
   const db = openIndexDb(dbPath);
+  let changed = false;
   try {
     const now = new Date().toISOString();
     const res = db.prepare(`UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'pending'`).run(now, id);
-    return Number(res.changes) > 0;
+    changed = Number(res.changes) > 0;
   } finally {
     db.close();
   }
+  if (dbPath === undefined) syncMemoryLedger();
+  return changed;
 }
 
 export function forgetMemory(id: string, dbPath?: string): boolean {
   const db = openIndexDb(dbPath);
+  let changed = false;
   try {
     const res = db.prepare(`DELETE FROM memories WHERE id = ?`).run(id);
-    return Number(res.changes) > 0;
+    changed = Number(res.changes) > 0;
   } finally {
     db.close();
   }
+  if (dbPath === undefined) syncMemoryLedger();
+  return changed;
 }
 
 /** 注入用：只取 active + normal（sensitive 不进出外网模型的上下文） */
@@ -180,5 +193,49 @@ export function activeMemoriesForInjection(limit = 20, dbPath?: string): MemoryE
     return rows.map(toEntry);
   } finally {
     db.close();
+  }
+}
+
+export function memoryLedgerPath(): string | null {
+  return workspaceSubdirSync('memory');
+}
+
+function cell(v: string): string {
+  return String(v ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ').trim();
+}
+
+/**
+ * 以数据库为准重写 00-中枢/记忆.md（A1：DB 是真源，文件是投影）。
+ * 测试/冒烟不写用户文件。
+ */
+export function syncMemoryLedger(): void {
+  if (process.env['VITEST'] || process.env['SCENARIO_SMOKE'] === '1') return;
+  const target = memoryLedgerPath();
+  if (!target) return;
+  const { active, pending } = listMemories();
+  const rows = [
+    ...pending.map((m) => ({ ...m, state: '待确认' })),
+    ...active.map((m) => ({ ...m, state: '已记住' })),
+  ];
+  const lines = [
+    '# 长期记忆',
+    '',
+    '> 本文件由「方寸记忆」面板自动生成（DB 是真源）；要改请用顶栏「记忆」。',
+    '',
+    '| 编号 | 类型 | 内容 | 敏感级 | 置信度 | 状态 | 日期 |',
+    '|---|---|---|---|---|---|---|',
+    ...rows.map((m, i) => {
+      const date = (m.createdAt ?? '').slice(0, 10);
+      return `| M${i + 1} | ${cell(m.kind)} | ${cell(m.text)} | ${cell(m.sensitivity)} | ${cell(m.confidence)} | ${m.state} | ${date} |`;
+    }),
+    '',
+  ];
+  try {
+    mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = `${target}.tmp-${process.pid}`;
+    writeFileSync(tmp, lines.join('\n'), 'utf-8');
+    renameSync(tmp, target);
+  } catch {
+    // 同步失败不影响记忆写入本身
   }
 }

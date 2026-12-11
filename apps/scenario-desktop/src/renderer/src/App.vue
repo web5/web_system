@@ -2,6 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableHeader from '@tiptap/extension-table-header';
+import TableCell from '@tiptap/extension-table-cell';
 import Collaboration from '@tiptap/extension-collaboration';
 import * as Y from 'yjs';
 import { AgentState, reducer, type AgentEvent } from '@collab/core';
@@ -344,6 +348,7 @@ const lastAppliedPath = ref<string | null>(null);
 /** 记忆.md 用 Markdown 源码编辑（TipTap 不支持表格，富文本会把表格压平） */
 const rawMode = ref(false);
 const rawContent = ref('');
+const rawReadonly = ref(false);
 let rawTimer: ReturnType<typeof setTimeout> | null = null;
 const workspaceScaffold = ref<ScaffoldView[]>([]);
 const onboarding = ref<'none' | 'language' | 'directory' | 'ready'>('none');
@@ -542,7 +547,7 @@ async function decideMemory(m: MemoryEntry, action: 'confirm' | 'reject' | 'forg
 }
 
 function scheduleRawSave(): void {
-  if (!currentFilePath.value) return;
+  if (rawReadonly.value || !currentFilePath.value) return;
   if (rawTimer) clearTimeout(rawTimer);
   rawTimer = setTimeout(() => {
     void rawSaveNow();
@@ -598,28 +603,30 @@ async function openTreeFile(path: string): Promise<void> {
     return;
   }
   rawMode.value = false;
+  const content = String(res.content ?? '');
+  currentBundle.value = null;
+  currentDraftVersion.value = null;
+  // 记忆.md 是 DB 的投影，只读打开（要改走记忆面板）
+  const memoryPath = workspace.value ? `${workspace.value.spaceRoot}/${workspace.value.paths['memory'] ?? ''}` : '';
+  if (memoryPath.length > 0 && path === memoryPath) {
+    rawMode.value = true;
+    rawReadonly.value = true;
+    rawContent.value = content;
+    currentFilePath.value = null;
+    status.value = '记忆账本（由记忆面板自动生成，只读）';
+    void loadConversationFor(null);
+    return;
+  }
+  rawReadonly.value = false;
+  rawMode.value = false;
   loadingDoc = true;
-  editor.value?.commands.setContent(mdToHtml(res.content));
+  editor.value?.commands.setContent(mdToHtml(content));
   setTimeout(() => {
     loadingDoc = false;
   }, 0);
-  currentBundle.value = null;
-  currentDraftVersion.value = null;
-  // 00-中枢/记忆.md：允许人编辑与「应用提议」（写权限只开给记忆区，AI 仍只能提议）
-  const memoryPath = workspace.value ? `${workspace.value.spaceRoot}/${workspace.value.paths['memory'] ?? ''}` : '';
-  const editableMemory = memoryPath.length > 0 && path === memoryPath;
-  if (editableMemory) {
-    rawMode.value = true;
-    rawContent.value = String(res.content ?? '');
-    currentFilePath.value = path;
-    status.value = `已打开记忆（Markdown 源码）：${path}`;
-    void loadConversationFor(currentScope.value);
-    return;
-  }
-  rawMode.value = false;
-  // 其它 md：只读预览，避免自动保存写到非产物目录
-  currentFilePath.value = null;
-  status.value = `只读预览：${path}`;
+  status.value = `已打开：${path}`;
+  currentFilePath.value = path;
+  void loadConversationFor(`file:${path}`);
 }
 
 async function decideApproval(m: ChatMessage, decision: 'approve' | 'reject'): Promise<void> {
@@ -1120,6 +1127,10 @@ onMounted(async () => {
     extensions: [
       // StarterKit 自带 history 与 Yjs 冲突，必须关掉，由 Yjs UndoManager 接管撤销
       StarterKit.configure({ history: false }),
+      Table.configure({ resizable: false }),
+      TableRow,
+      TableHeader,
+      TableCell,
       Collaboration.configure({ document: ydoc }),
     ],
     content: '<p>产物区（真源）：新建文章后在「产物」下拉里切换，编辑会自动保存到 draft-v1.md。</p>',
@@ -1653,6 +1664,7 @@ async function newArticle(): Promise<void> {
   }
   instruction.value = '';
   rawMode.value = false;
+  rawReadonly.value = false;
   loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
   setTimeout(() => {
@@ -1678,6 +1690,7 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
     return;
   }
   rawMode.value = false;
+  rawReadonly.value = false;
   loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
   setTimeout(() => {
@@ -2148,6 +2161,7 @@ async function saveDoc(): Promise<void> {
             v-model="rawContent"
             class="raw-editor"
             spellcheck="false"
+            :readonly="rawReadonly"
             @input="scheduleRawSave"
           />
           <EditorContent v-else :editor="editor" class="editor" />

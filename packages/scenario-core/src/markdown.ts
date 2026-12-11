@@ -71,6 +71,23 @@ function serializeNode(node: PmNode, depth: number): string {
       return '\n';
     case 'horizontalRule':
       return '---';
+    case 'table': {
+      const rows = children
+        .filter((c) => c.type === 'tableRow')
+        .map((row) =>
+          (row.content ?? []).map((cell) =>
+            textOf(cell).replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim(),
+          ),
+        );
+      if (rows.length === 0) return '';
+      const header = rows[0] as string[];
+      const sep = header.map(() => '---');
+      return [
+        `| ${header.join(' | ')} |`,
+        `| ${sep.join(' | ')} |`,
+        ...rows.slice(1).map((r) => `| ${r.join(' | ')} |`),
+      ].join('\n');
+    }
     default:
       // 未知节点：退化成文本，不丢内容（宁可丢格式，不丢字）
       return textOf(node);

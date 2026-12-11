@@ -52,7 +52,7 @@ import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
 import { applyArtifactToFile, undoArtifactApply } from './artifactEdit';
 import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
-import { confirmMemory, forgetMemory, listMemories, rejectMemory } from './memory';
+import { confirmMemory, forgetMemory, listMemories, rejectMemory, syncMemoryLedger } from './memory';
 import { isInsideRoots, isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -768,6 +768,7 @@ void app.whenReady().then(() => {
   // 改名迁移：~/.scenariodesk → ~/.fangcun（复制不移动，旧目录保留）
   migrateLegacyAppDir();
   void migrateUnscopedConversations();
+  syncMemoryLedger();
   // 🔴 dev 模式下 macOS 会用 Electron 默认图标（不是我们的），必须显式设置一次；
   //    打包后由 build/icon.icns 接管（electron-builder 约定路径）。
   if (process.platform === 'darwin' && !app.isPackaged && app.dock) {

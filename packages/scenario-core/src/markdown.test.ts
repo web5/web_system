@@ -62,6 +62,24 @@ describe('ProseMirror → Markdown', () => {
     expect(md).toContain('别丢我')
   })
 
+  it('表格序列化为管道表格（记忆账本/行情表不能丢）', () => {
+    const cell = (text: string) => ({ type: 'tableCell', content: [para(text)] })
+    const md = docJsonToMarkdown(
+      doc([
+        {
+          type: 'table',
+          content: [
+            { type: 'tableRow', content: [cell('编号'), cell('内容')] },
+            { type: 'tableRow', content: [cell('M1'), cell('先给结论')] },
+          ],
+        },
+      ]),
+    )
+    expect(md).toContain('| 编号 | 内容 |')
+    expect(md).toContain('| --- | --- |')
+    expect(md).toContain('| M1 | 先给结论 |')
+  })
+
   it('连续空行压成最多一个空行', () => {
     expect(docJsonToMarkdown(doc([para('a'), para(''), para(''), para('b')])).trim()).toBe('a\n\nb')
   })
