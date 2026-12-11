@@ -358,11 +358,15 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       active?: Array<{ id?: string }>;
     };
     const memHas = (memList.active ?? []).some((m) => m.id === memId);
+    const memListed = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.tool.run({ name: 'memory.list', input: {} })`,
+    )) as { ok?: boolean; data?: { memories?: Array<{ id?: string }> } };
+    const memListedHas = (memListed.data?.memories ?? []).some((m) => m.id === memId);
     await win.webContents.executeJavaScript(`window.desktopAPI.memory.forget({ id: ${JSON.stringify(memId)} })`);
     record(
-      '记忆：提议 → 确认 → 删除',
-      memProposed.ok === true && memConfirmed.ok === true && memHas,
-      memHas ? `id=${memId.slice(0, 12)}…` : '未进入 active',
+      '记忆：提议 → 确认 → 列表 → 删除',
+      memProposed.ok === true && memConfirmed.ok === true && memHas && memListedHas,
+      memHas && memListedHas ? `id=${memId.slice(0, 12)}…` : '未进入 active/list',
     );
 
     // ①f 设置与计量（离线）：设置面不回传 token；用量剩余 = 额度 - 已用

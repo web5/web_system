@@ -979,7 +979,12 @@ function handleEvent(ev: AiEvent): void {
           ...(evidence ? { evidence } : {}),
         });
       }
-      if (ev.name === 'memory.propose') void loadMemories();
+      if (ev.name === 'memory.propose') {
+        void loadMemories();
+        if (ev.ok) {
+          push('system', '已提议一条长期记忆；到顶栏「记忆」点击确认后，才会在之后的对话里生效。');
+        }
+      }
       break;
     }
     case 'approval_required': {

@@ -18,6 +18,7 @@ export const MODEL_TOOL_ALLOWLIST = [
   'kb.search',
   'kb.index',
   'memory.propose',
+  'memory.list',
   'file.read',
 ] as const;
 
@@ -115,6 +116,7 @@ export function modelToolPromptNote(): string {
     'data_research 研报 / kb_search 本地检索 / file_read 读文件。',
     '需要数据时直接调用，不要凭记忆报数；工具失败就说明失败。',
     'kb_index 会扫描目录建索引（需用户点「允许」才执行），只在需要检索本地资料时调用。',
+    '长期记忆已注入 system；用户问「你记得什么/看我的记忆」时调用 memory_list 列出（sensitive 不返回）。',
     '改稿用 artifact_propose：edits 数组每项 find 给原文精确片段（≥8 字且全文唯一），',
     'replace 给新文；能一次说完的多处改动放同一个 edits 数组（按顺序应用），不要整篇重写。',
     '用户确认后才生效。改格式（多余空行/间距）时，find 带上相邻两段的文字边界，',

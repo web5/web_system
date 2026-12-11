@@ -1,5 +1,5 @@
 import { nowIso, type ToolResult, type ToolSpec } from '@scenario/core';
-import { proposeMemory } from '../memory';
+import { listMemories, proposeMemory } from '../memory';
 
 /** 模型只能「提议」记忆；写入要用户在记忆抽屉里确认。 */
 export const memoryProposeTool: ToolSpec = {
@@ -41,5 +41,28 @@ export const memoryProposeTool: ToolSpec = {
     } catch (err) {
       return { ok: false, as_of: nowIso(), error: (err as Error).message };
     }
+  },
+};
+
+/** 模型查看已确认记忆（sensitive 不返回，避免进外部模型上下文） */
+export const memoryListTool: ToolSpec = {
+  name: 'memory.list',
+  title: '查看已确认的长期记忆',
+  description:
+    '当用户问「你记得什么」「看我的记忆」时调用，返回已确认的长期记忆（不含 sensitive）。新记忆仍需用户确认后才生效。',
+  risk: 'low',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+  async run(): Promise<ToolResult> {
+    const { active } = listMemories();
+    const visible = active.filter((m) => m.sensitivity === 'normal');
+    return {
+      ok: true,
+      as_of: nowIso(),
+      data: {
+        total: visible.length,
+        hiddenSensitive: active.length - visible.length,
+        memories: visible.map((m) => ({ id: m.id, kind: m.kind, text: m.text, confidence: m.confidence })),
+      },
+    };
   },
 };
