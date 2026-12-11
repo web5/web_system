@@ -226,23 +226,27 @@ export function migrateLegacyAppDir(): { migrated: boolean; from: string; to: st
   }
 }
 
-/** 读配置里的工作区根 + 其 manifest 的产物目录（同步，供 artifactsDir 用） */
-function workspaceArtifactsDir(): string | null {
+/** 读配置里的工作区根 + 其 manifest 的某个目录（同步，供 artifactsDir / writeRoots 用） */
+function workspaceSubdirSync(key: string): string | null {
   const root = readConfigFileLike()['workspaceRoot'];
   if (typeof root !== 'string' || root.trim().length === 0) return null;
   for (const spaceName of ['方寸空间', 'Fangcun Space']) {
     const manifestFile = path.join(root, spaceName, '.fangcun', 'workspace.json');
     try {
       const manifest = JSON.parse(readFileSync(manifestFile, 'utf-8')) as { spaceRoot?: unknown; paths?: Record<string, unknown> };
-      const creations = manifest.paths?.['creations'];
-      if (typeof manifest.spaceRoot === 'string' && typeof creations === 'string') {
-        return path.join(manifest.spaceRoot, creations);
+      const sub = manifest.paths?.[key];
+      if (typeof manifest.spaceRoot === 'string' && typeof sub === 'string') {
+        return path.join(manifest.spaceRoot, sub);
       }
     } catch {
       // 继续试另一种语言的目录名
     }
   }
   return null;
+}
+
+function workspaceArtifactsDir(): string | null {
+  return workspaceSubdirSync('creations');
 }
 
 function readConfigFileLike(): Record<string, unknown> {
@@ -353,7 +357,14 @@ export function loadConfig(): AppConfig {
     ...(workspaceName ? { workspaceName } : {}),
     locale,
     // 可写目录永远是「artifact 目录 + 用户显式加白」，配置文件不能把 artifact 目录删掉
-    writeRoots: [...new Set([artifactsDir(), ...writeRoots])],
+    writeRoots: [
+      ...new Set([
+        artifactsDir(),
+        // 00-中枢（记忆区）允许人编辑/应用提议；AI 仍只能提议，写由用户点击触发
+        ...(workspaceSubdirSync('home') ? [workspaceSubdirSync('home') as string] : []),
+        ...writeRoots,
+      ]),
+    ],
     quoteProvider,
     quoteBin: process.env['SCENARIO_WESTOCK_BIN'] ?? fileCfg.quoteBin ?? defaultQuoteBin(),
   };

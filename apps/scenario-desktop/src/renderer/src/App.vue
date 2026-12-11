@@ -341,6 +341,10 @@ const treeRows = computed<TreeRow[]>(() => {
 });
 /** 最近一次应用的路径（用于撤销） */
 const lastAppliedPath = ref<string | null>(null);
+/** 记忆.md 用 Markdown 源码编辑（TipTap 不支持表格，富文本会把表格压平） */
+const rawMode = ref(false);
+const rawContent = ref('');
+let rawTimer: ReturnType<typeof setTimeout> | null = null;
 const workspaceScaffold = ref<ScaffoldView[]>([]);
 const onboarding = ref<'none' | 'language' | 'directory' | 'ready'>('none');
 const onboardingLocale = ref<'zh-CN' | 'en-US'>(
@@ -452,11 +456,16 @@ async function applyProposal(): Promise<void> {
       push('error', `应用失败：${res.error ?? '未知原因'}`);
       return;
     }
-    loadingDoc = true;
-    editor.value?.commands.setContent(mdToHtml(res.content));
-    setTimeout(() => {
-      loadingDoc = false;
-    }, 0);
+    if (rawMode.value) {
+      rawContent.value = res.content;
+      await rawSaveNow();
+    } else {
+      loadingDoc = true;
+      editor.value?.commands.setContent(mdToHtml(res.content));
+      setTimeout(() => {
+        loadingDoc = false;
+      }, 0);
+    }
     dirty.value = false;
     currentFilePath.value = p.docPath;
     lastAppliedPath.value = p.docPath;
@@ -479,11 +488,16 @@ async function undoApply(): Promise<void> {
       push('error', `撤销失败：${res.error ?? '未知原因'}`);
       return;
     }
-    loadingDoc = true;
-    editor.value?.commands.setContent(mdToHtml(res.content));
-    setTimeout(() => {
-      loadingDoc = false;
-    }, 0);
+    if (rawMode.value) {
+      rawContent.value = res.content;
+      await rawSaveNow();
+    } else {
+      loadingDoc = true;
+      editor.value?.commands.setContent(mdToHtml(res.content));
+      setTimeout(() => {
+        loadingDoc = false;
+      }, 0);
+    }
     dirty.value = false;
     lastAppliedPath.value = null;
     status.value = '已撤销修改';
@@ -527,6 +541,31 @@ async function decideMemory(m: MemoryEntry, action: 'confirm' | 'reject' | 'forg
   }
 }
 
+function scheduleRawSave(): void {
+  if (!currentFilePath.value) return;
+  if (rawTimer) clearTimeout(rawTimer);
+  rawTimer = setTimeout(() => {
+    void rawSaveNow();
+  }, 800);
+}
+
+async function rawSaveNow(): Promise<void> {
+  const target = currentFilePath.value;
+  if (!target) return;
+  try {
+    const res = await window.desktopAPI.doc.save({ path: target, content: rawContent.value });
+    if (res.ok) {
+      dirty.value = false;
+      autosaveAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      autosaveError.value = null;
+    } else {
+      autosaveError.value = res.error ?? '保存失败';
+    }
+  } catch (err) {
+    autosaveError.value = (err as Error).message;
+  }
+}
+
 async function loadWorkspaceTree(): Promise<void> {
   try {
     const res = await window.desktopAPI.workspace.tree();
@@ -558,15 +597,28 @@ async function openTreeFile(path: string): Promise<void> {
     push('error', `打开失败：${res.error ?? '未知原因'}`);
     return;
   }
+  rawMode.value = false;
   loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
   setTimeout(() => {
     loadingDoc = false;
   }, 0);
-  // 只读预览：不设置 currentFilePath，避免自动保存写到非产物目录
   currentBundle.value = null;
-  currentFilePath.value = null;
   currentDraftVersion.value = null;
+  // 00-中枢/记忆.md：允许人编辑与「应用提议」（写权限只开给记忆区，AI 仍只能提议）
+  const memoryPath = workspace.value ? `${workspace.value.spaceRoot}/${workspace.value.paths['memory'] ?? ''}` : '';
+  const editableMemory = memoryPath.length > 0 && path === memoryPath;
+  if (editableMemory) {
+    rawMode.value = true;
+    rawContent.value = String(res.content ?? '');
+    currentFilePath.value = path;
+    status.value = `已打开记忆（Markdown 源码）：${path}`;
+    void loadConversationFor(currentScope.value);
+    return;
+  }
+  rawMode.value = false;
+  // 其它 md：只读预览，避免自动保存写到非产物目录
+  currentFilePath.value = null;
   status.value = `只读预览：${path}`;
 }
 
@@ -1450,7 +1502,7 @@ async function sendInstruction(text: string, pickedPath?: string): Promise<void>
     instruction,
     // 🔴 必须发 Markdown 原文：getText() 会压平标题/引用标记，模型按纯文本提议后
     //    apply 在 .md 里找不到原文（实测「稿子里找不到这段原文」）。
-    docSnapshot: currentMarkdown(),
+    docSnapshot: rawMode.value ? rawContent.value : currentMarkdown(),
     ...(conversationId.value ? { conversationId: conversationId.value } : {}),
     ...(currentScope.value ? { bundleId: currentScope.value } : {}),
     ...(currentFilePath.value ? { docPath: currentFilePath.value } : {}),
@@ -1600,6 +1652,7 @@ async function newArticle(): Promise<void> {
     return;
   }
   instruction.value = '';
+  rawMode.value = false;
   loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
   setTimeout(() => {
@@ -1624,6 +1677,7 @@ async function openBundle(path: string, preferLatest = true): Promise<void> {
     push('error', `打开产物失败：${res.error ?? '未知原因'}`);
     return;
   }
+  rawMode.value = false;
   loadingDoc = true;
   editor.value?.commands.setContent(mdToHtml(res.content));
   setTimeout(() => {
@@ -1980,7 +2034,7 @@ async function saveDoc(): Promise<void> {
           </div>
         </div>
 
-        <div v-if="selectionText" class="selection-bar" data-testid="selection-bar">
+        <div v-if="!rawMode && selectionText" class="selection-bar" data-testid="selection-bar">
           <span>已选中 {{ selectionText.length }} 字</span>
           <button class="mini" data-action="bold-selection" @click="boldSelection">加粗</button>
           <button class="mini" data-action="rewrite-selection" @click="prefillSelectionRewrite">改写选中</button>
@@ -2004,7 +2058,15 @@ async function saveDoc(): Promise<void> {
           <div class="proposal-actions">
             <button class="ghost" @click="dismissProposal">放弃</button>
             <button class="primary" :disabled="proposalBusy || !proposal.docPath" @click="applyProposal">
-              {{ proposalBusy ? '应用中…' : proposal.edits.length > 1 ? `应用 ${proposal.edits.length} 处修改` : '应用到文章' }}
+              {{
+                proposalBusy
+                  ? '应用中…'
+                  : !proposal.docPath
+                    ? '只读预览不可应用'
+                    : proposal.edits.length > 1
+                      ? `应用 ${proposal.edits.length} 处修改`
+                      : '应用到文章'
+              }}
             </button>
           </div>
         </div>
@@ -2081,7 +2143,14 @@ async function saveDoc(): Promise<void> {
           <button class="mini" @click="discardRecovery">忽略</button>
         </div>
         <div class="editor-wrap">
-          <EditorContent :editor="editor" class="editor" />
+          <textarea
+            v-if="rawMode"
+            v-model="rawContent"
+            class="raw-editor"
+            spellcheck="false"
+            @input="scheduleRawSave"
+          />
+          <EditorContent v-else :editor="editor" class="editor" />
           <div v-if="!currentFilePath" class="pane-empty">
             <p class="pe-title">还没有打开产物</p>
             <p class="pe-hint">新建一篇文章，或从左侧列表选一篇。写下的内容会自动保存到 <code>04-article/draft-vN.md</code>。</p>
@@ -3432,6 +3501,20 @@ button.ghost:disabled {
   flex: 1;
   overflow: auto;
   padding: 22px 28px;
+}
+.raw-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 60vh;
+  border: 0;
+  outline: none;
+  resize: none;
+  padding: 28px 40px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--text);
+  background: #fff;
 }
 .editor :deep(.ProseMirror) {
   max-width: 720px;
