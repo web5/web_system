@@ -1,7 +1,7 @@
 # 方寸 Fangcun · 桌面端（空间 / 数据 / 写作链）
 
 > 迁移来源：`~/workspace/artifact-collab-desktop`（12 文件映射见任务目录 `06-M0-能力盘点与迁移映射.md` §5）
-> 分支：`feat/fangcun-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
+> 分支：`feature/fangcun-s1` ｜ 依赖：Electron 45 + electron-vite 6 + Vue 3.5 + Tiptap/Yjs
 
 ## 目录
 
