@@ -102,3 +102,4 @@
 - 2026-12-11 建立 spec（19 号 §6 全文拆出）。
 - 2026-12-11 用户确认（「spec 可以」）→ 状态改为已评审确认。
 - 2026-12-11 M1b-1 落地三栏骨架：`views/WritingMode.vue`（左目录 / 中编辑器 / 右刻度占位 / 底部 AI 输入，复用 App 的 TipTap 实例与 `sendInstruction`）；冒烟 51/51。FR-4/5/6/7（定位与逐处接受、保存三选一、版本）在 M1b-2/3。
+- 2026-12-11 M1b-2 落地改动刻度：`modules/changes.ts`（纯函数定位 + 同段合并 + stale + 降级判定，7 单测）、`components/ChangeGutter.vue`（点击跳段 / 接受 / 拒绝 / 全接受 / 全拒绝）、App 侧逐处 `artifact.apply`；冒烟 52/52。整篇替换降级 UI 与保存三选一在 M1b-3。

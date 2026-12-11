@@ -413,17 +413,45 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       const root = document.querySelector('[data-view=\"writing\"]');
       const editor = document.querySelector('.wm-editor .ProseMirror');
       const input = document.querySelector('[data-action=\"wm-input\"]');
-      const gutter = document.querySelector('[data-action=\"wm-gutter\"]');
+      const gutter = document.querySelector('[data-action=\"cg-root\"]');
       const rows = document.querySelectorAll('[data-action=\"wm-row\"]').length;
-      document.querySelector('[data-action=\"view-workspace\"]')?.click();
-      await sleep(140);
-      return { root: Boolean(root), editor: Boolean(editor), input: Boolean(input), gutter: Boolean(gutter), rows, left: !document.querySelector('[data-view=\"writing\"]') };
-    })()`)) as { root: boolean; editor: boolean; input: boolean; gutter: boolean; rows: number; left: boolean };
+      return { root: Boolean(root), editor: Boolean(editor), input: Boolean(input), gutter: Boolean(gutter), rows };
+    })()`)) as { root: boolean; editor: boolean; input: boolean; gutter: boolean; rows: number };
     record(
       '写作模式：三栏骨架',
-      writingUi.root && writingUi.editor && writingUi.input && writingUi.gutter && writingUi.rows > 0 && writingUi.left,
+      writingUi.root && writingUi.editor && writingUi.input && writingUi.gutter && writingUi.rows > 0,
       `三栏=${writingUi.root} · 编辑器=${writingUi.editor} · 输入=${writingUi.input} · 刻度=${writingUi.gutter} · 目录行=${writingUi.rows}`,
     );
+
+    // ①e2c M1b-2 改动刻度：注入一条合成提案（原文里没有 → stale），断言刻度出现且可全拒绝收起
+    win.webContents.send('ai:event', {
+      type: 'artifact_proposal',
+      proposal: {
+        edits: [{ find: '这句在冒烟文档里不存在', replace: '替换文本' }],
+        docPath: file,
+        reason: 'smoke-gutter',
+      },
+    } as unknown as Parameters<typeof win.webContents.send>[1]);
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    const gutterUi = (await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const marks = Array.from(document.querySelectorAll('[data-action=\"cg-marker\"]'));
+      const status = marks[0]?.getAttribute('data-status') || '';
+      marks[0]?.click();
+      await sleep(120);
+      document.querySelector('[data-action=\"cg-reject\"]')?.click();
+      await sleep(160);
+      return { count: marks.length, status, cleared: document.querySelectorAll('[data-action=\"cg-marker\"]').length === 0 };
+    })()`)) as { count: number; status: string; cleared: boolean };
+    record(
+      '改动刻度：合成提案 → stale 刻度 → 全拒绝收起',
+      gutterUi.count === 1 && gutterUi.status === 'stale' && gutterUi.cleared,
+      `刻度=${gutterUi.count} · 状态=${gutterUi.status} · 收起=${gutterUi.cleared}`,
+    );
+    await win.webContents.executeJavaScript(
+      "document.querySelector('[data-action=\"view-workspace\"]')?.click(); true",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
 
     // ①e3 M1a-2 空间浏览浮层：打开 → 目录树有行 → 关闭（Esc 由组件监听，这里点 ✕）
     const spaceUi = (await win.webContents.executeJavaScript(`(async () => {

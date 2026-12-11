@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
 import Table from '@tiptap/extension-table';
@@ -30,6 +30,7 @@ import HomeModules from './views/HomeModules.vue';
 import SpaceBrowser from './views/SpaceBrowser.vue';
 import WritingMode from './views/WritingMode.vue';
 import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
+import { computeChangeMarkers, shouldDegrade, type ChangeMarker, type EditStatus } from './modules/changes';
 
 interface ChatMessage {
   id: number;
@@ -318,6 +319,42 @@ const conversationId = ref<string | null>(null);
 /** 模型提议的改稿（未应用）；一次只展示一条 */
 const proposal = ref<ProposalView | null>(null);
 const proposalBusy = ref(false);
+/** 逐处改动的处理状态（与 proposal.edits 一一对应） */
+const editStates = ref<EditStatus[]>([]);
+/** 文档版本号：TipTap 的 doc 变化不进 Vue 依赖，用它触发刻度重算 */
+const docRevision = ref(0);
+
+watch(
+  proposal,
+  (p) => {
+    editStates.value = p ? p.edits.map(() => 'pending' as EditStatus) : [];
+  },
+  { immediate: true },
+);
+
+/** 改动刻度：按块序号 + 块内比例定位（纯函数见 modules/changes.ts） */
+const changeMarkers = computed<ChangeMarker[]>(() => {
+  void docRevision.value;
+  const p = proposal.value;
+  const ed = editor.value;
+  if (!p || !ed) return [];
+  const blocks: string[] = [];
+  const doc = ed.state.doc;
+  for (let i = 0; i < doc.childCount; i += 1) blocks.push(doc.child(i).textContent);
+  return computeChangeMarkers(p.edits, editStates.value, blocks);
+});
+
+/** 改动过大 → 降级为整篇替换（不再逐处） */
+const degradeToWhole = computed<boolean>(() => {
+  const p = proposal.value;
+  const ed = editor.value;
+  if (!p || !ed) return false;
+  const blocks: string[] = [];
+  const doc = ed.state.doc;
+  for (let i = 0; i < doc.childCount; i += 1) blocks.push(doc.child(i).textContent);
+  return shouldDegrade(p.edits, blocks);
+});
+
 const editPending = ref(false);
 const selectionText = ref('');
 /** 左栏：方寸空间文件树 */
@@ -539,7 +576,12 @@ async function applyProposal(): Promise<void> {
   try {
     // 🔴 必须转成纯对象：p 来自响应式 ref，Proxy 过不了 IPC 的结构化克隆
     //    （实测报 "An object could not be cloned."）
-    const edits = p.edits.map((e) => ({ find: e.find, replace: e.replace }));
+    const pendingIdx = p.edits.map((_, i) => i).filter((i) => (editStates.value[i] ?? 'pending') === 'pending');
+    if (pendingIdx.length === 0) {
+      proposal.value = null;
+      return;
+    }
+    const edits = pendingIdx.map((i) => ({ find: p.edits[i].find, replace: p.edits[i].replace }));
     const res = await window.desktopAPI.artifact.apply({ path: p.docPath, edits });
     if (!res.ok || res.content === undefined) {
       push('error', `应用失败：${res.error ?? '未知原因'}`);
@@ -558,7 +600,8 @@ async function applyProposal(): Promise<void> {
     dirty.value = false;
     currentFilePath.value = p.docPath;
     lastAppliedPath.value = p.docPath;
-    const appliedCount = p.edits.length;
+    for (const i of pendingIdx) editStates.value[i] = 'accepted';
+    const appliedCount = pendingIdx.length;
     proposal.value = null;
     status.value = `已应用 ${appliedCount} 处修改（可撤销）`;
   } catch (err) {
@@ -593,6 +636,94 @@ async function undoApply(): Promise<void> {
   } catch (err) {
     push('error', `撤销失败：${(err as Error).message}`);
   }
+}
+
+/** 应用后把新内容装回编辑器（rawMode 走源码） */
+async function reloadDocContent(content: string): Promise<void> {
+  if (rawMode.value) {
+    rawContent.value = content;
+    await rawSaveNow();
+    return;
+  }
+  loadingDoc = true;
+  editor.value?.commands.setContent(mdToHtml(content));
+  setTimeout(() => {
+    loadingDoc = false;
+  }, 0);
+}
+
+/** 全部处理完（没有 pending/stale）就收起提案卡 */
+function resolveProposalIfDone(): void {
+  const left = editStates.value.some((st) => st === 'pending' || st === 'stale');
+  if (!left) proposal.value = null;
+}
+
+/** 点刻度：滚到该段并选中开头，让用户看见上下文 */
+function jumpToEdit(key: string): void {
+  const marker = changeMarkers.value.find((m) => m.key === key);
+  const ed = editor.value;
+  if (!marker || !ed) return;
+  const doc = ed.state.doc;
+  let pos = 0;
+  for (let i = 0; i < doc.childCount && i < marker.paraIndex; i += 1) pos += doc.child(i).nodeSize;
+  ed.chain().focus().setTextSelection(Math.min(pos + 1, doc.content.size)).scrollIntoView().run();
+}
+
+/** 接受一处（同段合并时按组处理） */
+async function acceptEditGroup(key: string): Promise<void> {
+  const marker = changeMarkers.value.find((m) => m.key === key);
+  const p = proposal.value;
+  if (!p || !marker || proposalBusy.value) return;
+  if (marker.status === 'stale') {
+    push('error', '这处改动定位失效（原文已变），请让 AI 重新生成');
+    return;
+  }
+  const idxs = marker.indices.filter((i) => (editStates.value[i] ?? 'pending') === 'pending');
+  if (idxs.length === 0) return;
+  const docPath = p.docPath ?? currentFilePath.value ?? null;
+  if (!docPath) {
+    push('error', '没有打开的文稿，无法应用修改');
+    return;
+  }
+  proposalBusy.value = true;
+  try {
+    const edits = idxs.map((i) => ({ find: p.edits[i].find, replace: p.edits[i].replace }));
+    const res = await window.desktopAPI.artifact.apply({ path: docPath, edits });
+    if (!res.ok || res.content === undefined) {
+      for (const i of idxs) editStates.value[i] = 'stale';
+      push('error', `应用失败：${res.error ?? '原文已变'}`);
+      return;
+    }
+    await reloadDocContent(res.content);
+    dirty.value = false;
+    currentFilePath.value = docPath;
+    lastAppliedPath.value = docPath;
+    for (const i of idxs) editStates.value[i] = 'accepted';
+    status.value = `已接受 ${idxs.length} 处改动（可撤销）`;
+    resolveProposalIfDone();
+  } catch (err) {
+    push('error', `应用失败：${(err as Error).message}`);
+  } finally {
+    proposalBusy.value = false;
+  }
+}
+
+/** 拒绝一处（只改状态，不碰磁盘） */
+function rejectEditGroup(key: string): void {
+  const marker = changeMarkers.value.find((m) => m.key === key);
+  if (!marker) return;
+  for (const i of marker.indices) {
+    if ((editStates.value[i] ?? 'pending') === 'pending') editStates.value[i] = 'rejected';
+  }
+  status.value = `已拒绝 ${marker.indices.length} 处改动`;
+  resolveProposalIfDone();
+}
+
+/** 全部拒绝 */
+function rejectAllEdits(): void {
+  editStates.value = editStates.value.map(() => 'rejected' as EditStatus);
+  proposal.value = null;
+  status.value = '已拒绝全部改动';
 }
 
 function prefillSelectionRewrite(): void {
@@ -1277,6 +1408,7 @@ onMounted(async () => {
   editor.value.on('update', () => {
     if (loadingDoc) return;
     dirty.value = true;
+    docRevision.value += 1;
     scheduleAutosave();
   });
   editor.value.on('selectionUpdate', () => {
@@ -2085,13 +2217,18 @@ async function saveDoc(): Promise<void> {
         :saved-at="autosaveAt"
         :autosave-error="autosaveError"
         :busy="busy"
-        :proposal-count="proposal?.edits.length ?? 0"
+        :markers="changeMarkers"
         :version-label="currentDraftVersion ? `v${currentDraftVersion}` : undefined"
         @send="writingSend"
         @save="saveDoc"
         @new-doc="newArticle"
         @open-file="openTreeFile"
         @exit="exitWriting"
+        @jump="jumpToEdit"
+        @accept="acceptEditGroup"
+        @reject="rejectEditGroup"
+        @accept-all="applyProposal"
+        @reject-all="rejectAllEdits"
       />
       <template v-else>
       <aside class="sidebar">

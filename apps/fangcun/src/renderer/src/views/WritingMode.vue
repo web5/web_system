@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { EditorContent, type Editor } from '@tiptap/vue-3';
+import ChangeGutter from '../components/ChangeGutter.vue';
+import type { ChangeMarker } from '../modules/changes';
 
 /**
  * 写作模式（spec fangcun-writing-mode）—— M1b-1 只做三栏骨架。
@@ -26,7 +28,7 @@ const props = defineProps<{
   savedAt?: string | null;
   autosaveError?: string | null;
   busy: boolean;
-  proposalCount: number;
+  markers: ChangeMarker[];
   versionLabel?: string;
 }>();
 
@@ -36,6 +38,11 @@ const emit = defineEmits<{
   (e: 'newDoc'): void;
   (e: 'openFile', path: string): void;
   (e: 'exit'): void;
+  (e: 'jump', key: string): void;
+  (e: 'accept', key: string): void;
+  (e: 'reject', key: string): void;
+  (e: 'acceptAll'): void;
+  (e: 'rejectAll'): void;
 }>();
 
 const text = ref('');
@@ -167,17 +174,16 @@ function onKeydown(e: KeyboardEvent): void {
       </div>
     </div>
 
-    <!-- 右：改动刻度（M1b-2 才可点） -->
-    <aside class="wm-gutter" data-action="wm-gutter">
-      <div class="wm-gutter-head">
-        <span class="wm-gutter-count" :class="{ zero: proposalCount === 0 }">{{ proposalCount }}</span>
-        <span class="wm-gutter-label">处改动</span>
-      </div>
-      <div class="wm-gutter-track">
-        <div v-for="i in Math.min(proposalCount, 40)" :key="i" class="wm-marker" />
-      </div>
-      <p class="wm-gutter-hint">{{ proposalCount === 0 ? '暂无改动' : '逐处对比在 M1b-2' }}</p>
-    </aside>
+    <!-- 右：改动刻度（M1b-2：定位 + 逐处接受/拒绝） -->
+    <ChangeGutter
+      :markers="markers"
+      :busy="busy"
+      @jump="(k) => emit('jump', k)"
+      @accept="(k) => emit('accept', k)"
+      @reject="(k) => emit('reject', k)"
+      @accept-all="emit('acceptAll')"
+      @reject-all="emit('rejectAll')"
+    />
   </section>
 </template>
 
@@ -373,56 +379,5 @@ function onKeydown(e: KeyboardEvent): void {
 .wm-send:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-.wm-gutter {
-  width: 84px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 6px;
-  border-left: 1px solid var(--line, rgba(0, 0, 0, 0.08));
-  background: #fcfcfd;
-}
-.wm-gutter-head {
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-}
-.wm-gutter-count {
-  font-size: 16px;
-  font-weight: 650;
-  color: var(--brand, #f97316);
-}
-.wm-gutter-count.zero {
-  color: #c4c9d1;
-}
-.wm-gutter-label {
-  font-size: 10.5px;
-  color: var(--text-2, #6b7280);
-}
-.wm-gutter-track {
-  flex: 1;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: center;
-  padding-top: 6px;
-  overflow: hidden;
-}
-.wm-marker {
-  width: 34px;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(249, 115, 22, 0.55);
-}
-.wm-gutter-hint {
-  margin: 0;
-  font-size: 10px;
-  text-align: center;
-  color: #9aa3af;
-  line-height: 1.4;
 }
 </style>
