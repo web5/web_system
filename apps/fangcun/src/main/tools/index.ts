@@ -8,7 +8,15 @@ import { dataQuoteTool } from './dataQuote';
 import { dataResearchTool } from './dataResearch';
 import { fileReadTool } from './fileRead';
 import { memoryListTool, memoryProposeTool } from './memoryTool';
-import { kbChunkTool, kbIndexTool, kbMapTool, kbSearchTool, kbStatsTool } from './kb';
+import {
+  kbChunkTool,
+  kbEvalBuildTool,
+  kbEvalTool,
+  kbIndexTool,
+  kbMapTool,
+  kbSearchTool,
+  kbStatsTool,
+} from './kb';
 
 /** 已注册的本地工具。M1 追加：office.parse_docx / pdf.extract */
 export const tools = createToolRegistry([
@@ -16,6 +24,8 @@ export const tools = createToolRegistry([
   kbIndexTool,
   kbMapTool,
   kbChunkTool,
+  kbEvalTool,
+  kbEvalBuildTool,
   kbSearchTool,
   kbStatsTool,
   dataQuoteTool,

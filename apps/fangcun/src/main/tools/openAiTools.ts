@@ -18,6 +18,7 @@ export const MODEL_TOOL_ALLOWLIST = [
   'kb.search',
   'kb.map',
   'kb.chunk',
+  'kb.eval',
   'kb.stats',
   'kb.index',
   'memory.propose',

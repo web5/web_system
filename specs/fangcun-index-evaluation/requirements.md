@@ -1,6 +1,6 @@
 # 需求 spec · fangcun-index-evaluation
 
-> 状态：已评审确认 ｜ 2026-12-11
+> 状态：实施中 ｜ 2026-12-11
 > 关联代码：`apps/fangcun/src/main/indexer/eval/{generate,score,runner}.ts`（新）· `src/main/indexer/events.ts`（新）· `src/main/indexer/db.ts`（`index_events`）
 > 下游文档：[`design.md`](./design.md) · 产品方案 `…/17-空间索引M1-产品方案.md` §9/§10/§11
 
@@ -111,3 +111,4 @@
 ## 变更日志
 
 - 2026-12-11 建立 spec（由 17 号 §9/§10/§11 拆出，状态已评审确认）。
+- 2026-12-11 首片落地：`indexer/events.ts`（埋点写失败不阻断 + 按类型统计）、`indexer/eval/{generate,score,store,run,model}.ts`（确定性分层抽样 / 出题+反向校验+3-gram 去泄漏 / 零成本判分 recall@5+MRR+上下文精确率 / JSONL 原子写 / 成本闸门）、工具 `kb.eval`（判分，low）与 `kb.eval.build`（出题，medium 需审批）。FR-1~FR-6 已实现；FR-8 Index Lift 与夜间调度在下一片。单测 428（+8）、冒烟 55/55（新增「无题集时提示先出题」）。

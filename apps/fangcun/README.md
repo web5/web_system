@@ -79,7 +79,7 @@ pnpm --filter fangcun dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter fangcun dev            # 离线冒烟（54 项）
+SCENARIO_SMOKE=1 pnpm --filter fangcun dev            # 离线冒烟（55 项）
 SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter fangcun dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（62 项）
 bash apps/fangcun/scripts/dev-with-llm.sh --smoke     # + 真模型（69 项，TokenHub）
 bash apps/fangcun/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）

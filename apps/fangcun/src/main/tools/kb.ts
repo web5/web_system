@@ -4,6 +4,8 @@ import { indexPath, loadConfig } from '../config';
 import { indexStats, openIndexDb } from '../indexer/db';
 import { buildSpatialMap } from '../indexer/map';
 import { getChunkContext } from '../indexer/chunkContext';
+import { buildEvalSetOnce, scoreOnce } from '../indexer/eval/run';
+import { createEvalAsk } from '../indexer/eval/model';
 import type { SearchIntent } from '../indexer/search';
 import { indexSingleFile, scanAndIndex } from '../indexer/scan';
 import { searchIndex } from '../indexer/search';
@@ -201,6 +203,89 @@ async function runKbChunk(input: unknown): Promise<ToolResult> {
     db.close();
   }
 }
+
+async function runKbEval(): Promise<ToolResult> {
+  const asOf = nowIso();
+  const db = openIndexDb();
+  try {
+    const res = scoreOnce(db);
+    if (!res) {
+      return {
+        ok: false,
+        as_of: asOf,
+        error: '还没有评测集：需要先「出题」（kb.eval.build，会花 token，需用户批准）。判分本身不花 token。',
+      };
+    }
+    const r = res.run;
+    return {
+      ok: true,
+      as_of: asOf,
+      data: {
+        summary: `recall@5 ${(r.recall5 * 100).toFixed(0)}% · MRR ${r.mrr.toFixed(2)} · 精确率 ${(
+          r.contextPrecision * 100
+        ).toFixed(0)}% · 样本 ${r.samples}${r.smallSample ? '（样本不足）' : ''}`,
+        ...r,
+      },
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbEvalTool: ToolSpec = {
+  name: 'kb.eval',
+  title: '索引评测（判分）',
+  description:
+    '按现成评测集给本地索引判分（recall@5 / MRR / 上下文精确率），零模型成本。没有评测集时提示先出题。',
+  risk: 'low',
+  inputSchema: { type: 'object', properties: {}, required: [] },
+  run: runKbEval,
+};
+
+async function runKbEvalBuild(input: unknown): Promise<ToolResult> {
+  const asOf = nowIso();
+  const raw = asRecord(input);
+  const force = raw['force'] === true;
+  const maxItems = typeof raw['maxItems'] === 'number' && raw['maxItems'] > 0 ? Math.min(Math.floor(raw['maxItems']), 200) : undefined;
+  const db = openIndexDb();
+  try {
+    const res = await buildEvalSetOnce(db, createEvalAsk(), {
+      force,
+      ...(maxItems ? { maxItems } : {}),
+    });
+    return {
+      ok: true,
+      as_of: asOf,
+      data: {
+        summary: res.saved
+          ? `已生成 ${res.items.length} 道题（丢弃 ${res.dropped.length}，模型调用 ${res.calls} 次）`
+          : res.reason ?? '未生成',
+        ...res,
+      },
+    };
+  } catch (err) {
+    return { ok: false, as_of: asOf, error: `出题失败：${(err as Error).message}` };
+  } finally {
+    db.close();
+  }
+}
+
+export const kbEvalBuildTool: ToolSpec = {
+  name: 'kb.eval.build',
+  title: '索引评测（出题）',
+  description:
+    '从语料自动生成评测题（抽样→出题→反向校验→去泄漏），会调用模型并花 token；语料没变则直接跳过。需要用户批准。',
+  risk: 'medium',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      force: { type: 'boolean', description: '语料没变也重建' },
+      maxItems: { type: 'number', description: '最多生成几道题（默认 60）' },
+    },
+    required: [],
+  },
+  run: runKbEvalBuild,
+};
 
 export const kbChunkTool: ToolSpec = {
   name: 'kb.chunk',

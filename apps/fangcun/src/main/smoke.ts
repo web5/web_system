@@ -938,6 +938,16 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const kbRescan = (await win.webContents.executeJavaScript(
       `window.desktopAPI.tool.run({ name: 'kb.index', input: { path: ${JSON.stringify(kbDir)} } })`,
     )) as { ok: boolean; error?: string };
+    // 索引评测（判分零成本）：没有题集时必须明说「先出题」，不能假装 0 分
+    const evalRes = (await win.webContents.executeJavaScript(
+      "window.desktopAPI.tool.run({ name: 'kb.eval', input: {} })",
+    )) as { ok?: boolean; error?: string; data?: { samples?: number } };
+    record(
+      '索引评测：无题集时提示先出题',
+      evalRes.ok === true || /出题/.test(String(evalRes.error ?? '')),
+      evalRes.ok === true ? `已判分 ${String(evalRes.data?.samples ?? 0)} 条` : String(evalRes.error ?? '-').slice(0, 60),
+    );
+
     record(
       '索引：目录不存在时明确报错（不假装成功）',
       kbRescan.ok === false,
