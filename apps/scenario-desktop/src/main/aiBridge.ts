@@ -40,6 +40,9 @@ const CHAIN_CHAR_LIMIT = 12000;
 const MODEL_TIMEOUT_MS = 120_000;
 
 /** 场景包没写 systemPrompt 时的兜底（与内置 stock-research 同口径的精简版） */
+/** 一次回合最多执行多少轮工具（之后只允许作答，防止无限循环烧 token） */
+const MAX_TOOL_ROUNDS = 10;
+
 /** 改稿意图：有打开文稿时，强制模型第一轮调用 artifact_propose（否则它常只解释不动手） */
 const EDIT_INTENT = /改|修改|调整|删除|删掉|去掉|替换|润色|精简|扩写|改写|格式|空行|间距|间隙|排版|缩短|压缩|加长|续写/;
 
@@ -393,7 +396,7 @@ async function runModelPrompt(
   return runGatewayPrompt(send, payload.gatewayInput, abort, cfg);
 }
 
-/** OpenAI 兼容通道：流式 + tool_calls 循环（最多 4 轮工具，第 5 次只作答） */
+/** OpenAI 兼容通道：流式 + tool_calls 循环（最多 10 轮工具，第 11 次只作答） */
 interface ToolCallAcc {
   id: string;
   name: string;
@@ -487,7 +490,7 @@ async function runOpenAiPrompt(
   const toolCache = new Map<string, string>();
   let answer = '';
 
-  for (let round = 0; round < 5; round += 1) {
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
     const forced =
       round === 0 && forceArtifact && byApiName.has('artifact_propose')
         ? { type: 'function' as const, function: { name: 'artifact_propose' } }
@@ -495,12 +498,12 @@ async function runOpenAiPrompt(
     const { text, toolCalls } = await streamChat(send, messages, abort, cfg, tools, forced);
     answer += text;
     if (abort.signal.aborted) return answer;
-    if (toolCalls.length === 0 || round === 4) {
+    if (toolCalls.length === 0 || round === MAX_TOOL_ROUNDS) {
       if (toolCalls.length > 0) {
         send({
           type: 'info',
           kind: 'tool-limit',
-          data: { note: '已达 4 轮工具上限，基于已有结果作答；要改稿请直接说改哪一段' },
+          data: { note: `已达 ${MAX_TOOL_ROUNDS} 轮工具上限，基于已有结果作答；要改稿请直接说改哪一段` },
         });
       }
       // 🔴 回合收口必须发 done：否则渲染层 busy 永远停在「生成中…」

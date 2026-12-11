@@ -43,7 +43,7 @@
 | [`deploy-console-wecom-approval`](./deploy-console-wecom-approval/) | 实施中 | design.md · decision.md · tech-design-network-and-sequence.md | 2026-11-06 |
 | [`design-reviewer`](./design-reviewer/) | 待评审 | design.md | 2026-11-06 |
 | [`dict-module`](./dict-module/) | 实施中 | design.md · api-design.md · page-spec.md … +1 | 2026-11-06 |
-| [`fangcun-agent-tools`](./fangcun-agent-tools/) | 实施中 | requirements.md · design.md | 2026-12-10 |
+| [`fangcun-agent-tools`](./fangcun-agent-tools/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-approvals`](./fangcun-approvals/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`fangcun-conversation`](./fangcun-conversation/) | 实施中 | requirements.md · design.md | 2026-12-11 |
