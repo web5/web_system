@@ -14,7 +14,7 @@ import type { AiEvent, AiRunRequest } from '../shared/types';
 import { agentRunUrl, chatCompletionsUrl, configPath, loadConfig, type AppConfig } from './config';
 import type { FileReadOutput } from './tools/fileRead';
 import { resolveReadTarget } from './tools/resolveTarget';
-import { runTool } from './tools';
+import { runTool, waitForApproval } from './tools';
 import { buildModelTools, compactToolResult, modelToolPromptNote } from './tools/openAiTools';
 import { appendMessage, createConversation, getConversation, linkConversation, type StoredCard } from './conversations';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
@@ -607,7 +607,26 @@ async function runOpenAiPrompt(
 
       let result: { ok: boolean; data?: unknown; error?: string; as_of: string };
       try {
-        const raw = await runTool(meta.name, input, { allowedRoots: cfg.allowedRoots, actor: 'ai-agent' });
+        let raw = await runTool(meta.name, input, { allowedRoots: cfg.allowedRoots, actor: 'ai-agent' });
+        // medium/high 工具：等用户在审批卡上点允许/拒绝（5 分钟超时）
+        if (raw.needsApproval && raw.approvalId) {
+          const approvalId = raw.approvalId;
+          send({
+            type: 'approval_required',
+            callId: tc.id,
+            name: meta.name,
+            input,
+            risk: meta.risk as 'low' | 'medium' | 'high',
+            approvalId,
+          });
+          const outcome = await waitForApproval(approvalId, 300_000);
+          if (outcome.decision === 'approve' && outcome.result) {
+            raw = outcome.result;
+          } else {
+            const reason = outcome.decision === 'reject' ? '用户拒绝了该操作' : '审批超时（5 分钟）';
+            raw = { ok: false, error: reason, as_of: new Date().toISOString() };
+          }
+        }
         result = {
           ok: raw.ok,
           ...(raw.data !== undefined ? { data: raw.data } : {}),

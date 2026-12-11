@@ -33,6 +33,33 @@ export interface PendingApproval {
 const pending = new Map<string, PendingApproval>();
 let approvalSeq = 0;
 
+interface ApprovalOutcome {
+  decision: 'approve' | 'reject' | 'timeout';
+  result?: ToolRunResponse;
+}
+
+/** 模型回合的等待方：id → resolve */
+const waiters = new Map<string, (out: ApprovalOutcome) => void>();
+
+/**
+ * 模型侧等待人工决策（5 分钟）。允许时带执行结果；拒绝/超时无结果。
+ * 人类自己用 /index 时不走这里（直接执行）。
+ */
+export function waitForApproval(id: string, timeoutMs = 300_000): Promise<ApprovalOutcome> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      waiters.delete(id);
+      pending.delete(id);
+      resolve({ decision: 'timeout' });
+    }, timeoutMs);
+    waiters.set(id, (out) => {
+      clearTimeout(timer);
+      waiters.delete(id);
+      resolve(out);
+    });
+  });
+}
+
 export function listApprovals(): PendingApproval[] {
   return [...pending.values()];
 }
@@ -53,7 +80,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolRunContext)
     return { ok: false, error: `未注册的工具：${name}`, as_of: new Date().toISOString() };
   }
 
-  if (risk === 'high') {
+  if (risk === 'high' || (risk === 'medium' && ctx.actor === 'ai-agent')) {
     const approval: PendingApproval = {
       id: `ap_${Date.now().toString(36)}_${++approvalSeq}`,
       name,
@@ -88,14 +115,19 @@ export async function decideApproval(
   if (!approval) return { ok: false, error: `审批项不存在或已处理：${id}` };
   pending.delete(id);
   await appendAudit({ actor: 'human', action: `approval.${decision}`, detail: `${approval.name} ${id}` });
-  if (decision === 'reject') return { ok: true };
+  if (decision === 'reject') {
+    waiters.get(id)?.({ decision: 'reject' });
+    return { ok: true };
+  }
   const result = await tools.run(approval.name, approval.input, { allowedRoots: ctx.allowedRoots });
   await appendAudit({
     actor: 'ai-agent',
     action: `tool.${approval.name}`,
     detail: result.ok ? `ok-after-approval (as_of ${result.as_of})` : `fail: ${result.error ?? 'unknown'}`,
   });
-  return { ok: true, result: toResponse(result) };
+  const response = toResponse(result);
+  waiters.get(id)?.({ decision: 'approve', result: response });
+  return { ok: true, result: response };
 }
 
 function toResponse(result: ToolResult): ToolRunResponse {

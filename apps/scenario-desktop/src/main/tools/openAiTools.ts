@@ -16,6 +16,7 @@ export const MODEL_TOOL_ALLOWLIST = [
   'data.dragon',
   'data.research',
   'kb.search',
+  'kb.index',
   'file.read',
 ] as const;
 
@@ -45,7 +46,8 @@ export function buildModelTools(registry: RegistryLike = defaultRegistry as unkn
 
   for (const spec of registry.list()) {
     if (!(MODEL_TOOL_ALLOWLIST as readonly string[]).includes(spec.name)) continue;
-    if (spec.risk !== 'low') continue;
+    // low 直接给；medium 只给 kb.index（执行前必须人工审批，见 tools/index.ts）
+    if (spec.risk !== 'low' && !(spec.risk === 'medium' && spec.name === 'kb.index')) continue;
     let api = apiNameFor(spec.name);
     while (used.has(api)) api = `${api}_`;
     used.add(api);
@@ -111,6 +113,7 @@ export function modelToolPromptNote(): string {
     'data_quote 行情 / data_fundflow 主力资金 / data_announcement 公告 / data_dragon 龙虎榜 /',
     'data_research 研报 / kb_search 本地检索 / file_read 读文件。',
     '需要数据时直接调用，不要凭记忆报数；工具失败就说明失败。',
+    'kb_index 会扫描目录建索引（需用户点「允许」才执行），只在需要检索本地资料时调用。',
     '改稿用 artifact_propose：edits 数组每项 find 给原文精确片段（≥8 字且全文唯一），',
     'replace 给新文；能一次说完的多处改动放同一个 edits 数组（按顺序应用），不要整篇重写。',
     '用户确认后才生效。改格式（多余空行/间距）时，find 带上相邻两段的文字边界，',

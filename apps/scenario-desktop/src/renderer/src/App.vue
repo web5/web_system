@@ -43,6 +43,10 @@ interface ChatMessage {
   };
   /** 历史里的改稿提议（只读展示） */
   proposal?: ProposalView;
+  /** medium/high 工具审批 */
+  approvalId?: string;
+  approvalRisk?: string;
+  approvalDecision?: 'approved' | 'rejected';
   /** 出错时是否可一键重试（重发最近一条用户指令） */
   retryable?: boolean;
 }
@@ -522,6 +526,20 @@ async function openTreeFile(path: string): Promise<void> {
   status.value = `只读预览：${path}`;
 }
 
+async function decideApproval(m: ChatMessage, decision: 'approve' | 'reject'): Promise<void> {
+  if (!m.approvalId || m.approvalDecision) return;
+  try {
+    const res = await window.desktopAPI.approval.decide({ id: m.approvalId, decision });
+    if (res.ok) {
+      m.approvalDecision = decision === 'approve' ? 'approved' : 'rejected';
+    } else {
+      push('error', `审批失败：${res.error ?? '未知原因'}`);
+    }
+  } catch (err) {
+    push('error', `审批失败：${(err as Error).message}`);
+  }
+}
+
 function boldSelection(): void {
   editor.value?.chain().focus().toggleBold().run();
 }
@@ -920,7 +938,12 @@ function handleEvent(ev: AiEvent): void {
       break;
     }
     case 'approval_required':
-      push('system', `需要审批：${ev.name}（risk=${ev.risk}）id=${ev.approvalId}`);
+      push('approval', `需要审批：${ev.name}`, {
+        callId: ev.callId,
+        approvalId: ev.approvalId,
+        approvalRisk: ev.risk,
+        card: { title: ev.name, status: 'running', input: JSON.stringify(ev.input, null, 2) },
+      });
       break;
     case 'citation':
       push('system', `引用：${ev.citation.title ?? ev.citation.docId ?? '未知来源'}`);
@@ -1826,6 +1849,19 @@ async function saveDoc(): Promise<void> {
             </details>
 
             <div v-else-if="m.role === 'assistant'" class="text md-body" v-html="mdHtml(m)"></div>
+
+            <div v-else-if="m.role === 'approval' && m.card" class="approval-card" data-testid="approval-card">
+              <div class="ap-head">
+                <strong>{{ m.card.title }}</strong>
+                <span class="ap-risk">{{ m.approvalRisk }}</span>
+              </div>
+              <pre class="ap-input">{{ m.card.input }}</pre>
+              <div v-if="!m.approvalDecision" class="ap-actions">
+                <button class="mini" @click="decideApproval(m, 'reject')">拒绝</button>
+                <button class="primary" @click="decideApproval(m, 'approve')">允许</button>
+              </div>
+              <div v-else class="ap-done">{{ m.approvalDecision === 'approved' ? '已允许' : '已拒绝' }}</div>
+            </div>
 
             <div v-else-if="m.role === 'proposal' && m.proposal" class="proposal-card history">
               <div class="proposal-head">
@@ -3435,6 +3471,48 @@ button.ghost:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px;
   color: #374151;
+}
+
+/* 审批卡 */
+.approval-card {
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  border-radius: 10px;
+  background: #fffbeb;
+  padding: 10px 12px;
+}
+.ap-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.ap-risk {
+  font-size: 10px;
+  color: #b45309;
+  border: 1px solid rgba(180, 83, 9, 0.35);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+.ap-input {
+  margin: 8px 0;
+  max-height: 120px;
+  overflow: auto;
+  font-size: 11px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 6px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+}
+.ap-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ap-done {
+  text-align: right;
+  font-size: 11px;
+  color: #6b7280;
 }
 
 /* 改稿进度 / 历史提议 */
