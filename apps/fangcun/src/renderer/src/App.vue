@@ -32,6 +32,12 @@ import WritingMode from './views/WritingMode.vue';
 import AppStatusBar from './components/AppStatusBar.vue';
 import ProductsDrawer from './components/ProductsDrawer.vue';
 import MemoryDrawer from './components/MemoryDrawer.vue';
+import ChatMessages from './components/ChatMessages.vue';
+import EditorPane from './components/EditorPane.vue';
+import Sidebar from './components/Sidebar.vue';
+import SettingsDrawer from './components/SettingsDrawer.vue';
+import LoginDialog from './components/LoginDialog.vue';
+import OnboardingOverlay from './components/OnboardingOverlay.vue';
 import { MODULES, type ModuleId, type ModuleStat } from './modules/registry';
 import { computeChangeMarkers, shouldDegrade, type ChangeMarker, type EditStatus } from './modules/changes';
 import {
@@ -230,7 +236,7 @@ const packs = ref<PackSummary[]>([]);
 const toolList = ref<ToolInfo[]>([]);
 const agentState = ref<AgentState>(AgentState.Idle);
 const busy = ref(false);
-const chatEl = ref<HTMLElement | null>(null);
+const chatMessages = ref<InstanceType<typeof ChatMessages> | null>(null);
 /** 当前产物对应文件（完整路径，不截断，可复制） */
 const currentFilePath = ref<string | null>(null);
 /** 产物 bundle 列表（写作链） */
@@ -1313,8 +1319,7 @@ function appendToken(text: string): void {
 
 async function scrollChat(): Promise<void> {
   await nextTick();
-  const el = chatEl.value;
-  if (el) el.scrollTop = el.scrollHeight;
+  chatMessages.value?.scrollToBottom();
 }
 
 function dispatch(e: AgentEvent): void {
@@ -2424,150 +2429,48 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
         @reject-all="rejectAllEdits"
       />
       <template v-else>
-      <aside class="sidebar">
-        <div class="sidebar-head">
-          <span class="sidebar-title">{{ workspace?.name ?? '方寸空间' }}</span>
-          <button class="mini" title="刷新文件树" data-action="refresh-tree" @click="loadWorkspaceTree">↻</button>
-        </div>
-        <div class="tree">
-          <button
-            v-for="row in treeRows"
-            :key="row.node.path"
-            class="tree-row"
-            :class="{ dir: row.node.type === 'dir' }"
-            :style="{ paddingLeft: `${10 + row.depth * 14}px` }"
-            :title="row.node.path"
-            @click="row.node.type === 'dir' ? toggleTreeDir(row.node.path) : openTreeFile(row.node.path)"
-          >
-            <span class="tree-icon">{{
-              row.node.type === 'dir' ? (expandedTree.has(row.node.path) ? '▾' : '▸') : '·'
-            }}</span>
-            <span class="tree-name">{{ row.node.name }}</span>
-          </button>
-          <div v-if="treeRows.length === 0" class="tree-empty">
-            {{ workspace ? '空间里还没有文件' : '先选择空间' }}
-          </div>
-        </div>
-        <div class="sidebar-foot">
-          <button class="user-chip" data-action="user-menu" @click="userMenuOpen = !userMenuOpen">
-            <span class="avatar">{{ authName ? authName.slice(0, 1) : '?' }}</span>
-            <span class="user-name">{{ authName || '未登录' }}</span>
-          </button>
-          <div v-if="userMenuOpen" class="user-menu">
-            <template v-if="!auth.loggedIn">
-              <button data-action="login" @click="openAuth('login')">登录</button>
-              <button v-if="!auth.hasAccount" data-action="register" @click="openAuth('register')">注册</button>
-            </template>
-            <button data-action="settings" @click="openSettings(); userMenuOpen = false">设置</button>
-            <button v-if="auth.loggedIn" data-action="logout" @click="logoutAuth">退出登录</button>
-          </div>
-        </div>
-      </aside>
+      <Sidebar
+        :workspace-name="workspace?.name"
+        :has-workspace="Boolean(workspace)"
+        :rows="treeRows"
+        :expanded="expandedTree"
+        :auth-name="authName"
+        :logged-in="auth.loggedIn"
+        :has-account="auth.hasAccount"
+        :menu-open="userMenuOpen"
+        @refresh="loadWorkspaceTree"
+        @toggle-dir="toggleTreeDir"
+        @open-file="openTreeFile"
+        @toggle-menu="userMenuOpen = !userMenuOpen"
+        @login="openAuth('login')"
+        @register="openAuth('register')"
+        @settings="openSettings(); userMenuOpen = false"
+        @logout="logoutAuth"
+      />
 
       <section class="chat">
-        <div ref="chatEl" class="messages">
-          <div v-if="messages.length === 0" class="welcome">
-            <h1>今天写点什么？</h1>
-            <p>对话取证 → 插入产物 → 成稿。每条数据都带来源与 as_of。</p>
-            <div class="quick">
-              <button class="primary" @click="newArticle">＋ 新建投研文章</button>
-              <button class="ghost" @click="quickCommand('/quote')">查一只票 /quote</button>
-              <button class="ghost" @click="openDoc">打开本地文本</button>
-            </div>
-            <div class="hint">
-              输入 <code>/</code> 看全部命令 · <code>/dragon 002268</code> 龙虎榜 · <code>/report 600519</code> 研报
-            </div>
-            <div v-if="appStatus && !appStatus.tokenPresent" class="setup-cta">
-              还没有配置模型：
-              <button class="mini" data-action="settings-cta" @click="openSettings">选择使用方式</button>
-            </div>
-          </div>
-
-          <div v-if="foldedChat.hidden > 0" class="fold-note">
-            已折叠更早的 {{ foldedChat.hidden }} 条消息
-            <button class="mini" data-action="unfold" @click="chatExpanded = true">展开</button>
-          </div>
-          <div v-else-if="chatExpanded && messages.length > CHAT_FOLD_LIMIT" class="fold-note">
-            已展开全部 {{ messages.length }} 条
-            <button class="mini" @click="chatExpanded = false">收起</button>
-          </div>
-
-          <div v-for="m in foldedChat.visible" :key="m.id" class="msg" :class="m.role" :data-role="m.role">
-            <div class="role">{{ m.role }}</div>
-
-            <details v-if="m.role === 'reasoning'" class="reasoning">
-              <summary>思考（{{ m.text.length }} 字）</summary>
-              <pre class="reasoning-body">{{ m.text }}</pre>
-            </details>
-
-            <div v-else-if="m.role === 'assistant'" class="text md-body" v-html="mdHtml(m)"></div>
-
-            <div v-else-if="m.role === 'proposal' && m.proposal" class="proposal-card history">
-              <div class="proposal-head">
-                <strong>改稿提议</strong>
-                <span v-if="m.proposal.reason" class="proposal-reason">{{ m.proposal.reason }}</span>
-              </div>
-              <div v-for="(e, i) in m.proposal.edits" :key="i" class="proposal-edit">
-                <div v-if="m.proposal.edits.length > 1" class="proposal-edit-index">第 {{ i + 1 }} 处</div>
-                <div class="proposal-diff">
-                  <div class="proposal-side old"><span>原文</span><pre>{{ e.find }}</pre></div>
-                  <div class="proposal-side new"><span>改为</span><pre>{{ e.replace }}</pre></div>
-                </div>
-              </div>
-              <div class="proposal-history-note">历史记录 · 不可再应用</div>
-            </div>
-
-            <div v-else-if="m.card" class="tool-card">
-              <div class="tc-head">
-                <span class="tc-title">{{ m.card.title }}</span>
-                <span class="tc-badge" :class="m.card.status">{{ cardStatusLabel(m.card.status) }}</span>
-                <span class="tc-asof">{{ m.card.asOf || '—' }}</span>
-              </div>
-              <details class="tc-detail">
-                <summary>输入 / 输出</summary>
-                <pre v-if="m.card.input" class="tc-pre">{{ m.card.input }}</pre>
-                <pre v-if="m.card.output" class="tc-pre">{{ m.card.output }}</pre>
-              </details>
-              <div v-if="m.approvalId" class="tc-approval">
-                <span v-if="!m.approvalDecision" class="tc-approval-wait">
-                  需要审批（{{ m.approvalRisk }}）
-                </span>
-                <div v-if="!m.approvalDecision" class="tc-approval-actions">
-                  <button class="mini" @click="decideApproval(m, 'reject')">拒绝</button>
-                  <button class="primary" @click="decideApproval(m, 'approve')">允许</button>
-                </div>
-                <span v-else class="tc-approval-done">
-                  {{ m.approvalDecision === 'approved' ? '已允许' : '已拒绝' }}
-                </span>
-              </div>
-            </div>
-
-            <div v-else class="text">{{ m.text }}</div>
-
-            <div v-if="m.path" class="pathrow">
-              <code class="filepath">{{ m.path }}</code>
-              <button class="mini" @click="copyPath(m.path, `msg-${m.id}`)">
-                {{ copiedKey === `msg-${m.id}` ? '已复制' : '复制' }}
-              </button>
-            </div>
-
-            <div v-if="m.evidence" class="evidence-row">
-              <div class="ev-head">
-                <span class="ev-tag">证据 · {{ m.evidence.kind }}</span>
-                <span class="ev-src">{{ m.evidence.source }}</span>
-              </div>
-              <div class="ev-sum">{{ m.evidence.summary }}</div>
-              <div class="ev-meta">
-                数据时间 {{ m.evidence.dataTime ?? '—' }} · as_of {{ m.evidence.asOf }}
-              </div>
-              <button class="mini" data-action="insert-evidence" @click="insertEvidence(m)">插入到文章</button>
-            </div>
-
-            <pre v-if="m.meta && !m.card" class="meta">{{ m.meta }}</pre>
-
-            <button v-if="m.retryable" class="mini retry" data-action="retry" @click="retryLast()">重试</button>
-          </div>
-        </div>
+        <ChatMessages
+          ref="chatMessages"
+          :messages="foldedChat.visible"
+          :hidden-count="foldedChat.hidden"
+          :total-count="messages.length"
+          :expanded="chatExpanded"
+          :fold-limit="CHAT_FOLD_LIMIT"
+          :copied-key="copiedKey"
+          :has-token="Boolean(appStatus?.tokenPresent)"
+          :md-html="mdHtml"
+          :card-status-label="cardStatusLabel"
+          :copy-path="copyPath"
+          :decide-approval="decideApproval"
+          :insert-evidence="insertEvidence"
+          :retry-last="retryLast"
+          @new-article="newArticle"
+          @open-doc="openDoc"
+          @quick-command="quickCommand"
+          @open-settings="openSettings"
+          @unfold="chatExpanded = true"
+          @collapse="chatExpanded = false"
+        />
 
         <div v-if="!rawMode && selectionText" class="selection-bar" data-testid="selection-bar">
           <span>已选中 {{ selectionText.length }} 字</span>
@@ -2649,51 +2552,30 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
         </div>
       </section>
 
-      <section class="workspace">
-        <div class="pane-head">
-          <span class="pane-title">产物区</span>
-          <span v-if="currentDraftVersion" class="draft-tag">v{{ currentDraftVersion }}</span>
-          <div v-if="currentFilePath" class="filebar">
-            <code class="filepath">{{ currentFilePath }}</code>
-            <button class="mini" @click="copyPath(currentFilePath, 'pane')">
-              {{ copiedKey === 'pane' ? '已复制' : '复制路径' }}
-            </button>
-          </div>
-          <span class="pane-actions">
-            <button class="mini" data-action="factcheck" @click="runFactcheck">事实核查</button>
-            <button class="mini" data-action="style" @click="captureStyle">文风画像</button>
-            <button v-if="styleProfile" class="mini warn" data-action="style-off" @click="clearStyle">文风注入：开 ×</button>
-          </span>
-        </div>
-        <div v-if="factcheckResult" class="factcheck-bar">
-          <span class="fc-summary">{{ factcheckResult.summary }}</span>
-          <button class="mini" data-action="insert-factcheck" @click="insertFactcheck">插入核查结果</button>
-          <button class="mini" @click="factcheckResult = null">关闭</button>
-        </div>
-        <div v-if="recoveryOffer" class="recovery-bar">
-          <span class="rb-text">
-            发现未保存内容（{{ timeLabel(recoveryOffer.mtime) }}），比当前稿新
-          </span>
-          <button class="mini" data-action="recover" @click="restoreRecovery">恢复</button>
-          <button class="mini" @click="discardRecovery">忽略</button>
-        </div>
-        <div class="editor-wrap">
-          <textarea
-            v-if="rawMode"
-            v-model="rawContent"
-            class="raw-editor"
-            spellcheck="false"
-            :readonly="rawReadonly"
-            @input="scheduleRawSave"
-          />
-          <EditorContent v-else :editor="editor" class="editor" />
-          <div v-if="!currentFilePath" class="pane-empty">
-            <p class="pe-title">还没有打开产物</p>
-            <p class="pe-hint">新建一篇文章，或从左侧列表选一篇。写下的内容会自动保存到 <code>04-article/draft-vN.md</code>。</p>
-            <button class="primary" data-action="new-article-empty" @click="newArticle">＋ 新建一篇文章</button>
-          </div>
-        </div>
-      </section>
+      <EditorPane
+        :editor="editor"
+        :raw-mode="rawMode"
+        :raw-content="rawContent"
+        :raw-readonly="rawReadonly"
+        :current-file-path="currentFilePath"
+        :current-draft-version="currentDraftVersion"
+        :copied-key="copiedKey"
+        :factcheck-result="factcheckResult"
+        :recovery-offer="recoveryOffer"
+        :style-profile="styleProfile"
+        :time-label="timeLabel"
+        @update:raw-content="rawContent = $event"
+        @schedule-raw-save="scheduleRawSave"
+        @copy-path="copyPath($event, 'pane')"
+        @factcheck="runFactcheck"
+        @style="captureStyle"
+        @style-off="clearStyle"
+        @insert-factcheck="insertFactcheck"
+        @close-factcheck="factcheckResult = null"
+        @recover="restoreRecovery"
+        @discard-recovery="discardRecovery"
+        @new-article="newArticle"
+      />
       </template>
     </main>
 
@@ -2709,66 +2591,22 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       :config-path="appStatus?.configPath ?? ''"
     />
 
-    <div v-if="onboarding !== 'none'" class="onboarding">
-      <div class="ob-card">
-        <header class="ob-head">
-          <span class="ob-logo">方寸 <span>Fangcun</span></span>
-          <span class="ob-step">{{ onboarding === 'language' ? '1 / 3' : onboarding === 'directory' ? '2 / 3' : '3 / 3' }}</span>
-        </header>
-
-        <section v-if="onboarding === 'language'" class="ob-body">
-          <h2>选择语言</h2>
-          <p class="ob-note">目录名会按这个语言生成；之后切换界面语言不会改目录名。</p>
-          <div class="ob-langs">
-            <button class="ob-lang" :class="{ active: onboardingLocale === 'zh-CN' }" @click="chooseOnboardingLocale('zh-CN')">
-              <strong>中文</strong>
-              <span>00-中枢 / 10-工作与办公 / 20-知识资产 …</span>
-            </button>
-            <button class="ob-lang" :class="{ active: onboardingLocale === 'en-US' }" @click="chooseOnboardingLocale('en-US')">
-              <strong>English</strong>
-              <span>00-Hub / 10-Work / 20-Knowledge …</span>
-            </button>
-          </div>
-        </section>
-
-        <section v-else-if="onboarding === 'directory'" class="ob-body">
-          <h2>选择你的空间目录</h2>
-          <p class="ob-note">方寸会在这个目录里创建「方寸空间」并读写文件。建议选一个长期沉淀资料的地方。</p>
-          <div class="ob-path"><code>{{ pickedDir ?? '还没有选择目录' }}</code></div>
-          <div class="ob-actions">
-            <button class="ghost" @click="pickWorkspaceDir">选择目录</button>
-            <button class="primary" :disabled="!pickedDir || onboardingBusy" @click="initWorkspaceNow">
-              {{ onboardingBusy ? '初始化中…' : '初始化空间' }}
-            </button>
-          </div>
-          <p v-if="onboardingError" class="ob-error">{{ onboardingError }}</p>
-        </section>
-
-        <section v-else class="ob-body">
-          <h2>空间已就绪</h2>
-          <p class="ob-note">{{ workspace?.spaceRoot }}</p>
-          <div class="ob-table">
-            <table>
-              <thead>
-                <tr><th>路径</th><th>用途</th><th>AI 读</th><th>AI 写</th><th>人可改</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="e in workspaceScaffold" :key="e.key">
-                  <td><code>{{ e.path }}</code></td>
-                  <td>{{ e.purpose }}</td>
-                  <td>{{ aiReadLabel(e) }}</td>
-                  <td>{{ aiWriteLabel(e) }}</td>
-                  <td>{{ e.userEditable ? '✓' : '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="ob-actions">
-            <button class="primary" data-action="onboarding-done" @click="finishOnboarding">开始使用</button>
-          </div>
-        </section>
-      </div>
-    </div>
+    <OnboardingOverlay
+      v-if="onboarding !== 'none'"
+      :step="onboarding"
+      :locale="onboardingLocale"
+      :picked-dir="pickedDir"
+      :busy="onboardingBusy"
+      :error="onboardingError"
+      :space-root="workspace?.spaceRoot"
+      :scaffold="workspaceScaffold"
+      :ai-read-label="aiReadLabel"
+      :ai-write-label="aiWriteLabel"
+      @choose-locale="chooseOnboardingLocale"
+      @pick-dir="pickWorkspaceDir"
+      @init="initWorkspaceNow"
+      @finish="finishOnboarding"
+    />
 
     <SpaceBrowser
       v-if="spaceOpen"
@@ -2809,50 +2647,19 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       </div>
     </div>
 
-    <div v-if="loginOpen" class="login-overlay" @click.self="loginOpen = false">
-      <form class="login-card" @submit.prevent="submitAuth">
-        <h2>{{ authMode === 'login' ? '登录' : '注册账号' }}</h2>
-        <p class="login-note">
-          {{
-            authMode === 'login'
-              ? '微信登录或使用方寸账号登录；登录状态加密保存在本机。'
-              : '首次使用：设置用户名与密码（密码至少 6 位）。'
-          }}
-        </p>
-        <button
-          type="button"
-          class="primary wechat-login"
-          data-action="login-wechat"
-          :disabled="authBusy"
-          @click="submitWechat"
-        >
-          {{ authBusy ? '等待微信登录…' : '微信登录 / 扫码' }}
-        </button>
-        <p class="login-tip">首次微信登录自动创建账号；电脑已登录微信时可一键确认</p>
-        <div class="login-or"><span>或使用账号密码</span></div>
-        <label class="login-field">
-          <span>用户名</span>
-          <input v-model="authUsername" autocomplete="username" maxlength="32" placeholder="2–32 个字符" />
-        </label>
-        <label class="login-field">
-          <span>密码</span>
-          <input
-            v-model="authPassword"
-            type="password"
-            :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"
-            maxlength="200"
-            placeholder="至少 6 位"
-          />
-        </label>
-        <p v-if="authError" class="login-error">{{ authError }}</p>
-        <div class="login-actions">
-          <button type="button" class="ghost" @click="loginOpen = false">取消</button>
-          <button type="submit" class="primary" :disabled="authBusy">
-            {{ authBusy ? '处理中…' : authMode === 'login' ? '登录' : '注册并登录' }}
-          </button>
-        </div>
-      </form>
-    </div>
+    <LoginDialog
+      v-if="loginOpen"
+      :mode="authMode"
+      :username="authUsername"
+      :pass="authPassword"
+      :busy="authBusy"
+      :error="authError"
+      @update:username="authUsername = $event"
+      @update:pass="authPassword = $event"
+      @submit="submitAuth"
+      @wechat="submitWechat"
+      @close="loginOpen = false"
+    />
 
     <MemoryDrawer
       v-if="memoryOpen"
@@ -2864,99 +2671,19 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
       @decide="onMemoryDecide"
     />
 
-    <div v-if="settingsOpen" class="settings-overlay" @click.self="settingsOpen = false">
-      <aside class="settings-panel" role="dialog" aria-label="设置">
-        <header class="sp-head">
-          <h2>设置</h2>
-          <button class="mini" @click="settingsOpen = false">关闭</button>
-        </header>
-        <div class="sp-body">
-          <section class="sp-section">
-            <h3>模型凭证</h3>
-            <label class="sp-radio">
-              <input v-model="settingsForm.credentialMode" type="radio" value="platform" />
-              平台统一体验账号
-            </label>
-            <p class="sp-note">用平台额度，按 token 本机计量（不是账单）。额度用完再决定要不要开通自己的账户。</p>
-            <label class="sp-radio">
-              <input v-model="settingsForm.credentialMode" type="radio" value="own" />
-              我自己的 Token 账户
-            </label>
-            <div v-if="settingsForm.credentialMode === 'own'" class="sp-form">
-              <label>Base URL<input v-model="settingsForm.baseUrl" placeholder="https://tokenhub.tencentmaas.com/v1" /></label>
-              <label>模型<input v-model="settingsForm.model" placeholder="deepseek-v4-pro" /></label>
-              <label>
-                API Key
-                <input
-                  v-model="settingsForm.token"
-                  type="password"
-                  :placeholder="settings?.hasToken ? '已保存（留空则不修改）' : '粘贴你的 Key'"
-                />
-              </label>
-              <p class="sp-warn">
-                Key 以明文保存在 <code>{{ settings?.configPath }}</code>（权限 600），只留在本机。
-              </p>
-            </div>
-            <p v-else class="sp-note">
-              当前凭证来源：<code>{{
-                settings?.tokenSource === 'llm-env'
-                  ? settings?.credentialPath
-                  : settings?.tokenSource === 'env'
-                    ? '环境变量'
-                    : settings?.tokenSource === 'config'
-                      ? 'config.json'
-                      : '未配置'
-              }}</code>
-            </p>
-          </section>
-
-          <section class="sp-section">
-            <h3>体验额度</h3>
-            <div class="sp-usage">
-              <span>已用 {{ formatTokens(usage?.total) }} / {{ formatTokens(settings?.trialQuotaTokens) }}</span>
-              <span>剩余 {{ formatTokens(usage?.remaining) }}</span>
-              <span v-if="usage?.ledger">{{ usage.ledger.calls }} 回合</span>
-            </div>
-            <label class="sp-inline">
-              额度（tokens）
-              <input v-model.number="settingsForm.trialQuotaTokens" type="number" min="10000" max="50000000" step="10000" />
-            </label>
-            <button class="mini" @click="resetUsage">重置本机计量</button>
-          </section>
-
-          <section class="sp-section">
-            <h3>索引目录</h3>
-            <textarea
-              v-model="settingsForm.indexRootsText"
-              rows="3"
-              placeholder="一行一个目录；/index 不带参数时用第一个"
-            />
-          </section>
-
-          <section class="sp-section">
-            <h3>空间</h3>
-            <p v-if="workspace" class="sp-note">
-              <strong>{{ workspace.name }}</strong><br />
-              <code>{{ workspace.spaceRoot }}</code>
-            </p>
-            <p v-else class="sp-note">还没有选择空间（重启后会进入引导）。</p>
-          </section>
-
-          <section class="sp-section sp-paths">
-            <h3>本机路径</h3>
-            <p><span>产物</span><code>{{ settings?.artifactsDir }}</code></p>
-            <p><span>配置</span><code>{{ settings?.configPath }}</code></p>
-            <p><span>索引</span><code>{{ settings?.indexPath }}</code></p>
-          </section>
-        </div>
-        <footer class="sp-foot">
-          <button class="primary" :disabled="settingsSaving" @click="saveSettings">
-            {{ settingsSaving ? '保存中…' : '保存' }}
-          </button>
-          <span class="sp-note">{{ settingsMsg }}</span>
-        </footer>
-      </aside>
-    </div>
+    <SettingsDrawer
+      v-if="settingsOpen"
+      :form="settingsForm"
+      :settings="settings"
+      :usage="usage"
+      :workspace="workspace"
+      :saving="settingsSaving"
+      :msg="settingsMsg"
+      :format-tokens="formatTokens"
+      @save="saveSettings"
+      @reset-usage="resetUsage"
+      @close="settingsOpen = false"
+    />
   </div>
 </template>
 <style>
@@ -3168,8 +2895,7 @@ button.ghost:disabled {
   flex: 1;
   min-width: 0;
 }
-.chat,
-.workspace {
+.chat {
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -3221,219 +2947,12 @@ button.ghost:disabled {
   border-color: var(--brand);
   color: var(--brand);
 }
-.login-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.18);
-}
-.login-card {
-  width: 360px;
-  max-width: 90vw;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 12px;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.12);
-  padding: 20px;
-}
-.login-card h2 {
-  margin: 0 0 6px;
-  font-size: 17px;
-}
-.login-note {
-  margin: 0 0 14px;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: #6b7280;
-}
 .wechat-login {
   width: 100%;
   margin: 2px 0 6px;
 }
-.login-tip {
-  margin: 0 0 12px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: #8a8f98;
-}
-.login-or {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 12px;
-  font-size: 11px;
-  color: #9aa0a6;
-}
-.login-or::before,
-.login-or::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: rgba(0, 0, 0, 0.08);
-}
-.login-field {
-  display: block;
-  margin-bottom: 10px;
-}
-.login-field span {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 11px;
-  color: #6b7280;
-}
-.login-field input {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 7px;
-  font-size: 13px;
-  outline: none;
-}
-.login-field input:focus {
-  border-color: var(--brand);
-}
-.login-error {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  color: #dc2626;
-}
-.login-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
-}
 
 /* 左栏：空间文件树 + 用户菜单 */
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: #fcfcfd;
-  border-right: 1px solid var(--line);
-}
-.sidebar-head {
-  flex: 0 0 38px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-}
-.sidebar-title {
-  font-size: 11.5px;
-  color: #6b7280;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tree {
-  flex: 1;
-  overflow: auto;
-  padding: 6px;
-}
-.tree-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  text-align: left;
-  font-size: 12px;
-  color: var(--text);
-  cursor: pointer;
-}
-.tree-row:hover {
-  background: #f3f4f6;
-}
-.tree-row.dir {
-  font-weight: 600;
-}
-.tree-icon {
-  width: 10px;
-  color: #9ca3af;
-  flex: 0 0 10px;
-}
-.tree-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tree-empty {
-  padding: 12px;
-  font-size: 11px;
-  color: #9ca3af;
-}
-.sidebar-foot {
-  position: relative;
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
-  padding: 8px;
-}
-.user-chip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-}
-.user-chip:hover {
-  background: #f3f4f6;
-}
-.avatar {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: #e5e7eb;
-  color: #6b7280;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-}
-.user-name {
-  font-size: 12px;
-  color: #6b7280;
-}
-.user-menu {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 52px;
-  z-index: 20;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-  padding: 4px;
-}
-.user-menu button {
-  display: block;
-  width: 100%;
-  padding: 7px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  text-align: left;
-  font-size: 12px;
-  cursor: pointer;
-}
-.user-menu button:hover:not(:disabled) {
-  background: #f5f5f5;
-}
-.user-menu button:disabled {
-  color: #9ca3af;
-  cursor: default;
-}
 
 /* 选区上下文条 */
 .selection-bar {
@@ -3494,80 +3013,6 @@ button.ghost:disabled {
 }
 
 /* 对话 */
-.messages {
-  flex: 1;
-  overflow: auto;
-  padding: 14px 16px;
-}
-.welcome {
-  max-width: 460px;
-  margin: 7vh auto 0;
-}
-.welcome h1 {
-  margin: 0 0 8px;
-  font-size: 20px;
-  font-weight: 700;
-}
-.welcome p {
-  margin: 0 0 16px;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--text-2);
-}
-.welcome .quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-.welcome .hint {
-  font-size: 11px;
-  line-height: 1.9;
-  color: #9ca3af;
-}
-.welcome code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  background: #f3f4f6;
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-size: 10.5px;
-  color: #374151;
-}
-.msg {
-  margin-bottom: 9px;
-  font-size: 13px;
-  line-height: 1.65;
-}
-.msg .role {
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  color: #c4c9d1;
-  text-transform: uppercase;
-  margin-bottom: 2px;
-}
-.msg .text {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.msg.user .text {
-  background: #fff7ed;
-  border-radius: 8px;
-  padding: 7px 10px;
-}
-.msg.system .text,
-.msg.tool .text {
-  color: #0b6b6a;
-  font-size: 12px;
-}
-.msg.error .text {
-  color: #dc2626;
-  font-size: 12px;
-}
-.msg.reasoning .text {
-  color: #9ca3af;
-  font-size: 12px;
-  font-style: italic;
-}
 .meta {
   margin: 4px 0 0;
   padding: 6px 8px;
@@ -3578,68 +3023,6 @@ button.ghost:disabled {
   color: var(--text-2);
   white-space: pre-wrap;
   word-break: break-word;
-}
-.pathrow {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  margin-top: 6px;
-}
-.filepath {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  line-height: 1.5;
-  color: #6b7280;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pathrow .filepath {
-  background: #f9fafb;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 4px;
-  padding: 2px 6px;
-  white-space: normal;
-  word-break: break-all;
-}
-.evidence-row {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-left: 3px solid var(--accent);
-  background: #f6fbfb;
-  border-radius: 4px;
-}
-.ev-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.ev-tag {
-  font-size: 10.5px;
-  color: #0b6b6a;
-}
-.ev-src {
-  font-size: 10.5px;
-  color: #6b7280;
-}
-.ev-sum {
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: #374151;
-}
-.ev-meta {
-  font-size: 10px;
-  color: #9ca3af;
-}
-.evidence-row .mini {
-  align-self: flex-start;
-  margin-top: 4px;
 }
 
 /* Markdown 消息（内容已由 core 白名单渲染，这里只做排版） */
@@ -3735,88 +3118,10 @@ button.ghost:disabled {
 }
 
 /* 工具结果卡片（默认折叠） */
-.tool-card {
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
-  background: #fcfcfd;
-  padding: 8px 10px;
-}
-.tc-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.tc-title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-  color: #374151;
-}
-.tc-badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-.tc-badge.running {
-  background: #fff7ed;
-  color: #b45309;
-}
-.tc-badge.ok {
-  background: #f0fbfa;
-  color: #0b6b6a;
-}
-.tc-badge.fail {
-  background: #fef3f2;
-  color: #b42318;
-}
-.tc-asof {
-  margin-left: auto;
-  font-size: 10px;
-  color: #9ca3af;
-}
-.tc-detail summary {
-  margin-top: 6px;
-  font-size: 10.5px;
-  color: #9ca3af;
-  cursor: pointer;
-}
-.tc-pre {
-  margin: 6px 0 0;
-  padding: 8px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 6px;
-  font-size: 11px;
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
 
 /* 思考（默认折叠） */
-.reasoning summary {
-  font-size: 11px;
-  color: #9ca3af;
-  cursor: pointer;
-}
-.reasoning-body {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  color: #9ca3af;
-  font-style: italic;
-  white-space: pre-wrap;
-  max-height: 240px;
-  overflow: auto;
-}
 
 /* 折叠提示 */
-.fold-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  font-size: 11px;
-  color: #9ca3af;
-}
 
 .mini.retry {
   margin-top: 6px;
@@ -3956,85 +3261,6 @@ button.ghost:disabled {
 }
 
 /* 产物区 */
-.workspace {
-  background: #fff;
-}
-.pane-head {
-  flex: 0 0 40px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 14px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  font-size: 11.5px;
-  color: var(--text-2);
-}
-.pane-title {
-  flex-shrink: 0;
-  font-weight: 600;
-  color: #374151;
-}
-.draft-tag {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #f0fbfa;
-  color: #0b6b6a;
-  font-size: 10.5px;
-}
-.filebar {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.pane-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.editor-wrap {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.pane-empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 40px;
-  text-align: center;
-  background: #fff;
-}
-.pane-empty .pe-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #374151;
-}
-.pane-empty .pe-hint {
-  margin: 0 0 10px;
-  max-width: 380px;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #9ca3af;
-}
-.pane-empty code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  background: #f3f4f6;
-  border-radius: 4px;
-  padding: 1px 5px;
-}
 .mini {
   flex-shrink: 0;
   height: 22px;
@@ -4055,271 +3281,12 @@ button.ghost:disabled {
   color: #0b6b6a;
   background: #f0fbfa;
 }
-.recovery-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-bottom: 1px solid rgba(249, 115, 22, 0.25);
-  background: #fff7ed;
-  font-size: 11.5px;
-  color: #b45309;
-}
-.recovery-bar .rb-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.factcheck-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  background: #fafafa;
-  font-size: 11px;
-  color: #374151;
-}
-.fc-summary {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.editor {
-  flex: 1;
-  overflow: auto;
-  padding: 22px 28px;
-}
-.raw-editor {
-  flex: 1;
-  width: 100%;
-  min-height: 60vh;
-  border: 0;
-  outline: none;
-  resize: none;
-  padding: 28px 40px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
-  line-height: 1.8;
-  color: var(--text);
-  background: #fff;
-}
-.editor :deep(.ProseMirror) {
-  max-width: 720px;
-  margin: 0 auto;
-  min-height: 100%;
-  outline: none;
-  font-size: 14.5px;
-  line-height: 1.8;
-}
-.editor :deep(.ProseMirror h1) {
-  font-size: 22px;
-  line-height: 1.4;
-  margin: 0 0 12px;
-}
-.editor :deep(.ProseMirror h2) {
-  font-size: 16px;
-  margin: 22px 0 8px;
-}
-.editor :deep(.ProseMirror blockquote) {
-  margin: 10px 0;
-  padding: 6px 12px;
-  border-left: 3px solid var(--accent);
-  background: #f6fbfb;
-  color: #374151;
-}
-.editor :deep(.ProseMirror p) {
-  margin: 0 0 10px;
-}
-.editor :deep(.ProseMirror .is-editor-empty:first-child::before) {
-  content: attr(data-placeholder);
-  color: #c4c9d1;
-  float: left;
-  height: 0;
-  pointer-events: none;
-}
 
 /* 没配模型时的入口 */
-.setup-cta {
-  margin-top: 14px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
-  color: #b45309;
-}
-.setup-cta .mini {
-  height: 24px;
-  border-color: rgba(249, 115, 22, 0.5);
-}
 
 /* 首启引导 */
-.onboarding {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #fff;
-}
-.ob-card {
-  width: 820px;
-  max-width: 94vw;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 14px;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
-}
-.ob-head {
-  flex: 0 0 52px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-}
-.ob-logo {
-  font-size: 15px;
-  font-weight: 700;
-}
-.ob-logo span {
-  margin-left: 6px;
-  font-size: 11px;
-  font-weight: 400;
-  color: #9ca3af;
-}
-.ob-step {
-  font-size: 11px;
-  color: #9ca3af;
-}
-.ob-body {
-  padding: 24px;
-  overflow: auto;
-}
-.ob-body h2 {
-  margin: 0 0 8px;
-  font-size: 20px;
-}
-.ob-note {
-  margin: 0 0 16px;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: #6b7280;
-}
-.ob-langs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.ob-lang {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 18px;
-  text-align: left;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  background: #fff;
-  cursor: pointer;
-}
-.ob-lang:hover,
-.ob-lang.active {
-  border-color: var(--brand);
-  background: #fff7ed;
-}
-.ob-lang strong {
-  font-size: 15px;
-}
-.ob-lang span {
-  font-size: 11px;
-  color: #9ca3af;
-  line-height: 1.6;
-}
-.ob-path {
-  padding: 12px;
-  border-radius: 8px;
-  background: #f9fafb;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-.ob-path code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: #374151;
-  word-break: break-all;
-}
-.ob-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 16px;
-}
-.ob-error {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: #dc2626;
-}
-.ob-table {
-  max-height: 46vh;
-  overflow: auto;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 8px;
-}
-.ob-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
-}
-.ob-table th,
-.ob-table td {
-  padding: 7px 10px;
-  text-align: left;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-  vertical-align: top;
-}
-.ob-table th {
-  position: sticky;
-  top: 0;
-  background: #fafafa;
-  color: #6b7280;
-  font-weight: 600;
-}
-.ob-table code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  color: #374151;
-}
 
 /* 工具卡内审批 */
-.tc-approval {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed rgba(180, 83, 9, 0.3);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.tc-approval-wait {
-  font-size: 11px;
-  color: #b45309;
-}
-.tc-approval-actions {
-  display: flex;
-  gap: 8px;
-}
-.tc-approval-done {
-  font-size: 11px;
-  color: #6b7280;
-}
 
 /* 改稿进度 / 历史提议 */
 .progress-hint {
@@ -4331,79 +3298,8 @@ button.ghost:disabled {
   border-color: rgba(249, 115, 22, 0.45);
   color: #b45309;
 }
-.proposal-card.history {
-  margin: 6px 0;
-  background: #fbfbfb;
-  border-color: rgba(0, 0, 0, 0.08);
-}
-.proposal-history-note {
-  font-size: 10.5px;
-  color: #9ca3af;
-  text-align: right;
-}
 
 /* 改稿提议 / 撤销条 */
-.proposal-card {
-  margin: 8px 14px 0;
-  border: 1px solid rgba(249, 115, 22, 0.35);
-  border-radius: 10px;
-  background: #fffaf5;
-  padding: 10px 12px;
-}
-.proposal-head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-size: 12.5px;
-}
-.proposal-reason {
-  color: #6b7280;
-  font-size: 11.5px;
-}
-.proposal-diff {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin: 8px 0;
-}
-.proposal-edit + .proposal-edit {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(0, 0, 0, 0.08);
-}
-.proposal-edit-index {
-  font-size: 10.5px;
-  color: #9ca3af;
-}
-.proposal-side {
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  border-radius: 8px;
-  background: #fff;
-  padding: 6px 8px;
-  min-width: 0;
-}
-.proposal-side > span {
-  font-size: 10.5px;
-  color: #9ca3af;
-}
-.proposal-side pre {
-  margin: 4px 0 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 11.5px;
-  line-height: 1.6;
-  max-height: 120px;
-  overflow: auto;
-  font-family: inherit;
-}
-.proposal-side.new pre {
-  color: #0f766e;
-}
-.proposal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 .undo-bar {
   margin: 6px 14px 0;
   font-size: 11.5px;
@@ -4414,150 +3310,6 @@ button.ghost:disabled {
 }
 
 /* 设置抽屉 */
-.settings-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  justify-content: flex-end;
-  background: rgba(17, 24, 39, 0.28);
-}
-.settings-panel {
-  width: 420px;
-  max-width: 92vw;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: #fff;
-  border-left: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
-}
-.sp-head {
-  flex: 0 0 46px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-}
-.sp-head h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-}
-.sp-body {
-  flex: 1;
-  overflow: auto;
-  padding: 12px 16px;
-}
-.sp-section {
-  padding: 12px 0;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-}
-.sp-section h3 {
-  margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #374151;
-}
-.sp-radio {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  margin: 4px 0;
-  cursor: pointer;
-}
-.sp-note {
-  margin: 4px 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: #9ca3af;
-}
-.sp-note code,
-.sp-paths code,
-.sp-warn code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  color: #374151;
-  word-break: break-all;
-}
-.sp-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 8px 0 4px;
-}
-.sp-form label,
-.sp-inline {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11px;
-  color: #6b7280;
-}
-.sp-inline {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-.sp-form input,
-.sp-inline input,
-.sp-section textarea {
-  padding: 6px 8px;
-  font: inherit;
-  font-size: 12px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 6px;
-  outline: none;
-  background: #fff;
-}
-.sp-form input:focus,
-.sp-inline input:focus,
-.sp-section textarea:focus {
-  border-color: #f97316;
-}
-.sp-inline input {
-  width: 120px;
-}
-.sp-section textarea {
-  width: 100%;
-  resize: vertical;
-  line-height: 1.6;
-}
-.sp-warn {
-  margin: 0;
-  font-size: 10.5px;
-  line-height: 1.6;
-  color: #b45309;
-}
-.sp-usage {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 8px;
-  font-size: 11.5px;
-  color: #374151;
-}
-.sp-paths p {
-  display: flex;
-  gap: 8px;
-  margin: 4px 0;
-  font-size: 10.5px;
-  color: #9ca3af;
-}
-.sp-paths p span {
-  flex-shrink: 0;
-  width: 28px;
-}
-.sp-foot {
-  flex: 0 0 54px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 16px;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
-  background: #fafafa;
-}
 
 /* 状态栏 */
 </style>
