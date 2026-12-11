@@ -8,15 +8,15 @@
 
 | 指标 | 数量 |
 |---|---|
-| feature 总数 | 68 |
-| 有 requirements.md | 9 |
-| 有 design.md | 46 |
+| feature 总数 | 86 |
+| 有 requirements.md | 27 |
+| 有 design.md | 58 |
 | 仅 api-design | 10 |
 | 仅 page-spec | 7 |
 | 仅原型 | 3 |
 | 仅 inventory | 1 |
 | 空目录 | 0 |
-| 文件总数 | 128 |
+| 文件总数 | 159 |
 
 > 「文件总数」口径：`specs/<feature>/` 下递归的 `.md` 文件数（不含 `.sdd-baseline.json`、`prototype.html`、`.sql` 等非 md 产物）。
 
@@ -24,7 +24,7 @@
 
 > 形态判定与 `scripts/audit-specs.mjs` 同源（`scripts/lib/spec-rules.mjs`），不另立口径。
 
-### 有 design（46）
+### 有 design（58）
 
 | Feature | 状态 | 文件 | 最后更新 |
 |---|---|---|---|
@@ -43,6 +43,16 @@
 | [`deploy-console-wecom-approval`](./deploy-console-wecom-approval/) | 实施中 | design.md · decision.md · tech-design-network-and-sequence.md | 2026-11-06 |
 | [`design-reviewer`](./design-reviewer/) | 待评审 | design.md | 2026-11-06 |
 | [`dict-module`](./dict-module/) | 实施中 | design.md · api-design.md · page-spec.md … +1 | 2026-11-06 |
+| [`fangcun-account`](./fangcun-account/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-agent-tools`](./fangcun-agent-tools/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-approvals`](./fangcun-approvals/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-artifact-edit`](./fangcun-artifact-edit/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-conversation`](./fangcun-conversation/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-memory`](./fangcun-memory/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-render`](./fangcun-render/) | 已实现 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-shell`](./fangcun-shell/) | 实施中 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-space-index`](./fangcun-space-index/) | 已实现 | requirements.md · design.md | 2026-12-11 |
+| [`fangcun-workspace`](./fangcun-workspace/) | 实施中 | requirements.md · design.md | 2026-12-11 |
 | [`from-zero-bootstrap`](./from-zero-bootstrap/) | 已实现 | requirements.md · design.md | 2026-11-06 |
 | [`glossary-collect`](./glossary-collect/) | 实施中 | design.md | 2026-11-06 |
 | [`iam-multi-system`](./iam-multi-system/) | 待评审 | requirements.md · design.md | 2026-11-06 |
@@ -69,6 +79,8 @@
 | [`release-platform`](./release-platform/) | 已实现 | requirements.md · design.md · page-spec-v5-nodes.md … +1 | 2026-11-06 |
 | [`remote-backend-release`](./remote-backend-release/) | 已实现 | design.md | 2026-11-06 |
 | [`remote-mf-pointer`](./remote-mf-pointer/) | 待评审 | design.md | 2026-11-06 |
+| [`scenario-desktop-chat-v2`](./scenario-desktop-chat-v2/) | 已实现 | requirements.md · design.md | 2026-12-11 |
+| [`scenario-desktop-draft-recovery`](./scenario-desktop-draft-recovery/) | 已实现 | requirements.md · design.md | 2026-12-11 |
 | [`service-config-delivery`](./service-config-delivery/) | 已实现 | design.md · tech-design-internal-key-delivery.md | 2026-11-06 |
 | [`static-cdn-phase2`](./static-cdn-phase2/) | 已实现 | design.md · tech-design-sync-boundary.md | 2026-11-06 |
 | [`tts-continuity`](./tts-continuity/) | 待评审 | design.md · page-spec-tts-disabled.md | 2026-11-06 |
@@ -121,6 +133,17 @@
 | Feature | 状态 | 文件 | 最后更新 |
 |---|---|---|---|
 | [`ai-agent`](./ai-agent/) | 方案设计中 | api-design.md · tech-design-selective-robustness.md | 2026-11-13 |
+
+### 其它（6）
+
+| Feature | 状态 | 文件 | 最后更新 |
+|---|---|---|---|
+| [`scenario-desktop`](./scenario-desktop/) | 实施中 | requirements.md · index.md | 2026-12-11 |
+| [`scenario-desktop-credentials`](./scenario-desktop-credentials/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-data-tools`](./scenario-desktop-data-tools/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-packaging`](./scenario-desktop-packaging/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-shell`](./scenario-desktop-shell/) | 已实现 | requirements.md | 2026-12-11 |
+| [`scenario-desktop-writing`](./scenario-desktop-writing/) | 已实现 | requirements.md | 2026-12-11 |
 
 ### 空目录（0）
 
