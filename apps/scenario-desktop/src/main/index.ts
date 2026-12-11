@@ -39,6 +39,7 @@ import {
   conversationScopeSchema,
   docOpenPathSchema,
   docSaveSchema,
+  memoryIdSchema,
   draftListSchema,
   draftNewSchema,
   recoverPathSchema,
@@ -51,6 +52,7 @@ import { assertWritablePath } from './safety/writeGuard';
 import { clearRecovery, readRecovery, saveDraftAtomic, writeRecovery } from './recovery';
 import { applyArtifactToFile, undoArtifactApply } from './artifactEdit';
 import { conversationForScope, createConversation, getConversation, latestConversation, migrateUnscopedConversations } from './conversations';
+import { confirmMemory, forgetMemory, listMemories, rejectMemory } from './memory';
 import { isInsideRoots, isSensitivePath } from './safety/paths';
 import { attachCspProbe, runSmoke } from './smoke';
 import { decideApproval, listApprovals, runTool, tools } from './tools';
@@ -463,6 +465,30 @@ handleVoid('pack:current', () => {
   const cfg = loadConfig();
   const pack = getBuiltinPack(cfg.packId);
   return { id: cfg.packId, pack: pack ?? null, known: Boolean(pack) };
+});
+
+// ── IPC：长期记忆（AI 只提议，用户确认/忽略/删除）──
+handleVoid('memory:list', () => {
+  const { active, pending } = listMemories();
+  return { ok: true, active, pending };
+});
+
+handle('memory:confirm', memoryIdSchema, async (payload) => {
+  const entry = confirmMemory(payload.id);
+  if (entry) await appendAudit({ actor: 'human', action: 'memory.confirm', detail: payload.id });
+  return { ok: Boolean(entry), entry };
+});
+
+handle('memory:reject', memoryIdSchema, async (payload) => {
+  const ok = rejectMemory(payload.id);
+  if (ok) await appendAudit({ actor: 'human', action: 'memory.reject', detail: payload.id });
+  return { ok };
+});
+
+handle('memory:forget', memoryIdSchema, async (payload) => {
+  const ok = forgetMemory(payload.id);
+  if (ok) await appendAudit({ actor: 'human', action: 'memory.forget', detail: payload.id });
+  return { ok };
 });
 
 // ── IPC：产物补丁（模型提议，用户应用/撤销）──

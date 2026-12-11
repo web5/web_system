@@ -79,8 +79,8 @@ pnpm --filter scenario-desktop dev        # 起窗
 pnpm --filter scenario-desktop typecheck  # tsc --noEmit
 pnpm --filter scenario-desktop test       # vitest（collab-core + scenario-core + src）
 pnpm --filter scenario-desktop build      # 产物 out/
-SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（44 项）
-SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（59 项）
+SCENARIO_SMOKE=1 pnpm --filter scenario-desktop dev            # 离线冒烟（47 项）
+SCENARIO_SMOKE=1 SCENARIO_QUOTE_SMOKE=1 pnpm --filter scenario-desktop dev   # + 行情/资金流/公告/龙虎榜/研报真实取数（62 项）
 bash apps/scenario-desktop/scripts/dev-with-llm.sh --smoke     # + 真模型（69 项，TokenHub）
 bash apps/scenario-desktop/scripts/probe-gateway.sh          # gateway 通道探测（需 AI_AGENT_TOKEN）
 SCENARIO_SANDBOX=1 pnpm --filter scenario-desktop dev # sandbox:true 实测（07 §3.2）
@@ -447,6 +447,7 @@ manifest 的 `revisions[]` 记下每稿的来源稿，避免事后分不清「�
 | **产物提议改稿**（模型 `artifact_propose` → diff 卡 → 应用/撤销） | ✅ 已跑：真模型提议「股价肯定涨」→「偏多特征」；应用写入 / 撤销还原 |
 | **历史卡片还原**（工具卡 / diff 卡随会话落盘） | ✅ 已跑：重开文档可见 data.quote 卡 + 只读 diff 卡 |
 | **medium 工具审批**（`kb.index` 扫空间需点允许） | ✅ 已跑：真模型索引请求 → 审批卡 → 允许成功 / 拒绝回灌 |
+| **长期记忆**（模型提议 → 人确认 → 注入；可删除） | ✅ 已跑：单测 6；冒烟提议/确认/删除 |
 | **选区改写 / 改稿进度提示**（A1/A2） | ✅ 已跑：选区非空出现「改写选中」；改稿回合显示等待提示 |
 | 公证 / 自动更新 / 双架构 | ❌ 未做（M2） |
 | 审批中心 UI / 哈希链审计 / Keychain | ❌ 未做（M1/M2） |

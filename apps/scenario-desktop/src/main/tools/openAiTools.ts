@@ -17,6 +17,7 @@ export const MODEL_TOOL_ALLOWLIST = [
   'data.research',
   'kb.search',
   'kb.index',
+  'memory.propose',
   'file.read',
 ] as const;
 

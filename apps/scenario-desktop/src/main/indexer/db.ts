@@ -66,6 +66,24 @@ CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file_id);
 -- 内容倒排：tokens 列存「CJK bigram + 拉丁词」的切分结果（见 @scenario/core 的 searchTokens）
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(tokens, chunk_id UNINDEXED, tokenize = 'unicode61');
 
+-- 长期记忆（D-M01：与索引同库不同表；D-M03：text + SPO 双存）
+CREATE TABLE IF NOT EXISTS memories (
+  id          TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL DEFAULT 'fact',
+  text        TEXT NOT NULL,
+  subject     TEXT NOT NULL DEFAULT '',
+  predicate   TEXT NOT NULL DEFAULT '',
+  object      TEXT NOT NULL DEFAULT '',
+  sensitivity TEXT NOT NULL DEFAULT 'normal',
+  confidence  TEXT NOT NULL DEFAULT 'medium',
+  source      TEXT NOT NULL DEFAULT 'chat',
+  status      TEXT NOT NULL DEFAULT 'pending',
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(status);
+CREATE INDEX IF NOT EXISTS idx_memories_updated ON memories(updated_at);
+
 CREATE TABLE IF NOT EXISTS index_jobs (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   type        TEXT NOT NULL,

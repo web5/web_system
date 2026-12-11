@@ -17,6 +17,7 @@ import { resolveReadTarget } from './tools/resolveTarget';
 import { runTool, waitForApproval } from './tools';
 import { buildModelTools, compactToolResult, modelToolPromptNote } from './tools/openAiTools';
 import { appendMessage, createConversation, getConversation, linkConversation, type StoredCard } from './conversations';
+import { activeMemoriesForInjection } from './memory';
 import { estimateTokens, quotaExceeded, formatTokenCount, totalTokens } from './usage';
 import { readUsage, recordUsage } from './usageStore';
 
@@ -107,6 +108,14 @@ export async function runAgent(win: BrowserWindow, req: AiRunRequest): Promise<v
       req.selection
         ? `用户当前选中了这段文字（「选中」就指它，未另说明时优先改这段）：\n${req.selection.slice(0, 20000)}`
         : '',
+      (() => {
+        const memories = activeMemoriesForInjection(20);
+        if (memories.length === 0) return '';
+        return [
+          '【长期记忆（用户已确认，可作背景；冲突时以当前对话为准）】',
+          ...memories.map((m) => `- [${m.kind}] ${m.text}`),
+        ].join('\n');
+      })(),
     ]
       .filter(Boolean)
       .join('\n');

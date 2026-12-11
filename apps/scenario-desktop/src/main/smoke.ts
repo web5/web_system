@@ -345,6 +345,26 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       undoRes.ok === true ? 'undo-ok' : String(undoRes.error),
     );
 
+    // ①e7 长期记忆（离线）：提议 → 确认 → 删除
+    const memProposed = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.tool.run({ name: 'memory.propose', input: { text: '冒烟记忆：先给结论再给证据', kind: 'preference' } })`,
+    )) as { ok?: boolean; data?: { id?: string } };
+    const memId = String(memProposed.data?.id ?? '');
+    const memConfirmed = (await win.webContents.executeJavaScript(
+      `window.desktopAPI.memory.confirm({ id: ${JSON.stringify(memId)} })`,
+    )) as { ok?: boolean };
+    const memList = (await win.webContents.executeJavaScript('window.desktopAPI.memory.list()')) as {
+      ok?: boolean;
+      active?: Array<{ id?: string }>;
+    };
+    const memHas = (memList.active ?? []).some((m) => m.id === memId);
+    await win.webContents.executeJavaScript(`window.desktopAPI.memory.forget({ id: ${JSON.stringify(memId)} })`);
+    record(
+      '记忆：提议 → 确认 → 删除',
+      memProposed.ok === true && memConfirmed.ok === true && memHas,
+      memHas ? `id=${memId.slice(0, 12)}…` : '未进入 active',
+    );
+
     // ①f 设置与计量（离线）：设置面不回传 token；用量剩余 = 额度 - 已用
     const settingsRes = (await win.webContents.executeJavaScript(
       "window.desktopAPI.settings.get()",

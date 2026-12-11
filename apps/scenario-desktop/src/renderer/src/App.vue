@@ -269,6 +269,15 @@ interface TreeNode {
   children?: TreeNode[];
 }
 
+interface MemoryEntry {
+  id: string;
+  kind: string;
+  text: string;
+  sensitivity: 'normal' | 'sensitive';
+  confidence: string;
+  status: 'pending' | 'active';
+}
+
 interface TreeRow {
   node: TreeNode;
   depth: number;
@@ -309,6 +318,12 @@ const expandedTree = ref<Set<string>>(new Set());
 /** 右侧产物抽屉 / 左下用户菜单 */
 const productsOpen = ref(false);
 const userMenuOpen = ref(false);
+/** 记忆抽屉 */
+const memoryOpen = ref(false);
+const memoryActive = ref<MemoryEntry[]>([]);
+const memoryPending = ref<MemoryEntry[]>([]);
+const memoryBusy = ref(false);
+const memoryPendingCount = computed(() => memoryPending.value.length);
 const account = ref<{ name: string } | null>(null);
 
 const treeRows = computed<TreeRow[]>(() => {
@@ -481,6 +496,35 @@ function prefillSelectionRewrite(): void {
   if (!selectionText.value) return;
   instruction.value = `请用 artifact_propose 改写选中这段（保持原意、更精炼，不要整篇重写）：\n\n${selectionText.value}`;
   void nextTick(() => composerEl.value?.focus());
+}
+
+async function loadMemories(): Promise<void> {
+  try {
+    const res = await window.desktopAPI.memory.list();
+    if (res.ok) {
+      memoryActive.value = (res.active as MemoryEntry[]) ?? [];
+      memoryPending.value = (res.pending as MemoryEntry[]) ?? [];
+    }
+  } catch {
+    // 记忆读取失败不影响主流程
+  }
+}
+
+async function decideMemory(m: MemoryEntry, action: 'confirm' | 'reject' | 'forget'): Promise<void> {
+  if (memoryBusy.value) return;
+  memoryBusy.value = true;
+  try {
+    const res =
+      action === 'confirm'
+        ? await window.desktopAPI.memory.confirm({ id: m.id })
+        : action === 'reject'
+          ? await window.desktopAPI.memory.reject({ id: m.id })
+          : await window.desktopAPI.memory.forget({ id: m.id });
+    if (!res.ok) push('error', '记忆操作失败');
+    await loadMemories();
+  } finally {
+    memoryBusy.value = false;
+  }
 }
 
 async function loadWorkspaceTree(): Promise<void> {
@@ -935,6 +979,7 @@ function handleEvent(ev: AiEvent): void {
           ...(evidence ? { evidence } : {}),
         });
       }
+      if (ev.name === 'memory.propose') void loadMemories();
       break;
     }
     case 'approval_required': {
@@ -964,6 +1009,7 @@ function handleEvent(ev: AiEvent): void {
         `用量：prompt ${ev.promptTokens ?? '-'} / completion ${ev.completionTokens ?? '-'}${ev.estimated ? '（估算）' : ''}`,
       );
       void refreshUsage();
+  void loadMemories();
       break;
     case 'error': {
       const failed = push('error', ev.message);
@@ -1007,6 +1053,7 @@ function handleEvent(ev: AiEvent): void {
       busy.value = false;
       agentState.value = AgentState.Idle;
       void refreshUsage();
+  void loadMemories();
       break;
   }
 }
@@ -1046,6 +1093,7 @@ onMounted(async () => {
   // 顶栏/状态栏右侧已经显示通道与 token，这里只留「就绪」与规模，避免一行里说三遍
   status.value = `就绪 · ${toolList.value.length} 个工具 · token ${tokenText}`;
   void refreshUsage();
+  void loadMemories();
 
   // 方寸空间：没有工作区且非冒烟 → 进首启引导
   const wsRes = await window.desktopAPI.workspace.get();
@@ -1775,6 +1823,9 @@ async function saveDoc(): Promise<void> {
         <button class="ghost" @click="openDoc">打开</button>
         <button class="ghost" @click="saveDoc">保存</button>
         <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
+        <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
+          记忆 {{ memoryPendingCount }}
+        </button>
         <button class="ghost" data-action="products" @click="productsOpen = !productsOpen">
           产物 {{ bundles.length }}
         </button>
@@ -2140,6 +2191,45 @@ async function saveDoc(): Promise<void> {
           <div v-if="bundles.length === 0" class="rail-empty">还没有产物<br />点「＋」新建一篇</div>
         </div>
         <footer class="drawer-foot">稿 {{ currentDrafts.length }} · 工具 {{ toolList.length }}</footer>
+      </aside>
+    </div>
+
+    <div v-if="memoryOpen" class="drawer-overlay" @click.self="memoryOpen = false">
+      <aside class="products-drawer memory-drawer" role="dialog" aria-label="记忆">
+        <header class="drawer-head">
+          <strong>记忆</strong>
+          <div class="drawer-head-actions">
+            <button class="mini" @click="loadMemories">刷新</button>
+            <button class="mini" @click="memoryOpen = false">关闭</button>
+          </div>
+        </header>
+        <div class="memory-body">
+          <section class="memory-section">
+            <h3>待确认 {{ memoryPending.length }}</h3>
+            <div v-if="memoryPending.length === 0" class="memory-empty">没有待确认的记忆</div>
+            <div v-for="m in memoryPending" :key="m.id" class="memory-item">
+              <div class="memory-text">{{ m.text }}</div>
+              <div class="memory-meta">
+                {{ m.kind }} · {{ m.confidence }}<span v-if="m.sensitivity === 'sensitive'"> · sensitive</span>
+              </div>
+              <div class="memory-actions">
+                <button class="mini" :disabled="memoryBusy" @click="decideMemory(m, 'reject')">忽略</button>
+                <button class="primary" :disabled="memoryBusy" @click="decideMemory(m, 'confirm')">确认</button>
+              </div>
+            </div>
+          </section>
+          <section class="memory-section">
+            <h3>已记住 {{ memoryActive.length }}</h3>
+            <div v-if="memoryActive.length === 0" class="memory-empty">AI 还没有记住任何东西</div>
+            <div v-for="m in memoryActive" :key="m.id" class="memory-item">
+              <div class="memory-text">{{ m.text }}</div>
+              <div class="memory-meta">
+                {{ m.kind }} · {{ m.confidence }}<span v-if="m.sensitivity === 'sensitive'"> · sensitive</span>
+                <button class="mini memory-del" :disabled="memoryBusy" @click="decideMemory(m, 'forget')">删除</button>
+              </div>
+            </div>
+          </section>
+        </div>
       </aside>
     </div>
 
@@ -2606,6 +2696,54 @@ button.ghost:disabled {
   display: flex;
   gap: 6px;
 }
+.memory-drawer {
+  width: 380px;
+}
+.memory-body {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 12px 16px;
+}
+.memory-section h3 {
+  margin: 10px 0 6px;
+  font-size: 11.5px;
+  color: #6b7280;
+  font-weight: 600;
+}
+.memory-empty {
+  font-size: 11.5px;
+  color: #9ca3af;
+  padding: 6px 0;
+}
+.memory-item {
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+}
+.memory-text {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.memory-meta {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.memory-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.memory-del {
+  margin-left: auto;
+}
+
 .drawer-foot {
   padding: 8px 14px;
   border-top: 1px solid rgba(0, 0, 0, 0.06);

@@ -142,6 +142,13 @@ const desktopAPI = {
   app: {
     status: () => ipcRenderer.invoke('app:status') as Promise<AppStatus>,
   },
+  memory: {
+    list: () => ipcRenderer.invoke('memory:list') as Promise<{ ok: boolean; active: unknown[]; pending: unknown[] }>,
+    confirm: (payload: { id: string }) =>
+      ipcRenderer.invoke('memory:confirm', payload) as Promise<{ ok: boolean; entry?: unknown }>,
+    reject: (payload: { id: string }) => ipcRenderer.invoke('memory:reject', payload) as Promise<{ ok: boolean }>,
+    forget: (payload: { id: string }) => ipcRenderer.invoke('memory:forget', payload) as Promise<{ ok: boolean }>,
+  },
   artifact: {
     apply: (payload: { path: string; edits: Array<{ find: string; replace: string }> }) =>
       ipcRenderer.invoke('artifact:apply', payload) as Promise<{ ok: boolean; content?: string; error?: string; code?: string }>,

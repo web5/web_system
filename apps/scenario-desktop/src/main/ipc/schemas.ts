@@ -132,6 +132,12 @@ export const conversationGetSchema = z
   })
   .strict();
 
+export const memoryIdSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+  })
+  .strict();
+
 export const artifactApplySchema = z
   .object({
     path: z.string().min(1).max(4096),

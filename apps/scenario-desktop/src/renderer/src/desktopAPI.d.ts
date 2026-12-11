@@ -110,6 +110,12 @@ interface DesktopAPI {
   app: {
     status: () => Promise<AppStatus>;
   };
+  memory: {
+    list: () => Promise<{ ok: boolean; active: unknown[]; pending: unknown[] }>;
+    confirm: (payload: { id: string }) => Promise<{ ok: boolean; entry?: unknown }>;
+    reject: (payload: { id: string }) => Promise<{ ok: boolean }>;
+    forget: (payload: { id: string }) => Promise<{ ok: boolean }>;
+  };
   artifact: {
     apply: (payload: { path: string; edits: Array<{ find: string; replace: string }> }) => Promise<{
       ok: boolean;
