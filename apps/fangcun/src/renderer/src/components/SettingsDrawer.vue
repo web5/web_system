@@ -7,6 +7,7 @@ export interface SettingsFormLike {
   credentialMode: 'platform' | 'own';
   baseUrl: string;
   model: string;
+  evalModel: string;
   token: string;
   trialQuotaTokens: number;
   indexRootsText: string;
@@ -77,6 +78,11 @@ const emit = defineEmits<{
                 :placeholder="settings?.hasToken ? '已保存（留空则不修改）' : '粘贴你的 Key'"
               />
             </label>
+            <label>
+              评测出题模型（可选）
+              <input v-model="form.evalModel" placeholder="留空 = 用主模型；建议填便宜快的，如 deepseek-chat" />
+            </label>
+            <p class="sp-note">出题/校验是大批量低成本调用，用快模型更省时省钱；判分完全本地、不花模型钱。</p>
             <p class="sp-warn">Key 以明文保存在 <code>{{ settings?.configPath }}</code>（权限 600），只留在本机。</p>
           </div>
           <p v-else class="sp-note">

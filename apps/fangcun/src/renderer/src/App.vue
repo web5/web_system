@@ -557,6 +557,7 @@ const settingsForm = reactive({
   credentialMode: 'platform' as 'platform' | 'own',
   baseUrl: '',
   model: '',
+  evalModel: '',
   token: '',
   trialQuotaTokens: 200_000,
   indexRootsText: '',
@@ -1054,6 +1055,7 @@ async function openSettings(): Promise<void> {
     settingsForm.credentialMode = view.credentialMode;
     settingsForm.baseUrl = view.baseUrl;
     settingsForm.model = view.model;
+    settingsForm.evalModel = view.evalModel ?? '';
     settingsForm.token = '';
     settingsForm.trialQuotaTokens = view.trialQuotaTokens;
     settingsForm.indexRootsText = view.indexRoots.join('\n');
@@ -1068,6 +1070,7 @@ async function saveSettings(): Promise<void> {
       credentialMode: settingsForm.credentialMode,
       baseUrl: settingsForm.baseUrl.trim(),
       model: settingsForm.model.trim(),
+      evalModel: settingsForm.evalModel.trim(),
       trialQuotaTokens: settingsForm.trialQuotaTokens,
       indexRoots: settingsForm.indexRootsText
         .split('\n')

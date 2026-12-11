@@ -14,6 +14,14 @@ export interface EvalAskOptions {
   maxTokens?: number;
 }
 
+/** 出题用哪个模型：显式配置的 evalModel 优先，否则沿用主模型 */
+export function resolveEvalModel(cfg: { model?: string; evalModel?: string }): string | undefined {
+  const evalModel = typeof cfg.evalModel === 'string' ? cfg.evalModel.trim() : '';
+  if (evalModel.length > 0) return evalModel;
+  const model = typeof cfg.model === 'string' ? cfg.model.trim() : '';
+  return model.length > 0 ? model : undefined;
+}
+
 export function createEvalAsk(opts: EvalAskOptions = {}): (prompt: string) => Promise<string> {
   const cfg = opts.cfg ?? loadConfig();
   const timeoutMs = opts.timeoutMs ?? 15_000;
@@ -40,7 +48,7 @@ export function createEvalAsk(opts: EvalAskOptions = {}): (prompt: string) => Pr
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.token}` },
       body: JSON.stringify({
-        model: cfg.model,
+        model: resolveEvalModel(cfg),
         temperature: 0,
         max_tokens: maxTokens,
         stream: false,

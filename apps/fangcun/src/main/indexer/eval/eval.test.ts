@@ -7,6 +7,7 @@ import { tokensForIndex } from '@fangcun/core';
 import { insertChunks, openIndexDb, upsertFile, upsertWorkspace } from '../db';
 import { countEventsSince, recordIndexEvent } from '../events';
 import { corpusHashOf, extractQuery, generateEvalSet, sampleChunks, trigramOverlap, type EvalItem } from './generate';
+import { resolveEvalModel } from './model';
 import { buildEvalRun, scoreEvalSet } from './score';
 import { loadEvalSet, parseEvalSet, saveEvalSet, shouldRegenerate } from './store';
 
@@ -205,5 +206,14 @@ describe('评测集落盘', () => {
     // 坏行跳过
     expect(parseEvalSet('not-json\n{"query":"ok","goldPath":"/a.md","goldChunkId":2}')).toHaveLength(1);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('评测模型选择', () => {
+  it('配了 evalModel 就用它，否则回落主模型', () => {
+    expect(resolveEvalModel({ model: 'pro', evalModel: 'flash' })).toBe('flash');
+    expect(resolveEvalModel({ model: 'pro' })).toBe('pro');
+    expect(resolveEvalModel({ model: 'pro', evalModel: '  ' })).toBe('pro');
+    expect(resolveEvalModel({})).toBeUndefined();
   });
 });

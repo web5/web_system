@@ -183,6 +183,8 @@ export const settingsSaveSchema = z
     credentialMode: z.enum(['platform', 'own']).optional(),
     baseUrl: z.string().max(500).optional(),
     model: z.string().max(200).optional(),
+    /** 评测出题模型（空字符串 = 清除，回落主模型） */
+    evalModel: z.string().max(200).optional(),
     provider: z.enum(['openai', 'gateway']).optional(),
     /** 自己的 Key（空字符串 = 清除；写入本机 config.json，权限 600） */
     token: z.string().max(8000).optional(),
