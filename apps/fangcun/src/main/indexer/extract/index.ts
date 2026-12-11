@@ -1,6 +1,9 @@
 import { extractDocx } from './docx';
+import { extractPdf } from './pdf';
 import { extractXlsx } from './xlsx';
 import { ZipError } from './zip';
+import { ExtractError } from './errors';
+export { ExtractError };
 
 /**
  * office 抽取分发（spec fangcun-space-index FR-10~FR-13）。
@@ -21,6 +24,8 @@ export interface ExtractSegment {
   headingPath: string;
   /** 段数 / 行数 / 页数（写进 detail，便于用户判断"抽到多少"） */
   units: number;
+  /** pdf 专用：页码（chunks.page） */
+  page?: number;
 }
 
 export interface ExtractOutcome {
@@ -29,15 +34,8 @@ export interface ExtractOutcome {
   note: string;
 }
 
-export class ExtractError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ExtractError';
-  }
-}
-
 /** M1 能抽正文的格式（其余走 unsupported + 原因） */
-export const EXTRACTABLE_EXTS = new Set(['docx', 'xlsx']);
+export const EXTRACTABLE_EXTS = new Set(['docx', 'xlsx', 'pdf']);
 
 export function isExtractable(ext: string): boolean {
   return EXTRACTABLE_EXTS.has(ext.toLowerCase());
@@ -66,7 +64,19 @@ export function extractDocument(ext: string, buf: Buffer): ExtractOutcome {
       return { segments, note: `xlsx · ${out.sheets.length} 表 · ${rows} 行` };
     }
     if (e === 'pdf') {
-      throw new ExtractError('PDF 正文抽取尚未接入（M1 下一片）；当前只记元数据');
+      const out = extractPdf(buf);
+      const segments: ExtractSegment[] = out.pages.map((p) => ({
+        text: p.text,
+        profile: 'plain',
+        kind: 'page',
+        headingPath: `第 ${p.no} 页`,
+        units: 1,
+        page: p.no,
+      }));
+      return {
+        segments,
+        note: `pdf · ${out.pages.length} 页 · 文本层${out.usedToUnicode ? '（含中文映射）' : ''}`,
+      };
     }
     throw new ExtractError(`不支持的格式：${e}`);
   } catch (err) {

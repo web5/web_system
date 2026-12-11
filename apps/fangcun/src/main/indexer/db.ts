@@ -281,17 +281,30 @@ export interface ChunkInput {
   charStart: number;
   charEnd: number;
   text: string;
+  /** pdf 页码（其它格式为空） */
+  page?: number | null;
   /** 已切分好的 token 串（含标题路径加权） */
   tokens: string;
 }
 
 export function insertChunks(db: DatabaseSync, fileId: number, chunks: ChunkInput[]): void {
   const stmt = db.prepare(
-    'INSERT INTO chunks(file_id, kind, ordinal, heading_path, line_start, line_end, char_start, char_end, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO chunks(file_id, kind, ordinal, heading_path, page, line_start, line_end, char_start, char_end, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const fts = db.prepare('INSERT INTO chunks_fts(tokens, chunk_id) VALUES (?, ?)');
   for (const c of chunks) {
-    const res = stmt.run(fileId, c.kind, c.ordinal, c.headingPath, c.lineStart, c.lineEnd, c.charStart, c.charEnd, c.text);
+    const res = stmt.run(
+      fileId,
+      c.kind,
+      c.ordinal,
+      c.headingPath,
+      c.page ?? null,
+      c.lineStart,
+      c.lineEnd,
+      c.charStart,
+      c.charEnd,
+      c.text,
+    );
     fts.run(c.tokens, Number(res.lastInsertRowid));
   }
 }

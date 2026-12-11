@@ -45,8 +45,13 @@ beforeAll(async () => {
   const fixDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__');
   await copyFile(path.join(fixDir, 'sample.docx'), path.join(root, 'research-note.docx'));
   await copyFile(path.join(fixDir, 'sample.xlsx'), path.join(root, 'financials.xlsx'));
-  // pdf 尚未接抽取：必须记 unsupported + 原因（不假装索引成功）
-  await writeFile(path.join(root, 'old-report.pdf'), Buffer.from('%PDF-1.4\n%fake\n'));
+  // 真中文 pdf（cupsfilter 生成，带 ToUnicode）
+  await copyFile(path.join(fixDir, 'sample-zh.pdf'), path.join(root, 'research.pdf'));
+  // 加密 pdf：必须记 unsupported + 原因（不假装索引成功）
+  await writeFile(
+    path.join(root, 'locked.pdf'),
+    Buffer.from('%PDF-1.4\n1 0 obj << /Encrypt 2 0 R >> endobj\n%%EOF\n', 'latin1'),
+  );
 
   db = openIndexDb(':memory:');
 });
@@ -60,8 +65,8 @@ describe('扫描 + 建索引', () => {
 
   it('只索引文本文件，二进制记 binary，隐藏/依赖目录与敏感文件跳过', async () => {
     const res = await scanAndIndex({ db, root });
-    // 3 个文本（md/csv/txt）+ 2 个 office（docx/xlsx）；.bin 记 binary、pdf 记 unsupported
-    expect(res.indexed).toBe(5);
+    // 3 个文本 + 3 个可抽取（docx/xlsx/pdf）；.bin 记 binary、加密 pdf 记 unsupported
+    expect(res.indexed).toBe(6);
     expect(res.failed).toBe(0);
     expect(res.chunks).toBeGreaterThanOrEqual(3);
 
@@ -144,7 +149,7 @@ describe('检索', () => {
 describe('增量与对账', () => {
   it('内容没变就不重切块（第二次扫描全 skip）', async () => {
     const res = await scanAndIndex({ db, root });
-    expect(res.skipped).toBe(5);
+    expect(res.skipped).toBe(6);
     expect(res.chunks).toBe(0);
   });
 
@@ -153,7 +158,7 @@ describe('增量与对账', () => {
     await writeFile(file, 'ROE 15.1%\n新内容：估值切换。\n', 'utf-8');
     const res = await scanAndIndex({ db, root });
     expect(res.indexed).toBe(1);
-    expect(res.skipped).toBe(4);
+    expect(res.skipped).toBe(5);
     expect(searchIndex({ db, query: '估值切换' }).hits.length).toBeGreaterThan(0);
   });
 
@@ -180,10 +185,24 @@ describe('office 抽取落地（真夹具）', () => {
     expect(xlsxRows[0]?.detail).toMatch(/xlsx · 2 表/);
 
     const pdfRows = db
-      .prepare("SELECT path, text_status, detail FROM files WHERE path LIKE '%old-report.pdf'")
+      .prepare("SELECT path, text_status, detail FROM files WHERE path LIKE '%research.pdf'")
       .all() as Array<{ path: string; text_status: string; detail: string }>;
-    expect(pdfRows[0]?.text_status).toBe('unsupported');
-    expect(pdfRows[0]?.detail.length).toBeGreaterThan(0);
+    expect(pdfRows[0]?.text_status).toBe('indexed');
+    expect(pdfRows[0]?.detail).toMatch(/pdf · \d+ 页/);
+
+    const lockedRows = db
+      .prepare("SELECT path, text_status, detail FROM files WHERE path LIKE '%locked.pdf'")
+      .all() as Array<{ path: string; text_status: string; detail: string }>;
+    expect(lockedRows[0]?.text_status).toBe('unsupported');
+    expect(lockedRows[0]?.detail).toMatch(/加密/);
+
+    // pdf 的 chunk 带页码，且中文正文可命中
+    const pdfHit = searchIndex({ db, query: '净息差', limit: 8 }).hits.find((h) => h.path.endsWith('research.pdf'));
+    expect(pdfHit).toBeTruthy();
+    const pdfChunk = db.prepare('SELECT page FROM chunks WHERE id = ?').get(Number(pdfHit?.chunkId)) as {
+      page: number | null;
+    };
+    expect(Number(pdfChunk.page)).toBe(1);
 
     // 正文命中 + 章节定位（docx 的 heading_path 来自标题样式）
     const hit = searchIndex({ db, query: '净息差', limit: 5 }).hits.find((h) => h.path.endsWith('research-note.docx'));

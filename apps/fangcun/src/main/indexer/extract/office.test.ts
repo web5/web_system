@@ -17,6 +17,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const FIX = path.join(here, '..', '__fixtures__');
 const docxBuf = readFileSync(path.join(FIX, 'sample.docx'));
 const xlsxBuf = readFileSync(path.join(FIX, 'sample.xlsx'));
+const pdfEnBuf = readFileSync(path.join(FIX, 'sample-en.pdf'));
+const pdfZhBuf = readFileSync(path.join(FIX, 'sample-zh.pdf'));
 
 describe('ZIP 读取', () => {
   it('能打开真 docx 并列出条目', () => {
@@ -82,12 +84,41 @@ describe('xlsx 抽取', () => {
   });
 });
 
+describe('pdf 抽取（真 cupsfilter 生成）', () => {
+  it('英文 pdf：能抽到文本层，页码从 1 开始', () => {
+    const out = extractDocument('pdf', pdfEnBuf);
+    expect(out.segments.length).toBeGreaterThanOrEqual(1);
+    expect(out.segments[0].page).toBe(1);
+    expect(out.segments[0].kind).toBe('page');
+    expect(out.segments.map((x) => x.text).join('\n')).toMatch(/interest margin/i);
+    expect(out.note).toMatch(/pdf · \d+ 页/);
+  });
+
+  it('中文 pdf：走 ToUnicode 映射，中文可读', () => {
+    const out = extractDocument('pdf', pdfZhBuf);
+    const text = out.segments.map((x) => x.text).join('\n');
+    expect(text).toContain('净息差');
+    expect(out.note).toContain('中文映射');
+    // 页内行号从 1 开始（每页独立切块）
+    const chunks = chunkText(out.segments[0].text, { profile: 'plain' });
+    expect(chunks[0].lineStart).toBe(1);
+  });
+
+  it('扫描件（无文本层）与加密 pdf 明确报原因', () => {
+    const empty = Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\ntrailer <<>>\n%%EOF\n', 'latin1');
+    expect(() => extractDocument('pdf', empty)).toThrow(ExtractError);
+    const encrypted = Buffer.from('%PDF-1.4\n1 0 obj << /Encrypt 2 0 R >> endobj\n%%EOF\n', 'latin1');
+    expect(() => extractDocument('pdf', encrypted)).toThrow(/加密/);
+  });
+});
+
 describe('分发与失败口径', () => {
   it('docx/xlsx 可抽取，pdf 明确报"未接入"，其它格式不支持', () => {
     expect(isExtractable('docx')).toBe(true);
     expect(isExtractable('xlsx')).toBe(true);
-    expect(isExtractable('pdf')).toBe(false);
+    expect(isExtractable('pdf')).toBe(true);
     expect(() => extractDocument('pdf', Buffer.from('x'))).toThrow(ExtractError);
+    expect(() => extractDocument('doc', Buffer.from('x'))).toThrow(ExtractError);
     expect(() => extractDocument('ppt', Buffer.from('x'))).toThrow(ExtractError);
   });
 

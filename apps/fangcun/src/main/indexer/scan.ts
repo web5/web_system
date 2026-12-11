@@ -173,7 +173,7 @@ async function indexOneFile(
       ext: file.ext,
       sha256: `pending:${file.size}:${file.mtime}`,
       textStatus: 'unsupported',
-      detail: `${file.ext} 暂不抽正文（M1 做 docx/xlsx；pdf 下一片）`,
+      detail: `${file.ext} 暂不抽正文（M1 支持 docx/xlsx/pdf）`,
       indexedAt: asOf,
     });
     return { status: 'unsupported', chunks: 0, reused: false };
@@ -243,6 +243,7 @@ async function indexOneFile(
         charStart: number;
         charEnd: number;
         text: string;
+        page?: number | null;
         tokens: string;
       }> = [];
       for (const seg of outcome.segments) {
@@ -258,6 +259,7 @@ async function indexOneFile(
             charStart: c.charStart,
             charEnd: c.charEnd,
             text: c.text,
+            page: seg.page ?? null,
             tokens: tokensForIndex(`${heading} ${heading} ${c.text}`),
           });
         }
