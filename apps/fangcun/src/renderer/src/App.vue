@@ -33,8 +33,10 @@ import AppStatusBar from './components/AppStatusBar.vue';
 import ProductsDrawer from './components/ProductsDrawer.vue';
 import MemoryDrawer from './components/MemoryDrawer.vue';
 import ChatMessages from './components/ChatMessages.vue';
+import ChatComposer from './components/ChatComposer.vue';
 import EditorPane from './components/EditorPane.vue';
 import Sidebar from './components/Sidebar.vue';
+import TopBar from './components/TopBar.vue';
 import SettingsDrawer from './components/SettingsDrawer.vue';
 import LoginDialog from './components/LoginDialog.vue';
 import OnboardingOverlay from './components/OnboardingOverlay.vue';
@@ -144,7 +146,7 @@ const COMMANDS: SlashCommand[] = [
 ];
 
 const paletteIndex = ref(0);
-const composerEl = ref<HTMLTextAreaElement | null>(null);
+const chatComposer = ref<InstanceType<typeof ChatComposer> | null>(null);
 
 /** 只有「/ 开头且还没打空格」时才展开面板；回填 `/read ` 之后自动收起 */
 const paletteVisible = computed(() => /^\/\S*$/.test(instruction.value) && filteredCommands.value.length > 0);
@@ -162,7 +164,7 @@ async function acceptCommand(item: SlashCommand): Promise<void> {
     await openFilePicker();
     return;
   }
-  void nextTick(() => composerEl.value?.focus());
+  void chatComposer.value?.focus();
 }
 
 /** 弹系统文件选择；选完立刻发起读取回合。取消/失败都要有反馈，不能静默 */
@@ -172,7 +174,7 @@ async function openFilePicker(): Promise<void> {
     if (!picked.ok || !picked.path) {
       if (!('canceled' in picked) || !picked.canceled) push('system', '未选择文件（已取消）');
       else push('system', '已取消选择文件');
-      void nextTick(() => composerEl.value?.focus());
+      void chatComposer.value?.focus();
       return;
     }
     instruction.value = '';
@@ -799,7 +801,7 @@ function rejectAllEdits(): void {
 function prefillSelectionRewrite(): void {
   if (!selectionText.value) return;
   instruction.value = `请用 artifact_propose 改写选中这段（保持原意、更精炼，不要整篇重写）：\n\n${selectionText.value}`;
-  void nextTick(() => composerEl.value?.focus());
+  void chatComposer.value?.focus();
 }
 
 async function loadAuth(): Promise<void> {
@@ -1211,16 +1213,12 @@ const currentBundleName = computed(() => {
 const editingTitle = ref(false);
 const titleDraft = ref('');
 const titleSaving = ref(false);
-const titleInput = ref<HTMLInputElement | null>(null);
 
 function startEditTitle(): void {
   if (!currentBundle.value || titleSaving.value) return;
   titleDraft.value = currentBundleName.value ?? '';
   editingTitle.value = true;
-  void nextTick(() => {
-    titleInput.value?.focus();
-    titleInput.value?.select();
-  });
+  // 聚焦由 TopBar 内部 watch(editingTitle) 处理
 }
 
 function cancelTitle(): void {
@@ -1278,7 +1276,7 @@ const QUICK_COMMANDS = ['/read', '/index', '/search', '/quote', '/flow', '/notic
 
 function quickCommand(cmd: string): void {
   instruction.value = `${cmd} `;
-  void nextTick(() => composerEl.value?.focus());
+  void chatComposer.value?.focus();
 }
 
 /** `2026-12-10-未命名研究-0914` → `未命名研究 · 09:14`（目录名够长，列表里只留能认的） */
@@ -2324,79 +2322,42 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
 
 <template>
   <div class="app">
-    <header class="topbar">
-      <button class="brand" data-action="brand-home" title="回首页" @click="view = 'home'">
-        <span class="logo">方寸</span>
-        <span class="sub">Fangcun</span>
-      </button>
-      <div class="topbar-center">
-        <input
-          v-if="editingTitle"
-          ref="titleInput"
-          v-model="titleDraft"
-          class="title-input"
-          maxlength="120"
-          @keydown.enter.prevent="commitTitle"
-          @keydown.esc.prevent="cancelTitle"
-          @blur="commitTitle"
-        />
-        <button
-          v-else
-          class="doc-title"
-          data-action="edit-title"
-          :disabled="!currentBundle"
-          :title="currentBundle ? `点击改标题：${currentFilePath ?? ''}` : '先新建文章'"
-          @click="startEditTitle"
-        >
-          <span class="title-text">{{ currentBundleName ?? '未打开产物' }}</span>
-          <span v-if="currentBundle" class="title-pencil">✎</span>
-        </button>
-        <span v-if="autosaveError" class="autosave bad">自动保存失败</span>
-        <span v-else-if="autosaveAt" class="autosave ok">已保存 {{ autosaveAt }}</span>
-      </div>
-      <div class="actions">
-        <button v-if="view !== 'workspace'" class="ghost" data-action="view-workspace" @click="view = 'workspace'">
-          工作台
-        </button>
-        <button v-else class="ghost" data-action="view-home" @click="view = 'home'">首页</button>
-        <!-- 工作台（旧三栏）专用：这些是编辑器/稿件的操作，首页与写作模式不需要（会被各自界面承担） -->
-        <template v-if="view === 'workspace'">
-          <button class="primary" data-action="new-article" @click="newArticle">新建文章</button>
-          <select
-            v-if="currentDrafts.length > 0"
-            class="draft-picker"
-            data-action="draft-picker"
-            :value="currentFilePath ?? ''"
-            title="切换稿"
-            @change="switchDraft(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="d in currentDrafts" :key="d.path" :value="d.path">
-              v{{ d.version }}{{ d.version === currentDraftVersion ? '（当前）' : '' }}
-            </option>
-          </select>
-          <button class="ghost" data-action="new-draft" :disabled="!currentBundle" @click="newDraftVersion">另存新稿</button>
-          <button class="ghost" @click="openDoc">打开</button>
-          <button class="ghost" data-action="save" @click="requestSave">保存</button>
-          <button class="ghost" data-action="new-conversation" @click="newConversation">新对话</button>
-          <button class="ghost" data-action="memory" @click="memoryOpen = true; loadMemories()">
-            记忆 {{ memoryPendingCount }}
-          </button>
-        </template>
-        <!-- 全局入口：任何视图都在 -->
-        <button class="ghost" data-action="space-open" @click="openSpace">空间</button>
-        <button class="ghost" data-action="products" @click="productsOpen = !productsOpen">
-          产物 {{ bundles.length }}
-        </button>
-        <button v-if="busy" class="ghost" @click="abortTurn">停止</button>
-        <!-- M1a-3：登录进一级（未登录=主色按钮），旧左下面板在写作模式替换前保留 -->
-        <button v-if="!auth.loggedIn" class="primary" data-action="login-open" @click="openAuth('login')">
-          登录
-        </button>
-        <button v-else class="ghost" data-action="account-chip" :title="`已登录：${authName}`" @click="openAuth('login')">
-          {{ authName ? authName.slice(0, 6) : '账号' }}
-        </button>
-      </div>
-    </header>
+    <TopBar
+      :view="view"
+      :bundle-name="currentBundleName"
+      :has-bundle="Boolean(currentBundle)"
+      :editing-title="editingTitle"
+      :title-draft="titleDraft"
+      :autosave-error="autosaveError"
+      :autosave-at="autosaveAt"
+      :drafts="currentDrafts"
+      :current-file-path="currentFilePath"
+      :current-draft-version="currentDraftVersion"
+      :busy="busy"
+      :logged-in="auth.loggedIn"
+      :account-name="authName"
+      :memory-pending="memoryPendingCount"
+      :bundle-count="bundles.length"
+      :products-open="productsOpen"
+      @update:title-draft="titleDraft = $event"
+      @brand-home="view = 'home'"
+      @view-home="view = 'home'"
+      @view-workspace="view = 'workspace'"
+      @start-edit-title="startEditTitle"
+      @commit-title="commitTitle"
+      @cancel-title="cancelTitle"
+      @new-article="newArticle"
+      @switch-draft="switchDraft"
+      @new-draft="newDraftVersion"
+      @open-doc="openDoc"
+      @save="requestSave"
+      @new-conversation="newConversation"
+      @open-memory="memoryOpen = true; loadMemories()"
+      @open-space="openSpace"
+      @toggle-products="productsOpen = !productsOpen"
+      @abort="abortTurn"
+      @login="openAuth('login')"
+    />
 
     <main class="body" :class="{ 'body-single': view !== 'workspace' }">
       <HomeModules
@@ -2475,84 +2436,33 @@ async function saveDoc(source: VersionSource = 'manual'): Promise<void> {
           @collapse="chatExpanded = false"
         />
 
-        <div v-if="!rawMode && selectionText" class="selection-bar" data-testid="selection-bar">
-          <span>已选中 {{ selectionText.length }} 字</span>
-          <button class="mini" data-action="bold-selection" @click="boldSelection">加粗</button>
-          <button class="mini" data-action="rewrite-selection" @click="prefillSelectionRewrite">改写选中</button>
-          <button class="mini" @click="clearSelection">取消</button>
-        </div>
-
-        <div v-if="busy && editPending" class="progress-hint">正在生成改稿提议…（可能需要 1–2 分钟）</div>
-
-        <div v-if="proposal" class="proposal-card" data-testid="artifact-proposal">
-          <div class="proposal-head">
-            <strong>建议修改</strong>
-            <span v-if="proposal.reason" class="proposal-reason">{{ proposal.reason }}</span>
-          </div>
-          <div v-for="(e, i) in proposal.edits" :key="i" class="proposal-edit">
-            <div v-if="proposal.edits.length > 1" class="proposal-edit-index">第 {{ i + 1 }} 处</div>
-            <div class="proposal-diff">
-              <div class="proposal-side old"><span>原文</span><pre>{{ e.find }}</pre></div>
-              <div class="proposal-side new"><span>改为</span><pre>{{ e.replace }}</pre></div>
-            </div>
-          </div>
-          <div class="proposal-actions">
-            <button class="ghost" @click="dismissProposal">放弃</button>
-            <button class="primary" :disabled="proposalBusy || !proposal.docPath" @click="applyProposal">
-              {{
-                proposalBusy
-                  ? '应用中…'
-                  : !proposal.docPath
-                    ? '只读预览不可应用'
-                    : proposal.edits.length > 1
-                      ? `应用 ${proposal.edits.length} 处修改`
-                      : '应用到文章'
-              }}
-            </button>
-          </div>
-        </div>
-        <div v-if="lastAppliedPath" class="undo-bar">
-          已应用修改
-          <button class="mini" @click="undoApply">撤销</button>
-        </div>
-
-        <div class="composer" :data-busy="busy ? '1' : '0'">
-          <div v-if="paletteVisible" class="palette">
-            <div class="palette-group">命令</div>
-            <button
-              v-for="(c, i) in filteredCommands"
-              :key="c.cmd"
-              class="palette-item"
-              :class="{ active: i === paletteIndex }"
-              @mousedown.prevent="acceptCommand(c)"
-            >
-              <code class="p-cmd">{{ c.cmd }}</code>
-              <span class="p-title">{{ c.title }}</span>
-              <span class="p-hint">{{ c.hint }}</span>
-            </button>
-            <template v-if="toolList.length > 0">
-              <div class="palette-group">已注册工具（模型可调）</div>
-              <div v-for="t in toolList" :key="t.name" class="palette-tool">
-                <code class="p-cmd">{{ t.name }}</code>
-                <span class="p-hint">{{ t.title }} · risk={{ t.risk }}</span>
-              </div>
-            </template>
-            <div class="palette-foot">↑↓ 选择 · Enter/空格 采纳（/read 会直接弹文件选择）· Esc 清空</div>
-          </div>
-          <div class="chips">
-            <button v-for="c in QUICK_COMMANDS" :key="c" class="chip" @click="quickCommand(c)">{{ c }}</button>
-          </div>
-          <div class="composer-row">
-            <textarea
-              ref="composerEl"
-              v-model="instruction"
-              rows="2"
-              placeholder="直接提问，或打 / 选命令、点上方快捷命令"
-              @keydown="onComposerKeydown"
-            />
-            <button class="primary" :disabled="busy" @click="send">{{ busy ? '生成中…' : '发送' }}</button>
-          </div>
-        </div>
+        <ChatComposer
+          ref="chatComposer"
+          :busy="busy"
+          :edit-pending="editPending"
+          :raw-mode="rawMode"
+          :selection-length="selectionText.length"
+          :proposal="proposal"
+          :proposal-busy="proposalBusy"
+          :last-applied-path="lastAppliedPath"
+          :instruction="instruction"
+          :palette-visible="paletteVisible"
+          :commands="filteredCommands"
+          :palette-index="paletteIndex"
+          :tools="toolList"
+          :quick-commands="QUICK_COMMANDS"
+          @update:instruction="instruction = $event"
+          @bold-selection="boldSelection"
+          @rewrite-selection="prefillSelectionRewrite"
+          @clear-selection="clearSelection"
+          @dismiss-proposal="dismissProposal"
+          @apply-proposal="applyProposal"
+          @undo-apply="undoApply"
+          @accept-command="acceptCommand"
+          @quick-command="quickCommand"
+          @send="send"
+          @composer-keydown="onComposerKeydown"
+        />
       </section>
 
       <EditorPane
@@ -2718,49 +2628,6 @@ body {
 }
 
 /* ── 顶栏（一行，不换行；工具列表不再铺在这里，移到命令面板） ── */
-.topbar {
-  flex: 0 0 48px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--line);
-  background: #fff;
-}
-.brand {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  flex-shrink: 0;
-  /* M1a：品牌区是「回首页」按钮，清掉按钮默认样式，键盘仍可聚焦 */
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.brand:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 3px;
-  border-radius: 4px;
-}
-.brand .logo {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-.brand .sub {
-  font-size: 10.5px;
-  color: #9ca3af;
-}
-.topbar-center {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .pack-select {
   height: 26px;
   max-width: 240px;
@@ -2770,72 +2637,6 @@ body {
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 6px;
   background: #fff;
-}
-.doc-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  max-width: 360px;
-  padding: 2px 6px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
-  cursor: pointer;
-}
-.doc-title:hover:not(:disabled) {
-  border-color: rgba(0, 0, 0, 0.1);
-  background: #f9fafb;
-}
-.doc-title:disabled {
-  cursor: default;
-  opacity: 0.7;
-}
-.title-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.title-pencil {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: #c4c9d1;
-}
-.doc-title:hover .title-pencil {
-  color: var(--brand);
-}
-.title-input {
-  width: 280px;
-  max-width: 40vw;
-  padding: 3px 6px;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--text);
-  border: 1px solid var(--brand);
-  border-radius: 5px;
-  outline: none;
-}
-.autosave {
-  flex-shrink: 0;
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-.autosave.ok {
-  color: #0b6b6a;
-  background: #f0fbfa;
-}
-.autosave.bad {
-  color: #b42318;
-  background: #fef3f2;
-}
-.actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 button {
   font: inherit;
@@ -2870,16 +2671,6 @@ button.primary:disabled,
 button.ghost:disabled {
   opacity: 0.45;
   cursor: default;
-}
-.draft-picker {
-  height: 28px;
-  max-width: 96px;
-  padding: 0 4px;
-  font-size: 11.5px;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 6px;
-  background: #fff;
-  color: #374151;
 }
 
 /* ── 三栏：产物列表 / 对话 / 产物区 ── */
@@ -2958,18 +2749,6 @@ button.ghost:disabled {
 /* 左栏：空间文件树 + 用户菜单 */
 
 /* 选区上下文条 */
-.selection-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 14px 0;
-  padding: 6px 8px;
-  border: 1px solid rgba(249, 115, 22, 0.3);
-  border-radius: 8px;
-  background: #fffaf5;
-  font-size: 11.5px;
-  color: #6b7280;
-}
 
 /* 右侧产物抽屉 */
 .drawer-overlay {
@@ -3134,134 +2913,8 @@ button.ghost:disabled {
 }
 
 /* 输入区 */
-.composer {
-  position: relative;
-  padding: 8px 12px 10px;
-  border-top: 1px solid var(--line);
-  background: #fff;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-bottom: 6px;
-}
-.chip {
-  flex-shrink: 0;
-  height: 22px;
-  padding: 0 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  color: var(--text-2);
-  background: #f9fafb;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 999px;
-  cursor: pointer;
-}
-.chip:hover {
-  color: var(--brand);
-  border-color: rgba(249, 115, 22, 0.4);
-  background: #fff7ed;
-}
-.composer-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-.composer-row textarea {
-  flex: 1;
-  min-height: 56px;
-  max-height: 180px;
-  resize: none;
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 8px;
-  outline: none;
-}
-.composer-row textarea:focus {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.08);
-}
-.composer-row button {
-  height: 34px;
-  padding: 0 14px;
-}
 
 /* 命令面板 */
-.palette {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 100%;
-  margin-bottom: 6px;
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
-  padding: 6px;
-  max-height: 280px;
-  overflow: auto;
-  z-index: 10;
-}
-.palette-group {
-  padding: 4px 8px;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  color: #9ca3af;
-  text-transform: uppercase;
-}
-.palette-item {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-.palette-item.active,
-.palette-item:hover {
-  background: #fff7ed;
-}
-.palette-tool {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.p-cmd {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: var(--brand);
-  flex-shrink: 0;
-}
-.p-title {
-  font-size: 12px;
-  flex-shrink: 0;
-}
-.p-hint {
-  font-size: 11px;
-  color: #9ca3af;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.palette-foot {
-  padding: 6px 8px 2px;
-  font-size: 10px;
-  color: #d1d5db;
-  border-top: 1px solid rgba(0, 0, 0, 0.05);
-  margin-top: 4px;
-}
 
 /* 产物区 */
 .mini {
@@ -3292,25 +2945,12 @@ button.ghost:disabled {
 /* 工具卡内审批 */
 
 /* 改稿进度 / 历史提议 */
-.progress-hint {
-  margin: 8px 14px 0;
-  font-size: 11.5px;
-  color: #b45309;
-}
 .rewrite-chip {
   border-color: rgba(249, 115, 22, 0.45);
   color: #b45309;
 }
 
 /* 改稿提议 / 撤销条 */
-.undo-bar {
-  margin: 6px 14px 0;
-  font-size: 11.5px;
-  color: #6b7280;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 /* 设置抽屉 */
 
