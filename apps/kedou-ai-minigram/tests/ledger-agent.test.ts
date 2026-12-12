@@ -31,6 +31,10 @@ jest.mock('../utils/request', () => ({
   request: jest.fn(),
   getToken: () => 'tk',
   isLoggedOut: () => false,
+  // D2：页面 failTip / recognizeText 用该常量区分「本地未登录」与「服务端错误」。
+  // mock 必须与真实模块的导出面保持一致，否则页面里拿到 undefined，会让「无 code 的通用错误」
+  // 被误判成「未登录」（BL-G6「非 4010 → 通用文案」会假失败）。
+  ERR_NOT_LOGGED_IN: 'NOT_LOGGED_IN',
 }));
 
 // 页面在 #13 / J8 才用到 asr；只给形状，不要真录音器

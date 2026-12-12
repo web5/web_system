@@ -1,8 +1,15 @@
 <!-- 科豆 AI · 发现（tab 2）：能力市场 -->
 <!-- 骨架期卡片写死；批次 4 改由 GET /ai/agents 的 entry 元数据驱动渲染 -->
 <view class="page {{radiusClass}} {{loggedIn ? '' : 'locked'}}">
-  <!-- 未登录：只渲染登录引导卡（Q1 必须登录才可用），不发起任何业务请求 -->
-  <login-gate wx:if="{{!loggedIn}}" desc="发现页的能力与记录都关联你的账号" agreement-url="/pages/mine/agreement/agreement" bind:logged="onLogged" />
+  <!--
+    未登录：只渲染登录引导卡（Q1 必须登录才可用），不发起任何业务请求。
+
+    D1（2026-12-11）：desc 必须**逐字点名**下面 4 张能力卡（含「记账」）。
+    原因：login-gate 的 `.gate` 是 absolute + inset:0 + 不透明背景，卡片渲染在它下面也看不见，
+    未登录时用户只看到一张登录卡 ⇒ 会误判「记账功能没做」。卡片本体是否置灰可见属 UI 布局，
+    不在 D1 修复范围（本单不动布局），故以文案保证「能力存在性」可被看见。
+  -->
+  <login-gate wx:if="{{!loggedIn}}" desc="可用能力：语言翻译官 · 合同评估 · 新概念英语 · 记账（能力与记录都关联你的账号）" agreement-url="/pages/mine/agreement/agreement" bind:logged="onLogged" />
 
   <block wx:if="{{loggedIn}}">
   <view class="sec-t">AI 能力<text class="em">点开即用</text></view>

@@ -1,0 +1,104 @@
+<!-- 手输记一笔（R26 五字段表单 · Q6 起独立成页）
+     2026-12-11 用户拍板改「表单式」：唯一基准 = 原型 prototype/index.html 的 #screen-manual。
+     结构 = 「标签在上 + 卡片内输入壳」五行 + 卡片外一颗主按钮（与原型逐元素对齐）。
+     真机独有、原型没有的 10 项（登录墙 / 提交契约 / chips 数据驱动 / datePresets / 防连点 /
+     金额描红 / 失败提示 / 圆角档位 / --red token）全部保留，理由见 manual.ts 与 manual.wxss 注释。 -->
+<view class="page {{radiusClass}} {{loggedIn ? '' : 'locked'}}">
+  <!--
+    D2 登录门（与账本首页同款）：未登录先盖整页墙，不在提交处才失败。
+    文案取 page-spec-ledger.md:110 的逐字原文。wx:if 表达式逐字不许改。
+  -->
+  <login-gate
+    wx:if="{{!loggedIn}}"
+    title="登录后才能记账"
+    desc="账目跟着账号走，换手机也在。"
+    agreement-url="/pages/mine/agreement/agreement"
+    bind:logged="onLogged"
+  />
+
+  <!--
+    A-1（2026-12-11 拍板）：页内 ‹ 返回已删，只留页内大标题。
+    真页面栈里原生导航栏自带返回箭头，页内那颗与它功能逐字重复（删它不改任何返回行为）；
+    无障碍标签 aria-label「返回账本」跟着节点一起走，不是「删无障碍」。
+    .hd / .title 与 index / list / statistics 三页逐字同款；manual.json 的
+    navigationBarTitleText 仍是空串 ⇒ 不会出现「原生标题 + 页内标题」双标题。
+  -->
+  <view class="hd"><text class="title">手动记一笔</text></view>
+
+  <view class="card">
+    <!-- 金额（原型 #manualAmt）。🔴 这个 input 的类名必须保留 num：
+         bigNumRules 只扫「选择器里含 .num」的规则，改名会让金额盒高防线**静默**失效。 -->
+    <view class="f-row">
+      <text class="f-lbl">金额</text>
+      <view class="f-inp {{form.amountErr ? 'err' : ''}}">
+        <input
+          class="num"
+          type="digit"
+          value="{{form.amountInput}}"
+          placeholder="0.00"
+          placeholder-class="ph"
+          cursor-spacing="20"
+          confirm-type="done"
+          bindinput="formAmount"
+        />
+      </view>
+      <view class="amt-msg" wx:if="{{form.amountErr}}">金额要大于 0</view>
+    </view>
+
+    <!-- 备注（可留空，原型 #manualNote）：左对齐；下划线由 .f-inp 的整边框承担，不再用虚线底边 -->
+    <view class="f-row">
+      <text class="f-lbl">备注（可留空）</text>
+      <view class="f-inp">
+        <input
+          class="in"
+          value="{{form.noteText}}"
+          maxlength="30"
+          placeholder="比如：午饭"
+          placeholder-class="ph"
+          cursor-spacing="20"
+          confirm-type="done"
+          bindinput="formNote"
+        />
+      </view>
+    </view>
+
+    <!-- 类型（原型 .seg 内联 width:100% / margin:0 ⇒ 两颗等分撑满卡片内容宽） -->
+    <view class="f-row">
+      <text class="f-lbl">类型</text>
+      <view class="seg">
+        <view class="seg-i {{form.direction === 'expense' ? 'on' : ''}}" data-d="expense" bindtap="formDirection">支出</view>
+        <view class="seg-i {{form.direction === 'income' ? 'on' : ''}}" data-d="income" bindtap="formDirection">收入</view>
+      </view>
+    </view>
+
+    <!-- 分类（原型 .chips 换行铺开）。🔴 颗数由 data.chips 决定，不许写死 9 颗：
+         收入方向只有「工资」一颗（loadCategories 按 direction 过滤）；
+         布局必须不依赖颗数（全 rpx ⇒ 支出 9 颗恒 5+4 两行，收入 1 颗一行）。 -->
+    <view class="f-row">
+      <text class="f-lbl">分类</text>
+      <view class="chips">
+        <text class="chip {{form.categoryCode === c.code ? 'on' : ''}}" wx:for="{{chips}}" wx:for-item="c" wx:key="code" data-code="{{c.code}}" bindtap="formCategory">{{c.label}}</text>
+      </view>
+    </view>
+
+    <!-- 时间（R28：今天/昨天/前天快选，与 R15 同一套语义，原型 #manualDate）
+         候选与分类共用同一套 .chip，不另造小号 chip 尺寸。 -->
+    <view class="f-row">
+      <text class="f-lbl">时间</text>
+      <view class="f-inp f-date" bindtap="toggleFormDate">
+        <text class="f-date-v">{{form.dateText}}</text>
+        <text class="chg">›</text>
+      </view>
+      <view class="chips date-pick" wx:if="{{formDatePick}}">
+        <text class="chip" wx:for="{{datePresets}}" wx:for-item="p" wx:key="label" data-offset="{{p.offsetDays}}" bindtap="formDate">{{p.label}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 提交（原型按钮在卡片**之外**）：金额非法时置灰且点了也不落库 -->
+  <view class="btn {{formCanSubmit ? '' : 'dis'}}" bindtap="manualSubmit">{{recognizing ? '记上中…' : '记上了'}}</view>
+
+  <!-- 失败文案放在按钮**下方**：原型无失败态（demo 恒成功），而按钮是本页唯一动作，
+       放上方会让失败提示把它顶下去。 -->
+  <view class="tip" wx:if="{{tip}}">{{tip}}</view>
+</view>

@@ -11,7 +11,7 @@
  * 用法：
  *   await startAsr()                    // 按住（内部有异步授权，故返回 Promise）
  *   const text = await releaseAsr()     // 松手，返回识别文本（null = 取消/失败）
- *   cancelAsr()                         // 上滑取消
+ *   cancelAsr()                         // 手势取消（B1 起=按住左移过阈值）/ 页面卸载 / 系统打断
  *   onAsrState(cb) 订阅录音态（UI 据此渲染计时/波形/「识别中」）
  *
  * ⚠️ 2026-10-11 修复「点一下也弹录音浮层」：
@@ -69,8 +69,13 @@ export interface AsrState {
  * - `unconfigured` 503 服务未配置、或端侧缺 baseUrl/音频
  * - `recorder`     录音器 onError / 读文件失败 / onStop 看门狗
  * - `tooshort`     录音 <500ms（点一下而非按住）：这是误触提示，不是「没听清」
+ * - `auth-denied`  麦克风权限被用户拒过（`scope.record === false`）⇒ 再按也不会弹窗，只能去设置开（R31）
+ * - `auth-system`  微信本身没有系统级麦克风权限（`getAppAuthorizeSetting().microphoneAuthorized === 'denied'`）（R31）
+ * - `privacy`      隐私协议未同意（`requirePrivacyAuthorize` 被拒）（R32）
  */
-export type AsrFailure = 'empty' | 'network' | 'unconfigured' | 'recorder' | 'tooshort';
+export type AsrFailure =
+  | 'empty' | 'network' | 'unconfigured' | 'recorder' | 'tooshort'
+  | 'auth-denied' | 'auth-system' | 'privacy';
 
 type StateListener = (s: AsrState) => void;
 const listeners = new Set<StateListener>();
@@ -174,8 +179,11 @@ function toast(title: string): void {
 /**
  * 隐私协议授权：麦克风属隐私接口，未同意时录音会静默失败（不报错也不出声）。
  * 老基础库没有这两个 API → 直接放行，由录音本身的错误回调兜底。
+ *
+ * @param silent R32：页面自绘「不同意，先手动记」出口时传 true —— 不弹自己的 toast，
+ *               改由 `setFailure('privacy')` 让页面决定怎么说（chat 页仍走默认 toast）。
  */
-function ensurePrivacy(): Promise<boolean> {
+function ensurePrivacy(silent = false): Promise<boolean> {
   return new Promise((resolve) => {
     const getSetting = (wx as any).getPrivacySetting;
     const requireAuth = (wx as any).requirePrivacyAuthorize;
@@ -193,7 +201,8 @@ function ensurePrivacy(): Promise<boolean> {
           requireAuth({
             success: () => resolve(true),
             fail: () => {
-              toast('需要同意隐私协议才能使用语音');
+              setFailure('privacy');
+              if (!silent) toast('需要同意隐私协议才能使用语音');
               resolve(false);
             },
           });
@@ -206,8 +215,28 @@ function ensurePrivacy(): Promise<boolean> {
   });
 }
 
-/** 录音权限（部分机型/系统需要显式授权） */
-function ensureRecordAuth(): Promise<boolean> {
+/** 系统级麦克风授权态（R31 三因分流用）。老基础库没有该 API → 'unknown' */
+function systemMicState(): 'authorized' | 'denied' | 'unknown' {
+  const probe = (wx as any).getAppAuthorizeSetting;
+  if (typeof probe !== 'function') return 'unknown';
+  try {
+    const r = probe();
+    const v = r?.microphoneAuthorized;
+    if (v === 'authorized') return 'authorized';
+    if (v === 'denied') return 'denied';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * 录音权限（部分机型/系统需要显式授权）
+ *
+ * @param silent R31：页面自绘三因分流页时传 true —— 不弹自己的 modal，
+ *               改由 `setFailure('auth-denied' | 'auth-system')` 上报原因。
+ */
+function ensureRecordAuth(silent = false): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       wx.authorize({
@@ -218,6 +247,13 @@ function ensureRecordAuth(): Promise<boolean> {
           wx.getSetting({
             success: (res) => {
               if (res.authSetting['scope.record'] === false) {
+                // R31：区分「再按也不会弹窗了」（用户拒过）与「微信没有系统麦克风权限」
+                const sys = systemMicState();
+                setFailure(sys === 'denied' ? 'auth-system' : 'auth-denied');
+                if (silent) {
+                  resolve(false);
+                  return;
+                }
                 wx.showModal({
                   title: '需要麦克风权限',
                   content: '语音输入需要麦克风，是否去设置开启？',
@@ -344,20 +380,21 @@ function resetToIdle(): void {
  * 隐私协议 + 录音授权（结果按会话缓存，二次按下不再 await）。
  * 首次仍会弹系统授权框：那 1s 左右用户手指大概率已松 —— 由 preparing 态兜住。
  */
-async function ensureReady(): Promise<boolean> {
+async function ensureReady(silent = false): Promise<boolean> {
   if (!privacyOk) {
-    if (!(await ensurePrivacy())) return false;
+    if (!(await ensurePrivacy(silent))) return false;
     privacyOk = true;
   }
   if (!authOk) {
-    if (!(await ensureRecordAuth())) return false;
+    if (!(await ensureRecordAuth(silent))) return false;
     authOk = true;
   }
   return true;
 }
 
 /** 开始录音（按住说话） */
-export async function startAsr(): Promise<boolean> {
+export async function startAsr(opts?: { silentAuth?: boolean }): Promise<boolean> {
+  const silentAuth = opts?.silentAuth === true;
   // preparing 也算「忙」：连点两次会开两次麦，第二次必须挡掉
   if (state.phase !== 'idle' || preparing) return false;
 
@@ -376,7 +413,7 @@ export async function startAsr(): Promise<boolean> {
   preparing = true;
   emit({ phase: 'preparing', seconds: 0 });
 
-  const ready = await ensureReady();
+  const ready = await ensureReady(silentAuth);
   if (!ready || !pressed || releaseEarly) {
     // 手指已离开 / 授权被拒 → 长按语义下本次作废，绝不在松手后才开麦
     if (releaseEarly) toast('按住麦克风说话，松手识别');
@@ -478,7 +515,7 @@ export function stopAsr(): Promise<string | null> {
   });
 }
 
-/** 取消本次录音（上滑取消 / 页面卸载 / 系统打断） */
+/** 取消本次录音（B1 起手势取消 = 按住左移过阈值 / 页面卸载 / 系统打断） */
 export function cancelAsr(): void {
   pressed = false;
   if (state.phase === 'preparing') {

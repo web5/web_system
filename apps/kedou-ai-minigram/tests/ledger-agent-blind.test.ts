@@ -52,6 +52,8 @@ jest.mock('../utils/request', () => ({
   request: jest.fn(),
   getToken: () => 'tk',
   isLoggedOut: () => false,
+  // D2：与真实模块导出面保持一致（详见 ledger-agent.test.ts 同处注释）
+  ERR_NOT_LOGGED_IN: 'NOT_LOGGED_IN',
 }));
 
 /** asr 只给形状（页面层用例用），不要真录音器 */

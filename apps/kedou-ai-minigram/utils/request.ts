@@ -108,6 +108,27 @@ interface RequestOptions {
   timeout?: number;
 }
 
+/**
+ * 未登录（本地无 token）的**可区分**错误码 / 错误类型。
+ *
+ * D2（2026-12-11 修复）：原来直接 `throw new Error('NOT_LOGGED_IN')` —— message 里虽然写了原因，
+ * 但**没有 `code` 字段**，上层 `asFailure(err).code` 拿到 `undefined`，无法与「服务端 500 / 网络 fail」
+ * 区分，只能落进笼统的「这句没记上」。
+ *
+ * 码值刻意用**字符串**而非数字：数字码段（如 4010）属后端错误码契约，前端不得私占/杜撰；
+ * 本地态用字符串码天然不会与任何服务端数字码冲突。
+ */
+export const ERR_NOT_LOGGED_IN = 'NOT_LOGGED_IN';
+
+/** 本地未登录错误：`code` 可被上层 `asFailure()` 直接取到 */
+export class NotLoggedInError extends Error {
+  readonly code = ERR_NOT_LOGGED_IN;
+  constructor() {
+    super(ERR_NOT_LOGGED_IN);
+    this.name = 'NotLoggedInError';
+  }
+}
+
 /** 通用请求方法 */
 export async function request<T = any>(options: RequestOptions): Promise<T> {
   // 优先 storage 读 baseUrl（避免 wx.getApp 在异步栈里抛错）
@@ -124,8 +145,9 @@ export async function request<T = any>(options: RequestOptions): Promise<T> {
   }
   const token = getToken();
   if (!token) {
-    // 未登录（含主动退出态）：不发无 token 请求，交由上层引导登录
-    throw new Error('NOT_LOGGED_IN');
+    // 未登录（含主动退出态）：不发无 token 请求，交由上层引导登录。
+    // 抛 NotLoggedInError（带 code）而非裸 Error，上层才能区分「没登录」与「服务端错」。
+    throw new NotLoggedInError();
   }
 
   return new Promise((resolve, reject) => {

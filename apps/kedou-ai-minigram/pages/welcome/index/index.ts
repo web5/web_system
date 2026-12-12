@@ -48,9 +48,18 @@ Page({
   },
 
   /**
-   * 欢迎页不是 tab 页，框架不会自动注入自定义 tabBar —— 本页是手动挂载的，
-   * 所以这里用 selectComponent 取实例（`getTabBar()` 只对 tab 页有效）。
-   * selected = -1：tabBar 显示但不高亮任何一项。
+   * 欢迎页不是 tab 页，框架不会自动注入自定义 tabBar —— 本页是手动挂载的
+   * （`index.wxml` 末尾 `<custom-tab-bar id="tabbar" />`）。
+   *
+   * D3（2026-12-11 注释订正）：原注释写「所以这里用 selectComponent 取实例」+「selected = -1：
+   * tabBar 显示但不高亮任何一项」，**两句都与实现不符**，照实改成下面的事实：
+   *   · 本页 onShow **没有** selectComponent / setTabBarSelected 调用，也**没有**任何把
+   *     `selected` 置 `-1` 的代码（全仓检索 `selected: *-1` 0 命中，对照组
+   *     `custom-tab-bar/index.ts:33` 命中 `selected: 0`）。
+   *   · 实际行为：组件 data 默认 `selected: 0`；本页不登记高亮，`syncFromRoute` 又从页面栈
+   *     回溯不到本页路由 ⇒ 不改写 ⇒ 屏幕上是 **0 = 底部「对话」项高亮**。
+   * ⚠️ 若要真的「不高亮任何项」，需显式把 selected 置 -1；但那会动 tabBar 默认高亮（UI 交互），
+   *    不属 D3 范围（D3 只订正注释，不动实现）。
    */
   onShow() {
     const __app = getApp<IAppOption>();

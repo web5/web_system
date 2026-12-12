@@ -25,7 +25,8 @@
       <view class="ic">{{item.categoryCode}}</view>
       <view class="mid">
         <view class="note">{{item.note || '未备注'}}</view>
-        <view class="time">{{item.dayText}} · {{item.source}}</view>
+        <!-- D4：source 走中文映射（manual→手动记账 / voice→语音记账；未知值兜底原值），不再渲染英文原始值 -->
+        <view class="time">{{item.dayText}} · {{item.sourceText}}</view>
       </view>
       <view class="amt {{item.isExpense ? 'out' : 'in'}}">{{item.isExpense ? '-' : '+'}}¥{{item.amountYuan}}</view>
     </view>
